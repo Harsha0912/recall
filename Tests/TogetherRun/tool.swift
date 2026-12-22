@@ -166,5 +166,20 @@ case "colors":
         let found = shares(path, wanted).filter { $0.value >= 0.03 }
         print(path, found.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value * 100))" }.joined(separator: " "))
     }
+case "windows":
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    print(list.filter { $0["kCGWindowOwnerPID"] as? Int32 == pid }.map { "\($0["kCGWindowName"] ?? "") layer \($0["kCGWindowLayer"] ?? 0)" }.joined(separator: "; "))
+case "small":
+    for path in args[2...] {
+        guard let image = NSImage(contentsOfFile: path)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+            let context = CGContext(data: nil, width: 96, height: 60, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { continue }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 96, height: 60))
+        guard let small = context.makeImage(),
+            let data = NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.6])
+        else { continue }
+        print(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, data.base64EncodedString())
+    }
 default: print("unknown")
 }

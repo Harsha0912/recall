@@ -9,7 +9,7 @@ CASES = {
     "app": ("sefrunaldo", "E0218A", "saffron walrus"),
     "before": ("dundrimore", "4A4A9A", "copper teapot"),
     "paused": ("quandorimel", "D8442A", "cello penguin"),
-    "timed": ("tavisholm", "2458E6", None),
+    "timed": ("tavisholm", "C8A0F0", None),
     "after": ("parlogrive", "1FA05A", None),
     "web": ("hesperdune", "8A5A2B", None),
     "site": ("jolvantrek", "00B5C4", None),
@@ -155,7 +155,7 @@ def look(view):
         "search": ask("/v1/search", q="entry", limit=100),
         "timeline": ask("/v1/timeline", since=since, until=until),
         "transcript": ask("/v1/transcript", since=since, until=until),
-        "digest": ask("/v1/digest", since=since, until=until),
+        "digest": ask("/v1/digest"),
         "activity": ask("/v1/activity", since=since, until=until, limit=100),
         "context": ask("/v1/context", at=stamp(time.time() - 60), span=60),
         "searches": ask("/v1/searches"),
@@ -229,10 +229,16 @@ def pictures(view, since, until, found):
             if not EXPECTED[view][case] and counts[case] <= 3:
                 problem(view, "picture", case, pathlib.Path(path).name + " " + pair)
     note(f"{view} picture counts", counts)
+    if view == "owner":
+        result["thumbnails"] = dict(line.split(" ", 1) for line in tool("small", *names[:40], wait=180).splitlines())
+        result["times"] = {str(frame["id"]): frame.get("capturedAt") for frame in frames[:40]}
+        for case, wanted in EXPECTED[view].items():
+            if wanted:
+                result["controls"].append([f"{view} sees a picture of {case}", counts[case] > 0])
 
 
 def app_search(pid, only=None):
-    tool("menu", pid, "Search Recall")
+    note("open search menu", tool("menu", pid, "Search Recall"))
     time.sleep(2)
     found = {}
     for case in only or CASES:
@@ -391,9 +397,11 @@ def main():
         note("own search", app_search(pid, ["timed"]))
         time.sleep(8)
         note("own search again", app_search(pid, ["plain"]))
-        time.sleep(8)
-        tool("press", pid, "Close")
+        time.sleep(6)
         status("own windows")
+        note("own windows on screen", tool("windows", pid))
+        time.sleep(6)
+        tool("press", pid, "Close")
         say("STEP 6")
         visits = [("web", shared), ("site", blocked)] + ([("unshared", unshared)] if unshared else [])
         for case, host in visits:
@@ -420,7 +428,12 @@ def main():
         result["seen"]["app search"] = found
         result["controls"].append(["app search finds plain", bool(found.get("plain")) and found["plain"] != "not typed"])
         own = ask("/v1/search", q=CASES["timed"][0], app="Recall", limit=20)
-        note("own copies of timed", [own[0], len(without_question(json.loads(own[1])).get("results", [])) if own[0] == 200 else ""])
+        copies = lambda reply: len(json.loads(reply[1]).get("results", [])) if reply[0] == 200 else reply[0]
+        note("own copies of timed", copies(own))
+        if copies(own):
+            problem("owner", "own window copy", "timed")
+        shown = copies(ask("/v1/search", q=CASES["plain"][0], app="Recall", limit=20))
+        result["controls"].append(["a copy of Recall's own window was recorded", bool(shown)])
     finally:
         note("quit", recall("quit", env=env))
         if process.poll() is None:
