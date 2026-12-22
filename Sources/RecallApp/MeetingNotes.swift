@@ -20,6 +20,26 @@ struct MeetingNotesRange: Equatable, Sendable {
         return format.string(from: date)
     }
 
+    func shown(locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        Date.IntervalFormatStyle(locale: locale, timeZone: timeZone)
+            .weekday(.wide).month(.wide).day().hour().minute()
+            .format(start..<end)
+    }
+
+    static func clock(
+        _ date: Date,
+        seconds: Bool = true,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        Date.FormatStyle(
+            date: .omitted,
+            time: seconds ? .standard : .shortened,
+            locale: locale,
+            timeZone: timeZone
+        ).format(date)
+    }
+
     func context(participants: String, invited: Bool = false, micOnly: Bool = false) -> String {
         var lines = [
             "$recall-context from \(Self.stamp(start)) to \(Self.stamp(end))",
@@ -54,6 +74,67 @@ struct MeetingNotesRange: Equatable, Sendable {
     }
 }
 
+enum MeetingNotesSection: String, CaseIterable, Identifiable {
+    case todos = "To-dos"
+    case decisions = "Decisions"
+    case questions = "Questions"
+    case quotes = "Other quotes"
+
+    var id: Self { self }
+
+    init(_ cue: MeetingHighlights.Cue) {
+        self =
+            switch cue {
+            case .action: .todos
+            case .decision: .decisions
+            case .question: .questions
+            case .context: .quotes
+            }
+    }
+}
+
+struct MeetingNotesItem: Identifiable, Equatable {
+    struct Source: Equatable {
+        let recordID: Int64?
+        let time: Date
+        let stream: String
+        let quote: String
+    }
+
+    private(set) var id = UUID()
+    var text = ""
+    var done = false
+    var source: Source?
+
+    init() {}
+
+    init(_ pick: MeetingHighlights.Pick) {
+        text = pick.quote
+        source = Source(
+            recordID: pick.line.recordID,
+            time: pick.line.time,
+            stream: pick.line.stream,
+            quote: pick.quote
+        )
+    }
+
+    func reusing(_ shown: [Self]) -> Self {
+        guard let same = shown.first(where: { $0.source == source }) else { return self }
+        var item = self
+        item.id = same.id
+        return item
+    }
+
+    var isBlank: Bool { text.allSatisfy(\.isWhitespace) }
+
+    var export: String {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        guard let source else { return line }
+        let place = "\(MeetingNotesRange.stamp(source.time)) · \(source.stream)"
+        return line == source.quote ? "“\(line)” [\(place)]" : "\(line) [edited, from \(place)]"
+    }
+}
+
 struct MeetingNotesDraft: Equatable {
     struct Edits: Equatable {
         var title = 0
@@ -68,6 +149,8 @@ struct MeetingNotesDraft: Equatable {
         didSet { if oldValue != participants { edits.participants += 1 } }
     }
     var notes = ""
+    var sections: [MeetingNotesSection: [MeetingNotesItem]] = [:]
+    var warning = ""
     private(set) var usedInvite = false
     private(set) var invitedNames = false
 
@@ -91,7 +174,12 @@ struct MeetingNotesDraft: Equatable {
     }
 
     var export: String {
-        guard !title.isEmpty || !participants.isEmpty || !notes.isEmpty else { return "" }
+        let listed = MeetingNotesSection.allCases.compactMap { section in
+            let items = (sections[section] ?? []).filter { !$0.isBlank }
+            return items.isEmpty ? nil : (section, items)
+        }
+        guard !title.isEmpty || !participants.isEmpty || !notes.isEmpty || !listed.isEmpty
+        else { return "" }
         var lines = [title]
         if usedInvite { lines.append("Includes unverified Calendar suggestions, possibly edited.") }
         if !participants.isEmpty {
@@ -100,12 +188,20 @@ struct MeetingNotesDraft: Equatable {
                     + " (attendance and speakers unverified): " + participants
             )
         }
+        if listed.contains(where: { $0.1.contains { $0.source != nil } }) { lines.append(warning) }
+        for (section, items) in listed {
+            lines.append("\n## " + section.rawValue)
+            lines += items.map { item in
+                (section == .todos ? "- [\(item.done ? "x" : " ")] " : "- ") + item.export
+            }
+        }
+        if !notes.isEmpty, !listed.isEmpty { lines.append("\n## Notes") }
         lines.append(notes)
         return lines.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
 
-struct MeetingNotesLine: Identifiable, Sendable {
+struct MeetingNotesLine: Identifiable, Equatable, Sendable {
     let id: Int
     let recordID: Int64?
     let time: Date
