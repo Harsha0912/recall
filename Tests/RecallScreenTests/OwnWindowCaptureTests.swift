@@ -4,6 +4,7 @@ import RecallCore
 import Testing
 
 @testable import RecallScreen
+@testable import RecallStorage
 
 private let display = CGRect(x: 0, y: 0, width: 1_000, height: 800)
 private let place = CGRect(x: 100, y: 100, width: 400, height: 300)
@@ -113,14 +114,71 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     let listed = Listed()
     own.show(9, as: token)
     own.approve(token)
-    listed.set([notes])
+    listed.set([search, notes])
     let gate = gate(listed, own, plan([9: token]))
+    #expect(gate.allowsFrame(onDisplayAt: display))
+    listed.set([notes])
     #expect(!gate.allowsFrame(onDisplayAt: display))
     gate.filterApplied(plan([:]), exclusions: .defaults)
     #expect(gate.allowsFrame(onDisplayAt: display))
 }
 
-@Test func framesOfOtherDisplaysCarryTheMarkWhileTheWindowCanMove() {
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    var time: ContinuousClock.Instant { lock.withLock { instant } }
+    func pass(_ duration: Duration) { lock.withLock { instant += duration } }
+}
+
+private let other = CGRect(x: 1_000, y: 0, width: 1_000, height: 800)
+private let third = CGRect(x: 0, y: 2_000, width: 1_000, height: 800)
+
+private func mark(_ gate: CaptureGate, _ displayID: UInt32, _ frame: CGRect) -> UUID?? {
+    guard case .allowed(let admitted) = gate.admission(onDisplay: displayID, at: frame) else {
+        return nil
+    }
+    return .some(admitted.ownWindow)
+}
+
+@Test func onlyDisplaysTheWindowIsOnOrJustCrossedCarryItsMark() {
+    let token = UUID()
+    let own = OwnWindows()
+    let listed = Listed()
+    let clock = Clock()
+    own.show(9, as: token)
+    own.approve(token)
+    listed.set([search, notes])
+    let gate = CaptureGate(
+        exclusions: .defaults,
+        listWindows: { listed.get() },
+        ownWindows: own,
+        now: { clock.time }
+    )
+    gate.filterApplied(plan([9: token]), exclusions: .defaults)
+    #expect(mark(gate, 1, display) == .some(token))
+    #expect(mark(gate, 2, other) == .some(nil))
+
+    clock.pass(.seconds(60))
+    var moved = search
+    moved.frame = place.offsetBy(dx: 1_000, dy: 0)
+    listed.set([moved, notes])
+    #expect(mark(gate, 2, other) == .some(token))
+    #expect(mark(gate, 1, display) == .some(token))
+    #expect(mark(gate, 3, third) == .some(nil))
+    clock.pass(.seconds(3))
+    #expect(mark(gate, 1, display) == .some(nil))
+    #expect(mark(gate, 2, other) == .some(token))
+
+    listed.set([notes])
+    #expect(mark(gate, 1, display) == nil)
+    gate.filterApplied(plan([:]), exclusions: .defaults)
+    #expect(mark(gate, 1, display) == .some(nil))
+    #expect(mark(gate, 2, other) == .some(token))
+    clock.pass(.seconds(3))
+    #expect(mark(gate, 2, other) == .some(nil))
+}
+
+@Test func otherDisplaysKeepRecordingWhileTheWindowIsBeingChecked() {
     let token = UUID()
     let own = OwnWindows()
     let listed = Listed()
@@ -128,13 +186,9 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     own.approve(token)
     listed.set([search, notes])
     let gate = gate(listed, own, plan([9: token]))
-    let other = CGRect(x: 1_000, y: 0, width: 1_000, height: 800)
-    guard case .allowed(let admitted) = gate.admission(onDisplay: 2, at: other) else {
-        Issue.record("The other display was refused")
-        return
-    }
-    #expect(admitted.ownWindow == token)
-    #expect(admitted.windows.isEmpty)
+    own.hold(token)
+    #expect(mark(gate, 1, display) == nil)
+    #expect(mark(gate, 2, other) == .some(nil))
 }
 
 @Test func anApprovalOrMenuOverTheWindowHoldsFramesBack() {
@@ -156,7 +210,6 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
 }
 
 @Test func aWindowIsNotStreamedBeforeItsFirstApprovalOrAfterAStuckCheck() {
-    final class Clock: @unchecked Sendable { var time = ContinuousClock.now }
     let clock = Clock()
     let own = OwnWindows(now: { clock.time })
     let window = ScreenWindow(windowID: 9, processID: me, title: "", frame: place)
@@ -167,7 +220,7 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     let next = UUID()
     own.show(9, as: next)
     #expect(own.streamed(among: [window], ownProcessID: me) == [9: next])
-    clock.time += .seconds(5)
+    clock.pass(.seconds(5))
     #expect(own.streamed(among: [window], ownProcessID: me).isEmpty)
     #expect(!own.approve(token))
     own.leaveOut(next)
@@ -188,10 +241,16 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     #expect(!segment.accepts(next, maxDuration: 300))
     await #expect(throws: CancellationError.self) { try await segment.finish(at: moment(2)) }
 
-    own.check { $0 == token }
+    let copy = UUID()
+    own.lookUpCopies { $0 == token ? [copy] : [] }
     let kept = try OpenSegment(startingWith: shown, ownWindows: own)
     #expect(try await kept.append(shown))
-    #expect(try await kept.finish(at: moment(2)).frames.count == 1)
+    let closed = try await kept.finish(at: moment(2))
+    #expect(closed.frames.count == 1)
+    #expect(closed.copies == [copy])
+    let localOnly = try OpenSegment(startingWith: shown, localOnly: true, ownWindows: own)
+    #expect(try await localOnly.append(shown))
+    await #expect(throws: CancellationError.self) { try await localOnly.finish(at: moment(2)) }
 }
 
 @Test func aFrameWithARecallWindowIsNeverReadAsTheAppBehindIt() async {
@@ -216,4 +275,58 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     #expect(released.count == 1)
     #expect(released.first?.ownWindow == token)
     #expect(released.first?.front == nil)
+}
+
+@Test func videoOfARecallWindowIsNeverLeftWaitingWithoutItsMark() throws {
+    let test = try VisualTestFolder()
+    defer { try? FileManager.default.removeItem(at: test.folder) }
+    let keys = InMemoryKeyStore()
+    let url = test.folder.appendingPathComponent("busy.db")
+    let database = try RecallDatabase(databaseURL: url, keyStore: keys)
+    let writer = try RecallDatabase(databaseURL: url, keyStore: keys)
+    database.database.setBusyTimeout(milliseconds: 0)
+    let copy = Moment(
+        timestamp: moment(0),
+        appName: OwnApp.name,
+        bundleID: OwnApp.bundleID,
+        windowTitle: "Quick Search",
+        text: "shown words",
+        source: .accessibility,
+        updatedAt: moment(5)
+    )
+    try database.moments.insert(copy)
+    let saver = SegmentSaver(
+        database: database,
+        mediaFiles: test.context.mediaFiles,
+        busyRetry: BusyRetry(attempts: 2) {}
+    )
+    var closed = ClosedSegment(
+        displayID: 1,
+        startedAt: moment(0),
+        endedAt: moment(5),
+        width: 64,
+        height: 36,
+        movie: Data("movie".utf8),
+        frames: [KeptFrame(capturedAt: moment(1), offsetMilliseconds: 0)]
+    )
+    closed.copies = [copy.id]
+    let folder = MediaFolder(dataDirectory: test.folder)
+    let before = MediaSweep.files(under: folder.root)
+    try writer.database.execute("BEGIN IMMEDIATE")
+    var deferred = 0
+    #expect(throws: StorageError.self) { try saver.save(closed) { _ in deferred += 1 } }
+    #expect(deferred == 0)
+    #expect(PendingMediaRows.count(in: folder) == 0)
+    #expect(MediaSweep.files(under: folder.root) == before)
+    try writer.database.execute("ROLLBACK")
+
+    try saver.save(closed)
+    #expect(
+        try database.video.frames(from: moment(0), to: moment(9)).map(\.momentRowID)
+            == [database.moments.rowID(for: copy.id)]
+    )
+    _ = try database.deleteRecords(from: moment(1), to: moment(2))
+    let kept = MediaSweep.files(under: folder.root)
+    #expect(throws: WindowCopyGone.self) { try saver.save(closed) }
+    #expect(MediaSweep.files(under: folder.root) == kept)
 }

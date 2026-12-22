@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import RecallCore
 
 public struct CaptureFilterPlan: Equatable, Sendable {

@@ -46,7 +46,7 @@ private struct Rig {
             context: context,
             windows: windows,
             isAway: { away.isOn },
-            timing: OwnWindowRecorder.Timing(settle: settle, tick: tick, afterwards: 0.05)
+            timing: OwnWindowRecorder.Timing(settle: settle, tick: tick)
         )
         if !config.isEmpty { try write(config) }
     }
@@ -101,7 +101,7 @@ private struct Rig {
                 file: path,
                 startedAt: old,
                 endedAt: old.addingTimeInterval(4),
-                bytes: try EncryptedFileStore.size(of: files.folder.url(for: path)),
+                bytes: try Data(contentsOf: files.folder.url(for: path)).count,
                 width: 64,
                 height: 36
             ),
@@ -314,6 +314,40 @@ private struct Rig {
     #expect(try !rig.review.allows(rig.view([shown], spans: true)))
 }
 
+@Test func aCopyAlwaysExpiresBeforeTheMemoryItShows() throws {
+    let day: TimeInterval = 86_400
+    let now = Date()
+    for days in [1, 5, 30, 90] {
+        let life = OwnWindowReview.copyLife(textDays: days)
+        let oldest = OwnWindowReview.oldestShown(textDays: days, now: now)
+        #expect(life > 0)
+        #expect(oldest.addingTimeInterval(Double(days) * day) >= now.addingTimeInterval(life - 1))
+    }
+    let rig = try Rig(config: ["storage": ["textRetentionDays": 90]])
+    defer { rig.remove() }
+    let recent = try rig.original(at: -80 * day)
+    let expiring = try rig.original(at: -85 * day)
+    #expect(try rig.review.allows(rig.view([recent])))
+    #expect(try !rig.review.allows(rig.view([recent, expiring])))
+}
+
+@Test func theRetentionJobKeepsFreshCopiesAndDropsOldOnes() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    try rig.original("expired", at: -95 * day)
+    for age in [10.0, 2] {
+        try rig.original("copy", app: "Recall", bundleID: OwnApp.bundleID, at: -age * day)
+    }
+    let job = RetentionJob(
+        database: rig.database,
+        mediaFolder: MediaFolder(dataDirectory: rig.folder),
+        policy: rig.context.retention
+    )
+    _ = try job.run()
+    #expect(try rig.copies().count == 1)
+}
+
 @Test func picturesNeedAProvenListOfAppsBeforeTheyAreCopied() throws {
     for (apps, allowed) in [
         (nil, false), (["com.apple.Notes"], true),
@@ -349,10 +383,26 @@ private struct Rig {
     rig.recorder.show(rig.view([try rig.original()]))
     #expect(try await rig.becomes(true))
     let token = try #require(rig.windows.approvedToken(9))
-    #expect(rig.windows.keeps(token))
+    let saved = rig.windows.copies(of: token)
+    #expect(saved == [try #require(try rig.copies().first).id])
     _ = try rig.database.deleteRecords(from: rig.old, to: rig.old.addingTimeInterval(1))
     #expect(try rig.copies().isEmpty)
-    #expect(!rig.windows.keeps(token))
+    #expect(throws: WindowCopyGone.self) {
+        try rig.database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: "media/video/day/late.mp4.enc",
+                startedAt: Date(),
+                endedAt: Date().addingTimeInterval(1),
+                bytes: 1,
+                width: 64,
+                height: 36
+            ),
+            frames: [PendingFrame(capturedAt: Date(), offsetMilliseconds: 0)],
+            showing: saved
+        )
+    }
+    #expect(try rig.database.video.frameCount() == 0)
     #expect(try await rig.becomes(false))
     #expect(try rig.copies().isEmpty)
 }

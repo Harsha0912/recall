@@ -30,27 +30,41 @@ public struct OwnWindowView: Equatable, Sendable {
 
 public struct OwnWindowReview: Sendable {
     static let mostFrames = 20_000
+    private static let day: TimeInterval = 86_400
+
+    static func copyLife(textDays: Int?) -> TimeInterval {
+        min(7 * day, Double(textDays ?? 14) * day / 2)
+    }
+
+    static func oldestShown(textDays: Int?, now: Date) -> Date {
+        guard let textDays else { return .distantPast }
+        return now.addingTimeInterval(copyLife(textDays: textDays) - Double(textDays) * day)
+    }
 
     private let database: RecallDatabase
     private let mediaFiles: LazyMediaFiles
     let dataDirectory: URL
+    private let hardware: HardwareTier
 
     public init(context: CaptureContext) {
         self.init(
             database: context.database,
             mediaFiles: context.mediaFiles,
-            dataDirectory: context.dataDirectory
+            dataDirectory: context.dataDirectory,
+            hardware: context.hardware
         )
     }
 
     init(
         database: RecallDatabase,
         mediaFiles: LazyMediaFiles,
-        dataDirectory: URL
+        dataDirectory: URL,
+        hardware: HardwareTier
     ) {
         self.database = database
         self.mediaFiles = mediaFiles
         self.dataDirectory = dataDirectory
+        self.hardware = hardware
     }
 
     private struct Rules {
@@ -87,9 +101,15 @@ public struct OwnWindowReview: Sendable {
         }
     }
 
-    public func allows(_ view: OwnWindowView) throws -> Bool {
+    public func allows(_ view: OwnWindowView, now: Date = Date()) throws -> Bool {
         let config = try ConfigFile.load(dataDirectory: dataDirectory)
         let rules = Rules(exclusions: config.exclusions, hidden: config.claudeHidden)
+        let policy = RetentionPolicy.resolve(config: config, hardware: hardware)
+        let oldest = Self.oldestShown(textDays: policy.textDays, now: now)
+        guard view.moments.allSatisfy({ $0.timestamp >= oldest }),
+            view.transcripts.allSatisfy({ $0.startedAt >= oldest }),
+            view.spans.allSatisfy({ $0.lowerBound >= oldest })
+        else { return false }
         guard
             config.exclusions.exclusionReason(
                 bundleID: OwnApp.bundleID,

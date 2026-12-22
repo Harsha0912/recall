@@ -67,7 +67,14 @@ public struct RetentionJob: Sendable {
                 report.frames = framesBefore - (try database.video.frameCount())
             }
             if let textCutoff {
-                let expired = try database.deleteTextWithCopies(before: textCutoff)
+                let changed = ConfigFile.changedAt(in: mediaFolder.dataDirectory)
+                let kept = now.addingTimeInterval(
+                    -OwnWindowReview.copyLife(textDays: policy.textDays)
+                )
+                let expired = try database.deleteTextWithCopies(
+                    before: textCutoff,
+                    copiesBefore: max(kept, changed ?? kept)
+                )
                 report.textRecords = expired.records
                 report.videoSegments += expired.videoSegments
                 copyFiles = expired.videoSegments.map(\.file)

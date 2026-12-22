@@ -7,16 +7,10 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     public struct Timing: Sendable {
         public var settle: TimeInterval
         public var tick: TimeInterval
-        public var afterwards: TimeInterval
 
-        public init(
-            settle: TimeInterval = 1,
-            tick: TimeInterval = 2,
-            afterwards: TimeInterval = 10
-        ) {
+        public init(settle: TimeInterval = 1, tick: TimeInterval = 2) {
             self.settle = settle
             self.tick = tick
-            self.afterwards = afterwards
         }
     }
 
@@ -49,7 +43,6 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     }
 
     private let database: RecallDatabase
-    private let mediaFiles: LazyMediaFiles
     private let review: OwnWindowReview
     private let windows: OwnWindows
     private let isAway: @Sendable () -> Bool
@@ -69,13 +62,12 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         database = context.database
-        mediaFiles = context.mediaFiles
         review = OwnWindowReview(context: context)
         self.windows = windows
         self.isAway = isAway
         self.timing = timing
         self.now = now
-        windows.check { [weak self] in self?.stands($0) ?? false }
+        windows.lookUpCopies { [weak self] in self?.copies(of: $0) ?? [] }
     }
 
     public func start() async throws {
@@ -174,19 +166,17 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         lock.withLock { state.showing?.token == token }
     }
 
-    private func stands(_ token: UUID) -> Bool {
-        guard let rows = lock.withLock({ state.rows[token] }), !rows.isEmpty else { return false }
-        return rows.allSatisfy { ((try? database.moments.rowID(for: $0)) ?? nil) != nil }
+    private func copies(of token: UUID) -> [UUID] {
+        lock.withLock { state.rows[token] } ?? []
     }
 
     private func begin(_ showing: Showing) {
         guard isCurrent(showing.token) else { return }
         do {
-            guard !isAway(), try review.allows(showing.view) else {
+            guard !isAway(), try insertIfAllowed(showing, at: showing.since) else {
                 leaveOut(showing.token)
                 return
             }
-            try insert(showing.view, token: showing.token, at: showing.since)
         } catch  where BusyRetry.isBusy(error) {
             work.asyncAfter(deadline: .now() + timing.settle) { self.begin(showing) }
             return
@@ -220,7 +210,11 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             if changed >= current.moment.timestamp
                 || age + 2 * timing.tick >= MomentStore.longestCopy
             {
-                try insert(showing.view, token: showing.token, at: time)
+                guard try insertIfAllowed(showing, at: time) else {
+                    leaveOut(showing.token)
+                    finish(showing.token, at: time)
+                    return
+                }
             }
         } catch  where BusyRetry.isBusy(error) {
         } catch {
@@ -238,11 +232,9 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         }
     }
 
-    private func insert(
-        _ view: OwnWindowView,
-        token: UUID,
-        at time: Date
-    ) throws {
+    private func insertIfAllowed(_ showing: Showing, at time: Date) throws -> Bool {
+        let view = showing.view
+        let token = showing.token
         let moment = Moment(
             timestamp: time,
             appName: OwnApp.name,
@@ -252,14 +244,19 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             source: .accessibility,
             updatedAt: max(now(), time)
         )
-        try database.moments.insert(moment)
-        if let saved { checkAfterwards(saved.moment) }
+        let inserted = try database.inTransaction {
+            guard try review.allows(view) else { return false }
+            try database.moments.insert(moment)
+            return true
+        }
+        guard inserted else { return false }
         saved = Saved(moment: moment, token: token)
         lock.withLock {
             if state.rows[token] == nil { state.order.append(token) }
             state.rows[token, default: []].append(moment.id)
             while state.order.count > 256 { state.rows[state.order.removeFirst()] = nil }
         }
+        return true
     }
 
     private func extend(_ current: Saved, to time: Date) throws -> Bool {
@@ -274,25 +271,6 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         guard let current = saved, current.token == token else { return }
         let last = current.moment.timestamp.addingTimeInterval(MomentStore.longestCopy)
         _ = try? extend(current, to: min(time, last))
-        checkAfterwards(saved?.moment ?? current.moment)
         saved = nil
-    }
-
-    private func checkAfterwards(_ moment: Moment) {
-        work.asyncAfter(deadline: .now() + timing.afterwards) {
-            do {
-                guard try self.database.moments.rowID(for: moment.id) == nil else { return }
-                let span = WindowCopySpan(
-                    start: moment.timestamp,
-                    end: moment.updatedAt ?? moment.timestamp
-                )
-                let files = try self.mediaFiles.store()
-                for segment in try self.database.deleteCopyVideo(shownIn: span) {
-                    try files.delete(segment.file)
-                }
-            } catch {
-                return
-            }
-        }
     }
 }

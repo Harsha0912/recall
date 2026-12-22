@@ -15,15 +15,15 @@ public final class OwnWindows: @unchecked Sendable {
     private let lock = NSLock()
     private var shown: Shown?
     private var changed: (@Sendable () -> Void)?
-    private var stands: (@Sendable (UUID) -> Bool)?
+    private var saved: (@Sendable (UUID) -> [UUID])?
     private let now: @Sendable () -> ContinuousClock.Instant
 
     public init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
         self.now = now
     }
 
-    public func check(_ stands: (@Sendable (UUID) -> Bool)?) {
-        lock.withLock { self.stands = stands }
+    public func lookUpCopies(_ saved: (@Sendable (UUID) -> [UUID])?) {
+        lock.withLock { self.saved = saved }
     }
 
     public func show(_ windowID: UInt32, as token: UUID) {
@@ -88,8 +88,6 @@ public final class OwnWindows: @unchecked Sendable {
 
     package func approvedToken(_ windowID: UInt32) -> UUID? { admitted(windowID) }
 
-    package func keeps(_ token: UUID) -> Bool { stillStands(token) }
-
     func admitted(_ windowID: UInt32) -> UUID? {
         lock.withLock {
             guard let shown, shown.windowID == windowID, shown.approved else { return nil }
@@ -114,7 +112,7 @@ public final class OwnWindows: @unchecked Sendable {
         return [current.windowID: current.token]
     }
 
-    func stillStands(_ token: UUID) -> Bool {
-        lock.withLock { stands }?(token) ?? false
+    package func copies(of token: UUID) -> [UUID] {
+        lock.withLock { saved }?(token) ?? []
     }
 }

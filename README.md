@@ -28,7 +28,7 @@ What Recall never records:
 - Password managers, Keychain Access, and a short list of banking and health sites. You can add your own apps and sites (see "Settings").
 - Private browser windows whose title says "Private Browsing", "Incognito" or "InPrivate", in the window list or in the title Accessibility reports, and every Tor Browser window. Setting `"recordPrivateWindows": true` in `config.json` turns this rule off; see "Record private windows".
 - A browser page whose address Recall cannot read, because it cannot check that page against the blocked sites.
-- Password fields, the mouse pointer, and Recall's own menus and windows.
+- Password fields, the mouse pointer, and Recall's own menus, dialogs and approvals. Recall's other windows are left out too, unless you turn on [Record Recall's Own Windows](#recording-recalls-own-windows).
 
 Before saving text, Recall masks card numbers, PINs, security codes, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Every MCP answer goes through the masking again on its way out, so text saved before a newer rule existed still reaches Claude masked. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
@@ -401,7 +401,7 @@ What it records:
 - One video per display, in files of 5 minutes, encoded with the Mac's hardware HEVC encoder and encrypted with the media key before they touch the disk.
 - By default, a frame only when the picture changed (at least 0.1% of the screen), at most 1 frame a second on the heavy tier and 1 every 2 seconds on the light tier. A blinking cursor or the menu bar clock does not count. When nobody has touched the keyboard, mouse or trackpad for 30 seconds, macOS is asked for at most 1 frame every 5 seconds, until you touch the Mac again. The window check behind the privacy rules then runs once a minute instead of every 2 seconds, or sooner when a frame is waiting, a window Recall has not checked shows up, or an app opens.
 - The optional steady trial aims for one fresh frame a second even on a still screen. The encoder can refer back to earlier frames for up to a minute, so a quiet screen takes less space. Every accepted frame keeps its own timestamp.
-- Never the pointer, never Recall's own menus, never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks, inside the square only, that the filter removes it two ways: by leaving out the process that owns it, and by leaving out a window whose title marks it private. It builds the filter with the same code as the recording. The check proves the filter removes a window Recall has chosen to leave out. It does not prove that Recall recognises a real private browser window, because that choice reads the browser's Accessibility title and the check's own window is not a browser.
+- Never the pointer, never Recall's own menus or windows (unless you [turn its windows on](#recording-recalls-own-windows)), never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks, inside the square only, that the filter removes it two ways: by leaving out the process that owns it, and by leaving out a window whose title marks it private. It builds the filter with the same code as the recording. The check proves the filter removes a window Recall has chosen to leave out. It does not prove that Recall recognises a real private browser window, because that choice reads the browser's Accessibility title and the check's own window is not a browser.
 - No frames while a private window, a blocked site, or a browser page whose address Recall cannot read is in front. `recall status` says so on the visual record line, naming only the app, for example "skipping frames while a private or blocked window of Google Chrome is in front, since 2:14 PM (12 min skipped today)". The total counts the gaps between dropped frames, at most 10 seconds each, and starts again at midnight.
 - A browser window stays in the video only when the last check read it through Accessibility: its address, an allowed site, and a window title without a private marker. Chrome puts "(Incognito)" only in the title Accessibility reports, not in the window list, so Recall reads that one. Every other browser window is left out on every display, in front or not: private windows, blocked sites, pages whose address or title it could not read, new windows not checked yet, and windows not on screen. `recall status` says so on the visual record line, by app and kind only, for example "leaving out of the video a private window in Google Chrome".
 - Each frame waits in memory until a check that started after it has passed, 2 to 5 seconds. A check that finds a newly left-out window drops the waiting frames and 2 seconds more, and a new browser window drops the frames from 1 second before it opened until the filter has caught up.
@@ -468,6 +468,33 @@ Choose **Settings… > AI Apps > Manage Codex and Claude Desktop…** in Recall.
 For help from an agent in a new chat, choose **Settings → AI Apps → Save Instructions…** and attach the file. It contains only [setup and test steps](docs/first-run.md#instructions-for-your-agent). If your agent already has Recall tools, just ask it directly.
 
 To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access. **Quit & Close AI Connections** asks Recall’s registered helpers to stop. Manage manual entries in the client.
+
+### Recording Recall's own windows
+
+Recall leaves its own windows out unless you choose otherwise. **Settings… > Recording > Record Recall’s Own Windows** has three choices:
+
+- **Off**, the default. Nothing changes.
+- **While Marking** records them only between starting and stopping a marked range. They stop as soon as Marking stops.
+- **Always** records them whenever screen recording is on.
+
+With it on, Recall saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text labelled Recall, while one of them is the window in front. This lets you mark a range, show what you mean in Recall, and hand both your words and those windows to an agent.
+
+A Recall window can show old history, so Recall checks each one first, which takes about a second. It leaves the window out when it shows:
+
+- anything from an app or site you excluded or hid from AI apps, a browser page with no saved address, or something already deleted
+- a stretch of video with no saved list of the apps in it
+- an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
+- text close to its expiry date
+
+Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden Apps**, **Diagnostics** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+
+What happens to these recordings:
+
+- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its pictures. Those later recordings might show it. Other apps' text, video and audio outside the minutes you chose stay.
+- Changing any setting in `config.json`, which includes hiding an app, hides earlier Recall-window recordings from AI apps while any hide rule is on.
+- They expire with your text settings: after 7 days, or half the text limit if that is shorter. They go the first time the cleanup finds expired text.
+- They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them.
+- While you drag a Recall window, or for 2 seconds after it closes, video of the displays it touched counts as part of its recording and is deleted with it.
 
 ### Record private windows
 

@@ -57,16 +57,17 @@ extension RecallDatabase {
         var deleted = try inTransaction {
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()
-            let reach = try moments.earliest(overlapping: start, end)
+            let copies =
+                try moments.earliest(overlapping: start, end).map {
+                    try deleteCopies(from: $0, to: .distantFuture)
+                } ?? DeletedCopies()
             _ = try video.deleteFrames(from: start, to: end)
-            deleted.videoSegments = try video.deleteSegments(from: start, to: end)
-            deleted.moments = try moments.delete(from: start, to: end)
+            deleted.videoSegments =
+                try video.deleteSegments(from: start, to: end) + copies.videoSegments
+            deleted.moments = try moments.delete(from: start, to: end) + copies.moments
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
             deleted.pins = try pins.delete(from: start, to: end)
-            let copies = try reach.map(deleteCopies(madeSince:)) ?? DeletedCopies()
-            deleted.moments += copies.moments
-            deleted.videoSegments += copies.videoSegments
             deleted.copyFiles = copies.videoSegments.map(\.file)
             deleted.frames = framesBefore - (try video.frameCount())
             try BackupRetirement.enqueue(in: database, directory: directory)
@@ -80,16 +81,6 @@ extension RecallDatabase {
                     remove: removePending,
                     preserving: mediaFilePaths
                 )
-                for copy in copies.spans {
-                    deleted.pendingFilesDeleted += try PendingMediaRows.discard(
-                        in: folder,
-                        writtenSince: copy.start,
-                        before: copy.end.addingTimeInterval(CoverageLimits.maxSegmentSpan),
-                        deleting: [],
-                        remove: removePending,
-                        preserving: mediaFilePaths
-                    )
-                }
             }
             return deleted
         }

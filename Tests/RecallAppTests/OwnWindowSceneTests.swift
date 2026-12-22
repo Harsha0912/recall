@@ -129,7 +129,7 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     let recorder = OwnWindowRecorder(
         context: fixture.context,
         windows: windows,
-        timing: OwnWindowRecorder.Timing(settle: 0.02, tick: 0.05, afterwards: 0.05)
+        timing: OwnWindowRecorder.Timing(settle: 0.02, tick: 0.05)
     )
     try await recorder.start()
     var control = RecordingState()

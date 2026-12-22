@@ -118,7 +118,8 @@ final class OpenSegment: @unchecked Sendable {
             encoderDone = true
             if cancelRequested { throw CancellationError() }
         }
-        if let ownWindow, !ownWindows.stillStands(ownWindow) { throw CancellationError() }
+        let copies = ownWindow.map(ownWindows.copies) ?? []
+        guard ownWindow == nil || !copies.isEmpty && !localOnly else { throw CancellationError() }
         return ClosedSegment(
             displayID: displayID,
             startedAt: startedAt,
@@ -126,7 +127,8 @@ final class OpenSegment: @unchecked Sendable {
             width: encoder.width,
             height: encoder.height,
             movie: movie,
-            frames: frames
+            frames: frames,
+            copies: copies
         )
     }
 
@@ -208,4 +210,5 @@ public struct ClosedSegment: Sendable {
     public var height: Int
     public var movie: Data
     public var frames: [KeptFrame]
+    public var copies: [UUID] = []
 }

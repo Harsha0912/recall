@@ -16,12 +16,23 @@ final class CaptureGate: @unchecked Sendable {
     let identity = UUID()
     private let listWindows: @Sendable () -> [OnScreenWindow]
     private let ownWindows: OwnWindows
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private var ownPlace: OwnPlace?
+    private var ownPast: [(place: OwnPlace, until: ContinuousClock.Instant)] = []
+    static let ownFramesInFlight: Duration = .seconds(2)
+
+    private struct OwnPlace: Equatable {
+        var frame: CGRect
+        var token: UUID?
+    }
 
     init(
         exclusions: ExclusionList,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
-        ownWindows: OwnWindows = .shared
+        ownWindows: OwnWindows = .shared,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
+        self.now = now
         self.exclusions = exclusions
         self.listWindows = listWindows
         self.ownWindows = ownWindows
@@ -54,6 +65,9 @@ final class CaptureGate: @unchecked Sendable {
                     departed[known, default: [:]][window] = Self.framesInFlight
                 }
             }
+            if self.plan?.ownWindows.isEmpty == false, plan.ownWindows.isEmpty {
+                leaveOwnPlaceLocked()
+            }
             self.plan = plan
             self.exclusions = exclusions
             isUpdating = false
@@ -78,6 +92,32 @@ final class CaptureGate: @unchecked Sendable {
             localOnlyPlaces = [:]
             departed = [:]
             everLocalOnly = []
+            ownPlace = nil
+            ownPast = []
+        }
+    }
+
+    private func leaveOwnPlaceLocked() {
+        let left = ownPlace ?? OwnPlace(frame: .infinite)
+        ownPast.append((left, now() + Self.ownFramesInFlight))
+        ownPlace = nil
+    }
+
+    private func seeOwnWindow(at frame: CGRect, token: UUID?) {
+        lock.withLock {
+            if let last = ownPlace, last.frame != frame {
+                let crossed = OwnPlace(frame: last.frame.union(frame), token: last.token)
+                ownPast.append((crossed, now() + Self.ownFramesInFlight))
+            }
+            ownPlace = OwnPlace(frame: frame, token: token)
+        }
+    }
+
+    private func recentOwnPlace(on displayFrame: CGRect) -> OwnPlace? {
+        lock.withLock {
+            let time = now()
+            ownPast.removeAll { $0.until < time }
+            return ownPast.last { $0.place.frame.intersects(displayFrame) }?.place
         }
     }
 
@@ -207,14 +247,25 @@ final class CaptureGate: @unchecked Sendable {
         var ownWindow: UUID?
         let own = windows.filter { $0.processID == plan.ownProcessID }
         for windowID in plan.ownWindows.keys {
-            guard let window = own.first(where: { $0.windowID == windowID }),
-                let token = ownWindows.admitted(windowID)
-            else { return .filterChanging }
+            guard let window = own.first(where: { $0.windowID == windowID }) else {
+                return .filterChanging
+            }
+            let token = ownWindows.admitted(windowID)
+            seeOwnWindow(at: window.frame, token: token)
+            guard
+                window.frame.intersects(displayFrame)
+                    || recentOwnPlace(on: displayFrame) != nil
+            else { continue }
+            guard let token else { return .filterChanging }
             guard
                 !own.contains(where: {
                     $0.windowID != windowID && $0.frame.intersects(window.frame)
                 })
             else { return .unjudgedWindow }
+            ownWindow = token
+        }
+        if ownWindow == nil, let recent = recentOwnPlace(on: displayFrame) {
+            guard let token = recent.token else { return .filterChanging }
             ownWindow = token
         }
         for window in windows where window.frame.intersects(displayFrame) {
