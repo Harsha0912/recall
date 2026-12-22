@@ -1,0 +1,93 @@
+import Foundation
+
+enum TextBytes {
+    enum Kind {
+        case word, symbol, space, newline
+    }
+
+    static func ready(_ text: String, folding: (String) -> String) -> String {
+        text.utf8.allSatisfy { $0 < 128 } ? text : folding(text)
+    }
+
+    @inline(__always)
+    static func kind(of bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> (Kind, width: Int) {
+        let byte = bytes[index]
+        return byte < 128 ? (ascii(byte), 1) : wide(bytes, at: index)
+    }
+
+    private static func wide(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        at index: Int
+    ) -> (Kind, width: Int) {
+        let byte = bytes[index]
+        let width = min(byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : 2, bytes.count - index)
+        var value = UInt32(byte) & (0xFF >> UInt32(width + 1))
+        for next in 1..<max(width, 1) { value = value << 6 | UInt32(bytes[index + next] & 0x3F) }
+        guard let scalar = Unicode.Scalar(value) else { return (.symbol, width) }
+        if value == 0x85 || value == 0x2028 || value == 0x2029 { return (.newline, width) }
+        let properties = scalar.properties
+        if properties.isAlphabetic || properties.numericType != nil
+            || properties.generalCategory == .nonspacingMark
+        {
+            return (.word, width)
+        }
+        return (properties.isWhitespace ? .space : .symbol, width)
+    }
+
+    static func lowercase(_ byte: UInt8) -> UInt8 {
+        byte >= 65 && byte <= 90 ? byte | 32 : byte
+    }
+
+    static func matches(
+        _ word: [UInt8],
+        in bytes: UnsafeBufferPointer<UInt8>,
+        at start: Int
+    ) -> Bool {
+        guard start + word.count <= bytes.count else { return false }
+        for offset in word.indices where lowercase(bytes[start + offset]) != word[offset] {
+            return false
+        }
+        return true
+    }
+
+    static func initials(of words: [[UInt8]]) -> [Bool] {
+        var initials = [Bool](repeating: false, count: 256)
+        for word in words where !word.isEmpty { initials[Int(word[0])] = true }
+        return initials
+    }
+
+    static func lines(in text: String, containing words: [String]) -> Set<String> {
+        let words = words.map { Array($0.utf8) }
+        let initials = initials(of: words)
+        var text = ready(text) { $0.lowercased() }
+        return text.withUTF8 { bytes in
+            var found: Set<String> = []
+            var start = 0
+            var hit = false
+            var index = 0
+            while index <= bytes.count {
+                let (kind, width) = index < bytes.count ? kind(of: bytes, at: index) : (.newline, 1)
+                if kind == .newline {
+                    if hit {
+                        let line = String(decoding: bytes[start..<index], as: UTF8.self)
+                        found.insert(line.lowercased().trimmingCharacters(in: .whitespaces))
+                    }
+                    start = index + width
+                    hit = false
+                } else if !hit, initials[Int(lowercase(bytes[index]))] {
+                    hit = words.contains { matches($0, in: bytes, at: index) }
+                }
+                index += width
+            }
+            return found
+        }
+    }
+
+    @inline(__always)
+    private static func ascii(_ byte: UInt8) -> Kind {
+        let letter = byte | 32
+        if letter >= 97 && letter <= 122 || byte >= 48 && byte <= 57 { return .word }
+        if byte >= 10 && byte <= 13 { return .newline }
+        return byte == 32 || byte == 9 ? .space : .symbol
+    }
+}
