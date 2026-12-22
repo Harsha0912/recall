@@ -126,6 +126,7 @@ private struct History {
         at hours: Double = 0,
         after mark: CleanupMark? = nil,
         dryRun: Bool = false,
+        keepsMedia: Bool = false,
         free: Int64?,
         meanwhile: @escaping @Sendable () -> Void = {}
     ) throws -> RetentionReport {
@@ -138,7 +139,7 @@ private struct History {
                 meanwhile()
                 return free
             }
-        ).run(now: date(hours), dryRun: dryRun)
+        ).run(now: date(hours), dryRun: dryRun, keepsMedia: keepsMedia)
     }
 
     @discardableResult
@@ -146,9 +147,16 @@ private struct History {
         _ schedule: inout RetentionSchedule,
         _ policy: RetentionPolicy = automatic(),
         at hours: Double,
+        keepsMedia: Bool = false,
         free: Int64?
     ) throws -> RetentionReport {
-        let report = try clean(policy, at: hours, after: schedule.mark, free: free)
+        let report = try clean(
+            policy,
+            at: hours,
+            after: schedule.mark,
+            keepsMedia: keepsMedia,
+            free: free
+        )
         schedule.finished(report, startedAt: date(hours))
         return report
     }
@@ -477,6 +485,41 @@ func whatIsLeftOverCountsTowardTheNextCleanup(added: Int64, runs: Int, lost: Int
 
     #expect(before.subtracting(try history.videoFiles()).count == 1)
     #expect(next.budget?.leftOver == 50_000_000)
+}
+
+@Test(arguments: [false, true])
+func whatGoogleDriveHeldBackIsNotDeletedAllAtOnceLater(signsInAgain: Bool) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 9)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, keepsMedia: true, free: gigabyte)
+    for run in 1...8 {
+        for piece in 0..<2 { try history.addVideo(at: Double(run * 6 - piece - 1)) }
+        let report = try history.clean(
+            &schedule,
+            at: Double(run * 6),
+            keepsMedia: true,
+            free: gigabyte
+        )
+        #expect(report.budget?.videoSegments.isEmpty == true)
+        #expect(schedule.mark?.leftOver == 0)
+    }
+    let before = try history.videoFiles()
+    #expect(before.count == 88)
+    try history.addVideo(at: 53)
+
+    if signsInAgain {
+        let planned = try history.clean(
+            at: 54,
+            after: schedule.mark,
+            dryRun: true,
+            free: gigabyte
+        )
+        #expect(MediaArchiver.files(goingIn: planned).count == 1)
+    } else {
+        try history.clean(&schedule, at: 54, free: gigabyte)
+        #expect(before.subtracting(try history.videoFiles()).count == 1)
+    }
 }
 
 @Test func aBigImportOrAClockChangeCostsNoMoreThanWasRecorded() throws {

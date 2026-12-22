@@ -288,6 +288,7 @@ public struct StorageBudget: Sendable {
                 plan = try self.plan(now: now, sizes: settled(now: now), leaving: Leaving())
             }
             report.follow(plan)
+            if keepsMedia { report.leftOver = 0 }
             guard plan.isOver, plan.shortfall == nil else { return report }
             if keepsMedia {
                 let held = !plan.videoSegments.isEmpty || !plan.audioSegments.isEmpty
