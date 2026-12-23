@@ -374,9 +374,16 @@ extension MenuState {
         }
     }
 
+    private static let reopenLater =
+        "Recall is deleting or cleaning up. Reopen it only after that."
+
+    var reopenAdvice: String {
+        isHistoryBusy ? Self.reopenLater : "If this stays, reopen Recall."
+    }
+
     var videoNote: [String] {
-        let wait = "Recall is deleting or cleaning up. Reopen it only after that."
-        let ifThisStays = isHistoryBusy ? wait : "If this stays, reopen Recall."
+        let wait = Self.reopenLater
+        let ifThisStays = reopenAdvice
         if isScreenStuck { return ["Your screen isn’t being recorded right now.", ifThisStays] }
         guard phase == .recording, control.recordsScreenPixels,
             let line = sourceLines.first(where: { $0.hasPrefix("Visual record: ") })
@@ -424,7 +431,10 @@ extension MenuState {
     }
 
     var statusPageLine: String? {
-        guard phase == .recording else { return stateLine }
+        if shownQuietStop?.part == .looking { return menuStatus }
+        guard phase == .recording else {
+            return shownQuietStop == nil ? stateLine : menuStatus
+        }
         return permissionProblem == nil || hasFailureBesidesPermission ? menuStatus : nil
     }
 
