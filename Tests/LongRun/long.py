@@ -610,14 +610,50 @@ def seed(*parts):
         return "TIMED OUT"
 
 
-def empties():
-    found_ = [int(n) for line in watch.status().get("sources") or [] for n in re.findall(r"(\d+) empty with sound", line)]
-    return max(found_, default=0)
+def tried_clips():
+    text = " ".join(watch.status().get("sources") or [])
+    return [max([int(n) for n in re.findall(pattern, text)], default=0) for pattern in (r"(\d+) empty with sound", r"(\d+) chunks transcribed")]
+
+
+def waiting_clips():
+    told = re.search(r"WAITING (\d+)", seed("0", "waiting"))
+    return int(told.group(1)) if told else None
+
+
+def doubts():
+    serious = ("NOT TESTED", "stuck", "macOS", "ended by itself", "could not look", "timed out")
+    return [name for name, count in problems.items() if any(word in name for word in serious) or "measuring failed" in name and count > 5]
+
+
+def kept_round(number, since, new):
+    time.sleep(45)
+    kinds_ = collections.defaultdict(list)
+    for mark in new:
+        kinds_[marks[mark][1]].append(mark)
+    least = {"write": 10, "web": 4, "switch": 4, "terminal": 3}
+    shown = {kind: len(kinds_[kind]) for kind in least}
+    picked = [mark for kind in least for mark in kinds_[kind][-3:]]
+    kept = 0
+    for mark in picked:
+        answer = ask("/v1/search", q=mark, mode="keyword", limit=5).decode(errors="replace").replace("*", "").lower()
+        kept += any(mark in json.dumps(one) for one in json.loads(answer).get("results", []))
+    pictures, at = 0, since
+    while at < time.time():
+        pictures += len(json.loads(ask("/v1/frames", since=stamp(at), until=stamp(min(time.time(), at + 300)), limit=1000)).get("frames", []))
+        at += 300
+    say("  KEPT round", number, "shown", shown, "searched", len(picked), "found", kept, "pictures", pictures)
+    if any(shown[kind] < count * min(1, scale) for kind, count in least.items()):
+        problems[f"NOT TESTED, round {number}: too little on screen {shown}"] += 1
+    if kept < 0.7 * len(picked) or pictures < 20 * min(1, scale):
+        problems[f"NOT TESTED, round {number}: Recall kept too little, {kept} of {len(picked)} marks, {pictures} pictures"] += 1
+    return True
 
 
 def lowest(since, until):
     inside = [(size, pid) for at, pid, size in list(watch.sizes) if since <= at <= until]
-    return round(min(inside)[0], 1) if inside and len({pid for _, pid in inside}) == 1 else None
+    if len(inside) < (until - since) / 15 or len({pid for _, pid in inside}) != 1:
+        return None
+    return round(min(inside)[0], 1)
 
 
 def look_inside(when_):
@@ -656,7 +692,7 @@ def quiet(name, minutes):
 
 
 def retry_clips(number):
-    before = empties()
+    before, left = tried_clips(), waiting_clips()
     added = seed("11", "clips")
     say("CLIPS round", number, added)
     if "CLIPS added 11" not in added:
@@ -664,23 +700,23 @@ def retry_clips(number):
     began = time.time()
     watch.present = False
     say("  PAUSE", command("pause"))
-    waiting = "?"
+    waiting = None
     while time.time() - began < 240:
         time.sleep(15)
-        waiting = seed("0", "waiting")
-        if waiting == "WAITING 0":
+        waiting = waiting_clips()
+        if None not in (waiting, left) and waiting <= left:
             break
     say("  RESUME", command("resume"))
     while time.time() - began < 330 and not watch.recording():
         time.sleep(1)
     watch.present = True
     time.sleep(20)
-    got = empties() - before
-    say("  RETRIED round", number, waiting, "clips without text", got, "seconds", round(time.time() - began), "recording", watch.recording())
-    if waiting != "WAITING 0":
+    empty, words = (now - old for now, old in zip(tried_clips(), before))
+    say("  RETRIED round", number, "waiting before", left, "after", waiting, "clips without text", empty, "with text", words, "seconds", round(time.time() - began), "recording", watch.recording())
+    if None in (waiting, left) or waiting > left or empty + words < 11:
         problems[f"NOT TESTED, round {number}: the added clips were not all tried"] += 1
-    elif got < 6:
-        problems[f"round {number}: most added clips gave text or no count, only {got} came back empty"] += 1
+    elif empty < 6:
+        problems[f"note, round {number}: Recall heard words in {words} of the noise clips"] += 1
 
 
 def busy(number):
@@ -688,7 +724,7 @@ def busy(number):
     if not watch.recording():
         problems[f"NOT TESTED, round {number}: not recording after the clips"] += 1
     watch.fresh_block()
-    before = len(marks)
+    before, first = set(marks), time.time()
     say("  CALL MODE", command("call-mode", "on"))
     look_inside(f"round {number}, after the clips")
     subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
@@ -703,9 +739,11 @@ def busy(number):
     look_inside(f"round {number}, after speech")
     time.sleep(45)
     entries = safely("speech", speech_between, began, time.time())
-    words = sum(len(text.split()) for _, text in entries or [])
-    say("  HEARD round", number, "words", words, "call mode", mode)
-    if words < 150 * min(1, scale) or not mode:
+    third = (calls[-1]["to"] - began) / 3
+    thirds = [sum(len(text.split()) for at, text in entries or [] if began + i * third - 5 <= at < began + (i + 1) * third - (0 if i == 2 else 5)) for i in range(3)]
+    words = sum(thirds)
+    say("  HEARD round", number, "words in each third", thirds, "call mode", mode)
+    if words < 400 * min(1, scale) or min(thirds) < 60 * min(1, scale) or not mode:
         problems[f"NOT TESTED, round {number}: only {words} words heard in the call, call mode {mode}"] += 1
     subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
     time.sleep(5)
@@ -713,9 +751,10 @@ def busy(number):
         drive(kind, length * min(1, scale))
     look_inside(f"round {number}, after screen changes")
     off = watch.fresh_block().off
-    say("  SHOWN round", number, "marks", len(marks) - before, "seconds not recording", round(off))
-    if len(marks) - before < 20 * min(1, scale) or off > 30:
-        problems[f"NOT TESTED, round {number}: {len(marks) - before} marks shown, not recording for {round(off)} s"] += 1
+    say("  SHOWN round", number, "seconds not recording", round(off))
+    if off > 30:
+        problems[f"NOT TESTED, round {number}: not recording for {round(off)} s"] += 1
+    safely(f"round {number}, what Recall kept", kept_round, number, first, [mark for mark in list(marks) if mark not in before])
 
 
 def rounds():
@@ -729,10 +768,11 @@ def rounds():
         used = watch.fresh_block().rates().get("recall", 0)
         index = [line for line in watch.status().get("sources") or [] if line.startswith("Meaning index")]
         left = re.search(r"([1-9]\d*) indexed, (\d+) waiting", index[0]) if index else None
-        calm = calm + 1 if used < 10 and left and int(left.group(2)) < 50 else 0
+        calm = calm + 1 if used < 15 and left and int(left.group(2)) < 50 else 0
     say("WARM-UP minutes", round((time.time() - began) / 60), "calm" if calm >= 5 else "STILL BUSY", index[:1])
     if calm < 5:
         problems["NOT TESTED, the made-up history was still being indexed, so the lows are not a fair start"] += 1
+        raise SystemExit("NOT MEASURED, the made-up history never finished indexing")
     lows = [quiet("start", 15)]
     for number in (1, 2, 3):
         busy(number)
@@ -742,16 +782,17 @@ def rounds():
         steps = [round(b - a, 1) if a is not None and b is not None else None for a, b in zip(lows, lows[1:])]
         say("ROUNDS lows MB", lows, "steps", steps)
     question()
+    say("DOUBTS", doubts())
     if None in lows:
         problems["NOT TESTED, a quiet stretch has no low"] += 1
-        say("ROUNDS VERDICT NOT MEASURED, see PROBLEMS")
+        say("ROUNDS VERDICT NOT MEASURED, see DOUBTS")
     else:
         least = max(5, lows[1] * 0.03)
         up = [b - a > least for a, b in zip(lows[1:], lows[2:])]
         if all(up):
-            verdict = "GROWS EVERY ROUND" + (", but see PROBLEMS" if problems else "")
-        elif problems:
-            verdict = "NOT MEASURED, see PROBLEMS"
+            verdict = "GROWS EVERY ROUND" + (", but see DOUBTS" if doubts() else "")
+        elif doubts():
+            verdict = "NOT MEASURED, see DOUBTS"
         elif any(up):
             verdict = "GREW IN ONE OF TWO REPEATS, look at the numbers"
         else:
