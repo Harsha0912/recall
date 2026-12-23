@@ -81,6 +81,24 @@ final class AppController {
         update { $0.hasEverSaved = true }
     }
 
+    func lookForEarlierHistory(
+        in database: RecallDatabase,
+        dataDirectory: URL,
+        otherFolder: @escaping @Sendable () -> URL?,
+        isCurrent: () -> Bool = { true }
+    ) async {
+        guard state.hasEverSaved == false, state.hasEarlierHistory != true else { return }
+        let found = await Task.detached {
+            try? OlderHistorySearch.finds(
+                besides: database,
+                in: dataDirectory,
+                otherFolder: otherFolder()
+            )
+        }.value
+        guard isCurrent(), state.hasEarlierHistory != found else { return }
+        update { $0.learnEarlierHistory(found) }
+    }
+
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
         guard try control.read().timedPauseIsOver(at: now) else { return }
         try save { saved in

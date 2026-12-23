@@ -42,7 +42,7 @@ Check that recording is paused in the menu bar. In the welcome window, choose **
 
 When you see **Recording requested**, check the Recall menu for active sources. If the window shows **Access needed**, choose **Review Permissions…**. After allowing screen recording, quit Recall and open it again. Choose **Open search** to search saved history on this Mac without AI. **Check your first answer** takes you straight to a guided search. Opening the guide gives no app access.
 
-If you closed the welcome window too early, choose **Finish Setup…** in the Recall menu. It’s there while Recall is paused with no end time, until something has been saved. If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Status** for recording status.
+If you closed the welcome window too early, choose **Finish Setup…** in the Recall menu. It’s there while Recall is paused with no end time, until something has been saved. It isn’t there when Recall finds an older history or can’t tell whether there is one. If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Status** for recording status.
 
 ## 4. Make a harmless moment
 

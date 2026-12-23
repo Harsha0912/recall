@@ -361,7 +361,7 @@ extension AppDelegate {
                     isFinished = true
                     unfinishedDeletes -= 1
                     if report.records.backupRemovalPending { sendDeletionsSoon() }
-                    findEarlierRecordings()
+                    findEarlierRecordings(afterRemovingSome: report.earlierDeleted > 0)
                     await localServer?.clearFrameCache()
                     guard isCurrent() else { return }
                     searchPanel.dismiss()
@@ -396,9 +396,16 @@ extension AppDelegate {
         }
     }
 
-    func findEarlierRecordings() {
+    func findEarlierRecordings(afterRemovingSome: Bool = false) {
         guard let context else { return }
+        if afterRemovingSome { controller.update { $0.learnEarlierHistory(true) } }
         Task {
+            await controller.lookForEarlierHistory(
+                in: context.database,
+                dataDirectory: context.dataDirectory,
+                otherFolder: { RecallConfig.otherDefaultDirectory(for: context.dataDirectory) },
+                isCurrent: { self.context?.database === context.database }
+            )
             let note = await Task.detached(priority: .utility) {
                 EarlierRecordingsNote.find(
                     in: context.database,
@@ -484,7 +491,7 @@ extension AppDelegate {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
                 statusWriter.retention = report.summary
-                findEarlierRecordings()
+                findEarlierRecordings(afterRemovingSome: report.earlierExpired > 0)
                 retention.finished(report, startedAt: now)
                 let note = retention.cleanups.limitNote
                 if note != controller.state.storageLimitNote {

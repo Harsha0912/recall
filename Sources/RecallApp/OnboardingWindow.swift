@@ -23,6 +23,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var latestSeen: @MainActor () async -> String? = { nil }
     var menuBarItemShown: () -> Bool? = { nil }
     var isSetupUnfinished: () -> Bool = { false }
+    var present: @MainActor (NSWindow) -> Void = { AskedWindow.show($0) }
     var restore: (() -> Void)?
     var onClosed: () -> Void = {}
 
@@ -65,9 +66,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func bringForwardIfVisible() -> Bool {
         guard let window, window.isVisible else { return false }
-        AskedWindow.show(window)
-        window.orderFrontRegardless()
+        bringForwardAsAsked(window)
         return true
+    }
+
+    private func bringForwardAsAsked(_ window: NSWindow) {
+        present(window)
+        window.orderFrontRegardless()
     }
 
     private static func bringForward(_ window: NSWindow, inFront: Bool = true) {
@@ -78,7 +83,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func showSetup() {
         closeLastPage()
-        show()
+        show(asked: true)
     }
 
     func closeLastPage() {
@@ -88,19 +93,30 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         window.close()
     }
 
-    func show(returning: Bool = false, moved: Bool = false, inFront: Bool = true) {
-        if let window { return Self.bringForward(window) }
-        let model = makeModel(returning: returning, moved: moved)
+    func show(
+        returning: Bool = false,
+        moved: Bool = false,
+        inFront: Bool = true,
+        asked: Bool = false
+    ) {
+        if let window {
+            guard asked else { return Self.bringForward(window) }
+            model?.wasAskedFor = true
+            return bringForwardAsAsked(window)
+        }
+        let model = makeModel(returning: returning, moved: moved, asked: asked)
         let window = makeWindow(model: model)
         if returning { window.title = "Recall" }
         Self.center(window)
         model.startPolling()
+        if asked { return bringForwardAsAsked(window) }
         Self.bringForward(window, inFront: inFront)
     }
 
     func makeModel(
         returning: Bool,
         moved: Bool,
+        asked: Bool = false,
         loginItem: LoginItem = .system,
         check: @escaping () -> PermissionReport = { Permissions.current() }
     ) -> OnboardingModel {
@@ -114,6 +130,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             isUnfinished: isSetupUnfinished
         )
         model.isReturning = returning
+        model.wasAskedFor = asked
         model.wasSetUp = record != nil
         model.hasMoved = moved
         if moved { model.wasSkipped = record?.skipped ?? [] }
@@ -202,7 +219,6 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private func finish(startRecording: Bool, onlyIfResumed: Bool = false) {
         guard let model, let window else { return }
         if startRecording {
-            guard !model.hasJustChanged else { return }
             model.refresh()
             guard !model.hasJustChanged, !model.keepsRecording else { return }
             guard model.startRecording(in: dataDirectory, onlyIfResumed: onlyIfResumed) else {

@@ -65,11 +65,31 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         home.appendingPathComponent("Recall", isDirectory: true)
     }
 
+    private static func currentDataDirectory(home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/Recall", isDirectory: true)
+    }
+
+    package static func otherDefaultDirectory(
+        for dataDirectory: URL,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL? {
+        let current = currentDataDirectory(home: home)
+        let legacy = legacyDataDirectory(home: home)
+        switch dataDirectory.standardizedFileURL.path {
+        case legacy.standardizedFileURL.path: return current
+        case current.standardizedFileURL.path:
+            let files = FileManager.default
+            guard (try? files.destinationOfSymbolicLink(atPath: legacy.path)) == nil else {
+                return legacy
+            }
+            let checkout = legacy.appendingPathComponent(".git").path
+            return files.fileExists(atPath: checkout) ? nil : legacy
+        default: return nil
+        }
+    }
+
     public static func defaultDataDirectory(home: URL) -> URL {
-        let current = home.appendingPathComponent(
-            "Library/Application Support/Recall",
-            isDirectory: true
-        )
+        let current = currentDataDirectory(home: home)
         let legacy = legacyDataDirectory(home: home)
         let files = FileManager.default
         let keepsLegacy =

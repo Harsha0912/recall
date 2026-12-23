@@ -168,6 +168,107 @@ package struct EarlierHistory {
         }
     }
 
+    package func hasUnlistedHistory(
+        beforeListing: (URL) throws -> Void = { _ in }
+    ) throws -> Bool {
+        guard let startedAt else { throw CocoaError(.fileReadUnknown) }
+        let copies = try DatabaseUpgrade.listBackups(in: dataDirectory)
+        if copies.contains(where: { $0.date < startedAt }) { return true }
+        let own = Set(["", "-wal", "-shm", "-journal", DatabaseUpgrade.progressSuffix])
+        let known = Set(own.map { RecallDatabase.fileName + $0 } + copies.map(\.name))
+        for name in try Self.names(in: dataDirectory)
+        where Self.isDatabaseName(name) && !known.contains(name) {
+            let isCopyPart = ["-wal", "-shm"].contains { suffix in
+                name.hasSuffix(suffix) && known.contains(String(name.dropLast(suffix.count)))
+            }
+            guard isCopyPart else { throw CocoaError(.fileReadUnknown) }
+        }
+        return try Self.hasFile(in: dataDirectory, beforeListing) { url, path, info in
+            Self.isRecording(path) || recording(at: url, path: path, info: info, owner: nil) != nil
+        }
+    }
+
+    package static func isHistoryLeft(in dataDirectory: URL) throws -> Bool {
+        guard let folder = try presentStatus(of: dataDirectory) else { return false }
+        let coverage = CoverageFiles(dataDirectory: dataDirectory).folder
+        let inner = [
+            MediaFolder(dataDirectory: dataDirectory).root, coverage.dataDirectory, coverage.root,
+        ]
+        guard folder.st_mode & S_IFMT != S_IFLNK else { throw CocoaError(.fileReadUnknown) }
+        let databases = try names(in: dataDirectory).filter(isDatabaseName)
+        if databases.contains(where: { $0.hasPrefix(RecallDatabase.fileName) }) { return true }
+        for url in inner {
+            guard let info = try presentStatus(of: url) else { continue }
+            guard info.st_mode & S_IFMT != S_IFLNK else { throw CocoaError(.fileReadUnknown) }
+        }
+        if try hasFile(in: dataDirectory, { _ in }, where: { _, path, _ in isRecording(path) }) {
+            return true
+        }
+        guard databases.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        return false
+    }
+
+    private static func isDatabaseName(_ name: String) -> Bool {
+        name.contains(".db") && !name.hasSuffix(".lock")
+    }
+
+    private static func isRecording(_ path: String) -> Bool {
+        path.hasSuffix(".\(EncryptedFileFormat.fileExtension)")
+    }
+
+    private static func hasFile(
+        in dataDirectory: URL,
+        _ beforeListing: (URL) throws -> Void,
+        where matches: (URL, String, stat) -> Bool
+    ) throws -> Bool {
+        let coverage = CoverageFiles(dataDirectory: dataDirectory).folder
+        if try presentStatus(of: coverage.dataDirectory) != nil {
+            _ = try names(in: coverage.dataDirectory)
+        }
+        return try [MediaFolder(dataDirectory: dataDirectory).root, coverage.root].contains {
+            guard try presentStatus(of: $0) != nil else { return false }
+            return try hasFile(under: $0, path: "", beforeListing, where: matches)
+        }
+    }
+
+    private static func hasFile(
+        under directory: URL,
+        path: String,
+        _ beforeListing: (URL) throws -> Void,
+        where matches: (URL, String, stat) -> Bool
+    ) throws -> Bool {
+        try beforeListing(directory)
+        for name in try names(in: directory) where !name.hasPrefix(".") {
+            let url = directory.appendingPathComponent(name)
+            let inner = path.isEmpty ? name : "\(path)/\(name)"
+            guard let info = try presentStatus(of: url) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            switch info.st_mode & S_IFMT {
+            case S_IFDIR:
+                if try hasFile(under: url, path: inner, beforeListing, where: matches) {
+                    return true
+                }
+            case S_IFREG: if matches(url, inner, info) { return true }
+            case S_IFLNK: throw CocoaError(.fileReadUnknown)
+            default: continue
+            }
+        }
+        return false
+    }
+
+    private static func names(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    }
+
+    private static func presentStatus(of url: URL) throws -> stat? {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return info }
+        let code = errno
+        guard code == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+        return nil
+    }
+
     package func remove(_ recording: EarlierRecording) throws -> Bool {
         try UnsavedMedia.removeIfLoose(recording.url) {
             try recording.owner.map { try !database.isMediaSaved($0) } ?? true
