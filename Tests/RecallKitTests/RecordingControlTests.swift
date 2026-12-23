@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallTestSupport
 import Testing
 
@@ -144,7 +145,7 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
     defer { observation.cancel() }
 
     try RecordingControl(dataDirectory: control.dataDirectory).update { $0.paused = true }
-    try await waitFor { !seen.all.isEmpty }
+    try await waitUntil { !seen.all.isEmpty }
 
     #expect(seen.all == [RecordingState(paused: true)])
 }
@@ -158,7 +159,7 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
     defer { observation.cancel() }
 
     try control.update { $0.paused = true }
-    try await waitFor { seen.all.count == 1 }
+    try await waitUntil { seen.all.count == 1 }
 
     let size = try Data(contentsOf: control.fileURL).count
     var rewrite = Data(#"{"paused": false, "visualRecordEnabled": true}"#.utf8)
@@ -167,11 +168,11 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
     let file = try FileHandle(forWritingTo: control.fileURL)
     try file.write(contentsOf: rewrite)
     try file.close()
-    try await waitFor { seen.all.count == 2 }
+    try await waitUntil { seen.all.count == 2 }
 
     let replacement = RecordingState(paused: true, callMode: true)
     try control.write(replacement)
-    try await waitFor { seen.all.count == 3 }
+    try await waitUntil { seen.all.count == 3 }
 
     #expect(seen.all == [RecordingState(paused: true), RecordingState(), replacement])
 }
@@ -188,14 +189,14 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
         [.posixPermissions: 0],
         ofItemAtPath: control.fileURL.path
     )
-    try await waitFor { !seen.all.isEmpty }
+    try await waitUntil { !seen.all.isEmpty }
     #expect(seen.all == [.unreadable])
 
     try FileManager.default.setAttributes(
         [.posixPermissions: 0o600],
         ofItemAtPath: control.fileURL.path
     )
-    try await waitFor { seen.all.count == 2 }
+    try await waitUntil { seen.all.count == 2 }
     #expect(seen.all == [.unreadable, RecordingState()])
 }
 
@@ -215,11 +216,11 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
     } else {
         try Data().write(to: control.dataDirectory)
     }
-    try await waitFor { !seen.all.isEmpty }
+    try await waitUntil { !seen.all.isEmpty }
     #expect(seen.all == [.unreadable])
 
     try FileManager.default.removeItem(at: control.dataDirectory)
-    try await waitFor { seen.all.count == 2 }
+    try await waitUntil { seen.all.count == 2 }
     #expect(seen.all == [.unreadable, .notSaved])
 }
 
@@ -235,11 +236,11 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
     let target = control.dataDirectory.appendingPathComponent("target")
     try files.createSymbolicLink(at: control.fileURL, withDestinationURL: target)
     #expect(control.currentOrPaused().paused)
-    try await waitFor { !seen.all.isEmpty }
+    try await waitUntil { !seen.all.isEmpty }
     #expect(seen.all == [.unreadable])
 
     try Data("{}".utf8).write(to: target)
-    try await waitFor { seen.all.count == 2 }
+    try await waitUntil { seen.all.count == 2 }
     #expect(seen.all == [.unreadable, .notSaved])
 }
 
@@ -260,7 +261,7 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
         [.posixPermissions: 0o600],
         ofItemAtPath: control.fileURL.path
     )
-    try await waitFor { !seen.all.isEmpty }
+    try await waitUntil { !seen.all.isEmpty }
     #expect(seen.all == [RecordingState()])
 }
 

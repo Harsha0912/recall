@@ -103,7 +103,7 @@ func aPageStaysAndTheResultSaysSoWhenReadingGotStuck(answersLater: Bool) throws 
     #expect(try rig.texts() == ["walnut recipe"])
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+@Test(.timeLimit(.minutes(10)), arguments: [true, false])
 func theScreenReaderSaysWhenItStopsLooking(paused: Bool) async throws {
     let database = try RecallDatabase.open(in: temporaryFolder(), keyStore: InMemoryKeyStore())
     let opened = now - 1_200

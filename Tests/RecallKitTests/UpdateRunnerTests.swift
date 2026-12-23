@@ -10,6 +10,22 @@ import Testing
 
 private typealias Report = UpdateAutomationReport
 
+private let patience = TimeInterval(longestWait)
+
+extension UpdateRecorder.Limits {
+    fileprivate static var patient: Self {
+        .init(stop: patience, launch: patience, health: patience, poll: 0.1)
+    }
+
+    fileprivate static var shortHealth: Self {
+        .init(stop: patience, launch: 60, health: 5, poll: 0.1)
+    }
+
+    fileprivate static var shortStop: Self {
+        .init(stop: 5, launch: patience, health: 5, poll: 0.1)
+    }
+}
+
 private let recorderSource = #"""
     #include <CommonCrypto/CommonDigest.h>
     #include <fcntl.h>
@@ -117,16 +133,24 @@ private let recorderSource = #"""
             if (!capture && elapsed >= up + 0.7) capture = time(NULL);
             int silent = (!strcmp(mode, "dbfail") && !starting && published)
                 || (!strcmp(mode, "hang") && capture && published > 1);
+            if (silent && !strcmp(mode, "hang")) {
+                snprintf(given, sizeof given, "%s/../quiet", data);
+                int fd = open(given, O_WRONLY | O_CREAT, 0600);
+                if (fd >= 0) close(fd);
+            }
             if (!silent) {
                 publish(launch, revision, mode, capture, starting, setup);
                 if ((!strcmp(mode, "dbfail") && !starting) || (!strcmp(mode, "hang") && capture))
                     published++;
             }
+            static char hold[PATH_MAX];
+            snprintf(hold, sizeof hold, "%s/../hold-%s", data, revision);
+            int held = !access(hold, F_OK);
             slurp(control, current, sizeof current);
             if (strcmp(current, initial) && strstr(current, "\"quit\"")) return 0;
             if (!refused && strstr(current, "\"updateStop\"") && strstr(current, launch)) {
                 if (!seen) seen = seconds();
-                if (seconds() - seen >= 0.3) {
+                if (seconds() - seen >= 0.3 && !held) {
                     static char enrolled[4096];
                     slurp(path, enrolled, sizeof enrolled);
                     int source = strstr(enrolled, revision) != NULL;
@@ -195,8 +219,11 @@ private final class Processes: @unchecked Sendable {
 
     func stopAll() {
         for pid in alive { kill(pid, SIGKILL) }
-        let deadline = Date().addingTimeInterval(5)
-        while !alive.isEmpty, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        do {
+            try waitOnThisThread("the killed recorders to end") { alive.isEmpty }
+        } catch {
+            Issue.record(error)
+        }
     }
 }
 
@@ -256,7 +283,7 @@ private struct Rig {
         placed: Bool = true,
         probes: Bool = true,
         steps: Int = 12,
-        limits: UpdateRecorder.Limits = .init(stop: 5, launch: 4, health: 5, poll: 0.1)
+        limits: UpdateRecorder.Limits = .init(stop: patience, launch: 4, health: 5, poll: 0.1)
     ) -> UpdateRunner {
         let checks = self.checks
         var runner = UpdateRunner(
@@ -293,21 +320,28 @@ private struct Rig {
         (try? RecordingControl(dataDirectory: workspace).read().updateStop) != nil
     }
 
-    func onStopRequest(target: Int = 0, _ change: @escaping @Sendable (URL) -> Void) {
+    func onStopRequest(
+        target: Int = 0,
+        _ change: @escaping @Sendable (URL) -> Void
+    ) throws {
         let workspace = self.workspace
         let processes = self.processes
+        let revision = (target == 0 ? old : new).revision
+        let hold = workspace.deletingLastPathComponent()
+            .appendingPathComponent("hold-\(revision)")
+        try Data().write(to: hold)
         Thread.detachNewThread {
-            let deadline = Date().addingTimeInterval(30)
-            while Date() < deadline {
-                let launches = processes.launches
-                if launches.count > target,
-                    (try? RecordingControl(dataDirectory: workspace).read().updateStop?.launchID)
-                        == launches[target]
-                {
-                    change(workspace)
-                    return
+            do {
+                try waitOnThisThread("the stop request") {
+                    let launches = processes.launches
+                    let control = RecordingControl(dataDirectory: workspace)
+                    return launches.count > target
+                        && (try? control.read().updateStop?.launchID) == launches[target]
                 }
-                Thread.sleep(forTimeInterval: 0.01)
+                change(workspace)
+                try FileManager.default.removeItem(at: hold)
+            } catch {
+                Issue.record(error)
             }
         }
     }
@@ -316,13 +350,11 @@ private struct Rig {
         let workspace = self.workspace
         let processes = self.processes
         Thread.detachNewThread {
-            let deadline = Date().addingTimeInterval(30)
-            while Date() < deadline {
-                if processes.launches.count > index {
-                    change(workspace)
-                    return
-                }
-                Thread.sleep(forTimeInterval: 0.01)
+            do {
+                try waitOnThisThread("the launch") { processes.launches.count > index }
+                change(workspace)
+            } catch {
+                Issue.record(error)
             }
         }
     }
@@ -369,15 +401,16 @@ private struct Rig {
                 inheriting: [:]
             )
         )
-        try waitFor { status?.launchID == id && status?.lastCaptureAt != nil }
+        try waitOnThisThread("the first capture") {
+            status?.launchID == id && status?.lastCaptureAt != nil
+        }
         return id
     }
 
-    func waitFor(_ limit: TimeInterval = 8, _ done: () -> Bool) throws {
-        let deadline = Date().addingTimeInterval(limit)
-        while !done() {
-            try #require(Date() < deadline)
-            Thread.sleep(forTimeInterval: 0.05)
+    func waitForSilence() throws {
+        let quiet = workspace.deletingLastPathComponent().appendingPathComponent("quiet")
+        try waitOnThisThread("the recorder to fall silent") {
+            FileManager.default.fileExists(atPath: quiet.path)
         }
     }
 
@@ -595,7 +628,7 @@ struct UpdateRunnerTests {
             let original = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .patient)
             #expect(runner.run().phase == .offered)
             #expect(runner.run().phase == .offered)
             #expect(!rig.quitRequested && rig.processes.alive.count == 1)
@@ -683,16 +716,16 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let handoff = Handoff(rig.runner())
+            let handoff = Handoff(rig.runner(limits: .patient))
             let result = Box()
             Thread.detachNewThread {
-                if let runner = handoff.take() { result.set(runner.run(window: 60)) }
+                if let runner = handoff.take() { result.set(runner.run(window: patience)) }
             }
-            try rig.waitFor { rig.runner().currentOffer() != nil }
+            try waitOnThisThread("the offer") { rig.runner().currentOffer() != nil }
             #expect(rig.runner().run().wait == .busy)
             let offer = try #require(rig.runner().currentOffer())
             _ = try rig.runner().approve(offer: offer.id)
-            try rig.waitFor(60) { result.value != nil }
+            try waitOnThisThread("the runner's answer") { result.value != nil }
             #expect(result.value?.phase == .updated, "\(String(describing: result.value))")
             #expect(try rig.current == rig.new)
         }
@@ -703,7 +736,7 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .shortStop)
             try rig.offerAndApprove(runner)
             #expect(runner.run().phase == .attention)
             let control = try Data(
@@ -725,7 +758,7 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .shortHealth)
             try rig.offerAndApprove(runner)
             let held = runner.run()
             #expect(held.phase == .waiting && held.recovery == nil, "\(held)")
@@ -744,7 +777,7 @@ struct UpdateRunnerTests {
             try rig.key()
             try rig.enroll()
             let lastSaved = try #require(rig.status?.lastSavedAt)
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .shortHealth)
             try rig.offerAndApprove(runner)
             let report = runner.run()
             #expect(report.phase == .rolledBack, "\(report)")
@@ -795,7 +828,7 @@ struct UpdateRunnerTests {
     @Test func onlyACandidateWhoseDatabaseNeverOpenedEndsTheHealthWaitEarly() async throws {
         try await rig(old: "hang") { rig in
             let id = try rig.launchOriginal()
-            Thread.sleep(forTimeInterval: 0.4)
+            try rig.waitForSilence()
             var status = try #require(rig.status)
             let workspace = rig.workspace
             let enrolled = workspace.appendingPathComponent(UpdateEnrollment.fileName)
@@ -844,7 +877,7 @@ struct UpdateRunnerTests {
             ] as [(AppStatus.State, String?)] {
                 status.state = state
                 status.message = message
-                let early = try probe(id, enrolled: rig.new, health: 60)
+                let early = try probe(id, enrolled: rig.new, health: 3_600)
                 #expect(!early.failed && early.firstCapture == nil, "\(state)")
             }
             #expect(!rig.quitRequested && rig.processes.alive.count == 1)
@@ -856,7 +889,8 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner(limits: .init(stop: 5, launch: 4, health: 40, poll: 0.1))
+            var runner = rig.runner(limits: .patient)
+            runner.limits.health = 40
             try rig.offerAndApprove(runner)
             let report = runner.run()
             #expect(report.phase == .rolledBack, "\(report)")
@@ -874,7 +908,7 @@ struct UpdateRunnerTests {
             try rig.key()
             try rig.enroll()
             let lastSaved = try #require(rig.status?.lastSavedAt)
-            var runner = rig.runner()
+            var runner = rig.runner(limits: .shortHealth)
             runner.host.freshness = 3
             try rig.offerAndApprove(runner)
             let report = runner.run()
@@ -898,9 +932,13 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            var runner = rig.runner(limits: .init(stop: 5, launch: 1, health: 2, poll: 0.1))
+            var runner = rig.runner(limits: .init(stop: patience, launch: 1, health: 2, poll: 0.1))
             runner.host.freshness = 1
-            Thread.sleep(forTimeInterval: 1.5)
+            try rig.waitForSilence()
+            let written = try #require(rig.status?.writtenAt)
+            try waitOnThisThread("the status to go stale") {
+                Date().timeIntervalSince(written) > runner.host.freshness
+            }
             let held = runner.run()
             #expect(held.phase == .waiting && held.wait == .ineligible, "\(held)")
             #expect(held.running == String(rig.old.revision.prefix(12)))
@@ -929,10 +967,10 @@ struct UpdateRunnerTests {
     func finalForwardStopRefusesASourceThatChangedAfterReadiness(_ change: String) async throws {
         try await rig(old: "hang") { rig in
             let id = try rig.launchOriginal()
-            Thread.sleep(forTimeInterval: 0.4)
+            try rig.waitForSilence()
             var status = try #require(rig.status)
             #expect(status.lastSavedAt != nil && status.state == .recording)
-            var freshness: TimeInterval = 30
+            var freshness: TimeInterval = 3_600
             status.writtenAt = Date()
             switch change {
             case "stale":
@@ -956,9 +994,9 @@ struct UpdateRunnerTests {
         try await rig { rig in
             let id = try rig.launchOriginal()
             try rig.enroll()
-            try dispatcher(rig, freshness: 30).signalStop?(id)
+            try dispatcher(rig, freshness: 3_600).signalStop?(id)
             #expect(rig.quitRequested)
-            try rig.waitFor { rig.processes.alive.isEmpty }
+            try waitOnThisThread("the recorder to stop") { rig.processes.alive.isEmpty }
         }
     }
 
@@ -967,7 +1005,7 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner(limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1))
+            let runner = rig.runner(limits: .patient)
             try rig.offerAndApprove(runner)
             let report = runner.run()
             #expect(report.phase == .updated, "\(report)")
@@ -981,7 +1019,7 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .shortHealth)
             try rig.offerAndApprove(runner)
             let report = runner.run()
             #expect(report.phase == .rolledBack, "\(report)")
@@ -996,7 +1034,7 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner(limits: .init(stop: 5, launch: 1, health: 2, poll: 0.1))
+            let runner = rig.runner(limits: .init(stop: patience, launch: 1, health: 2, poll: 0.1))
             try rig.offerAndApprove(runner)
             let held = runner.run()
             #expect(held.phase == .waiting && held.wait == .uncertain, "\(held)")
@@ -1017,7 +1055,7 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner(limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1))
+            let runner = rig.runner(limits: .patient)
             try rig.offerAndApprove(runner)
             rig.onLaunch(1) { workspace in
                 switch hold {
@@ -1040,7 +1078,7 @@ struct UpdateRunnerTests {
                 $0.callMode = false
             }
             try rig.enroll()
-            let resumed = rig.runner(limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1)).run()
+            let resumed = rig.runner(limits: .patient).run()
             #expect(resumed.phase == .updated, "\(resumed)")
             #expect(rig.processes.launches.count == 2)
         }
@@ -1051,18 +1089,12 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let first = rig.runner(
-                steps: 1,
-                limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1)
-            )
+            let first = rig.runner(steps: 1, limits: .patient)
             try rig.offerAndApprove(first)
             var report = first.run()
             var passes = 1
             while report.phase == .switching && passes < 25 {
-                report = rig.runner(
-                    steps: 1,
-                    limits: .init(stop: 5, launch: 4, health: 8, poll: 0.1)
-                ).run()
+                report = rig.runner(steps: 1, limits: .patient).run()
                 passes += 1
             }
             #expect(report.phase == .updated, "\(report) after \(passes) passes")
@@ -1089,7 +1121,7 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .shortHealth)
             try rig.offerAndApprove(runner)
             rig.onLaunch(1) { workspace in
                 _ = try? RecordingControl(dataDirectory: workspace).update { $0.callMode = true }
@@ -1116,12 +1148,12 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let first = rig.runner(steps: 1)
+            let first = rig.runner(steps: 1, limits: .shortHealth)
             try rig.offerAndApprove(first)
             var report = first.run()
             var passes = 1
             while report.phase == .switching && passes < 25 {
-                report = rig.runner(steps: 1).run()
+                report = rig.runner(steps: 1, limits: .shortHealth).run()
                 passes += 1
             }
             #expect(report.phase == .rolledBack, "\(report) after \(passes) passes")
@@ -1137,9 +1169,9 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .shortStop)
             try rig.offerAndApprove(runner)
-            rig.onStopRequest(target: 1) { workspace in
+            try rig.onStopRequest(target: 1) { workspace in
                 _ = try? RecordingControl(dataDirectory: workspace).update { $0.callMode = true }
             }
             #expect(runner.run().phase == .attention)
@@ -1160,10 +1192,10 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let runner = rig.runner()
+            let runner = rig.runner(limits: .shortStop)
             try rig.offerAndApprove(runner)
             let renewed = rig.enrollment(for: 7200)
-            rig.onStopRequest { workspace in
+            try rig.onStopRequest { workspace in
                 switch change {
                 case "call":
                     _ = try? RecordingControl(dataDirectory: workspace).update {
@@ -1208,10 +1240,10 @@ struct UpdateRunnerTests {
             _ = try rig.launchOriginal()
             try rig.key()
             try rig.enroll()
-            let first = rig.runner(steps: 1)
+            let first = rig.runner(steps: 1, limits: .patient)
             try rig.offerAndApprove(first)
             #expect(first.run().phase == .switching)
-            let resumed = rig.runner().run()
+            let resumed = rig.runner(limits: .patient).run()
             #expect(resumed.phase == .updated, "\(resumed)")
             #expect(try rig.current == rig.new)
             #expect(rig.processes.launches.count == 2 && rig.processes.alive.count == 1)
@@ -1482,7 +1514,7 @@ struct UpdateRunnerTests {
             _ = try RecordingControl(dataDirectory: rig.workspace).update {
                 $0.request = AppRequest(kind: .quit, requestedAt: Date())
             }
-            try rig.waitFor { rig.processes.alive.isEmpty }
+            try waitOnThisThread("the recorder to stop") { rig.processes.alive.isEmpty }
         }
     }
 

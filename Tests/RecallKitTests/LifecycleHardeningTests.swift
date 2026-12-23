@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -83,7 +84,7 @@ private let locked = SessionProbe(screenLocked: true, onConsole: true, displayAs
     #expect(await rig.source.lastApplied?.recordsScreen == true)
     try rig.control.write(RecordingState(paused: true))
 
-    try await waitFor { @Sendable [source = rig.source] in
+    try await waitUntil { @Sendable [source = rig.source] in
         await source.lastApplied?.paused == true
     }
     #expect(await rig.source.lastApplied?.paused == true)

@@ -1,6 +1,7 @@
 import Foundation
 import RecallAudio
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -256,7 +257,7 @@ private func fields(in folder: URL) throws -> [String: Any] {
     #expect(await live.statusLines() == ["Visual record: not answering after 10 s"])
 
     await video.answer()
-    try await waitFor { !list.isChanging && log.all.last == "Visual record recording" }
+    try await waitUntil { !list.isChanging && log.all.last == "Visual record recording" }
     #expect(!list.isChanging)
     #expect(
         Array(log.all.suffix(4)) == [
@@ -286,7 +287,7 @@ private func fields(in folder: URL) throws -> [String: Any] {
     await live.stop()
     #expect(list.isChanging)
     await video.answer()
-    try await waitFor { !list.isChanging }
+    try await waitUntil { !list.isChanging }
     #expect(!list.isChanging)
 }
 
@@ -416,7 +417,7 @@ private final class Windows: WindowEventWatch, @unchecked Sendable {
     #expect(await !live.restartScreen { list.endChange() })
     #expect(list.isChanging)
     await text.answer()
-    try await waitFor {
+    try await waitUntil {
         let calls = await text.calls
         return !list.isChanging && calls.filter { $0 == "start" }.count == 2
             && calls.last == "recording"

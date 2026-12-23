@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -84,16 +85,16 @@ private struct Rig {
                 ended.withLock { $0 = result }
                 done.signal()
             }
-            let deadline = Date().addingTimeInterval(30)
+            let deadline = Date().addingTimeInterval(TimeInterval(longestWait))
             while paths.allSatisfy(present), Date() < deadline { usleep(200) }
+            try #require(!paths.allSatisfy(present), "no file was removed")
             let queued = try DriveForgetList.loadPending(in: folder)
             #expect(Set(queued) == Set(files))
-            while paths.contains(where: present), Date() < deadline { usleep(5_000) }
-            #expect(!paths.contains(where: present))
+            try waitOnThisThread("the files to go") { !paths.contains(where: present) }
             #expect(ended.withLock { $0 == nil })
             #expect(database.hasPendingPurge)
         }
-        #expect(done.wait(timeout: .now() + 60) == .success)
+        #expect(done.wait(timeout: .now() + .seconds(longestWait)) == .success)
         #expect(!database.hasPendingPurge)
         return try #require(ended.withLock { $0 }).get()
     }

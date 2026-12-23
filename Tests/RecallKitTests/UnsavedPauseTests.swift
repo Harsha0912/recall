@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallTestSupport
 import Testing
 import os
@@ -67,14 +68,14 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
 
     let held = try rig.control.read()
     #expect(held.paused && held.pauseIsUnsaved && held.pausedUntil == until && held.callMode)
-    try await waitFor { !rig.changes.isEmpty }
+    try await waitUntil { !rig.changes.isEmpty }
     try await Task.sleep(for: .milliseconds(300))
     #expect(rig.changes == [held])
     #expect(try !rig.onDisk().paused)
 
     try rig.allowSaving(true)
     let saved = RecordingState(paused: true, callMode: true, pausedUntil: until)
-    try await waitFor { rig.changes.last == saved }
+    try await waitUntil { rig.changes.last == saved }
     #expect(try rig.onDisk() == saved)
     #expect(rig.changes.allSatisfy { $0.paused })
     #expect(!rig.control.holdsUnsavedPause)
@@ -133,7 +134,7 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
 
     rig.failToPause()
 
-    try await waitFor { !rig.changes.isEmpty }
+    try await waitUntil { !rig.changes.isEmpty }
     #expect(rig.changes.last?.paused == true)
 }
 
@@ -157,7 +158,7 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
 
     rig.failToPause()
 
-    try await waitFor { states.withLock { $0.last } == RecordingState() }
+    try await waitUntil { states.withLock { $0.last } == RecordingState() }
     #expect(resumed.withLock { $0 })
     #expect(states.withLock { $0.first }?.paused == true)
     #expect(states.withLock { $0.last } == RecordingState())
@@ -179,7 +180,7 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
     #expect(rig.changes.allSatisfy { $0.paused })
     try rig.allowSaving(true)
     let saved = RecordingState(paused: true, callMode: true)
-    try await waitFor { (try? rig.onDisk()) == saved }
+    try await waitUntil { (try? rig.onDisk()) == saved }
     #expect(try rig.onDisk() == saved)
 }
 
@@ -195,7 +196,7 @@ func aFileThatGoesMissingDoesNotEndIt(observedRecording: Bool) async throws {
     try rig.allowSaving(true)
     try? FileManager.default.removeItem(at: rig.control.fileURL)
     let saved = RecordingState(paused: true, visualRecordEnabled: observedRecording)
-    try await waitFor { (try? rig.onDisk()) == saved }
+    try await waitUntil { (try? rig.onDisk()) == saved }
 
     #expect(try rig.onDisk() == saved)
     #expect(rig.changes.allSatisfy { $0.paused })
@@ -212,7 +213,7 @@ func aFileThatGoesMissingDoesNotEndIt(observedRecording: Bool) async throws {
     try rig.control.write(RecordingState())
 
     #expect(try rig.control.read().paused)
-    try await waitFor { (try? rig.onDisk())?.paused == true }
+    try await waitUntil { (try? rig.onDisk())?.paused == true }
     #expect(try rig.onDisk().paused)
 }
 
@@ -223,13 +224,13 @@ func aFileThatGoesMissingDoesNotEndIt(observedRecording: Bool) async throws {
     defer { observation.cancel() }
     try rig.allowSaving(false)
     rig.failToPause()
-    try await waitFor { rig.changes.last?.paused == true }
+    try await waitUntil { rig.changes.last?.paused == true }
 
     let resumed = try rig.control.update { $0.paused = false }
 
     #expect(resumed == RecordingState(callMode: true))
     #expect(try rig.control.read() == resumed)
-    try await waitFor { rig.changes.last == resumed }
+    try await waitUntil { rig.changes.last == resumed }
     #expect(rig.changes.last == resumed)
 }
 
@@ -240,7 +241,7 @@ func aFileThatGoesMissingDoesNotEndIt(observedRecording: Bool) async throws {
     defer { observation.cancel() }
     try rig.allowSaving(false)
     rig.failToPause()
-    try await waitFor { !rig.changes.isEmpty }
+    try await waitUntil { !rig.changes.isEmpty }
     try rig.allowSaving(true)
 
     try rig.control.update { $0.paused = false }
@@ -313,7 +314,7 @@ func aFileThatGoesMissingDoesNotEndIt(observedRecording: Bool) async throws {
     defer { observation.cancel() }
     try rig.allowSaving(false)
     rig.failToPause()
-    try await waitFor { !rig.changes.isEmpty }
+    try await waitUntil { !rig.changes.isEmpty }
     try rig.allowSaving(true)
     var resumed = false
 

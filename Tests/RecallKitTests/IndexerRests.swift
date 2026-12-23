@@ -14,7 +14,10 @@ final class IndexerRests: Sendable {
         rests.continuation.yield()
     }
 
-    func until(_ condition: () async throws -> Bool) async rethrows {
+    func until(
+        sourceLocation: SourceLocation = #_sourceLocation,
+        _ condition: () async throws -> Bool
+    ) async rethrows {
         let timeout = Task { [signal = rests.continuation] in
             try await Task.sleep(for: .seconds(180))
             signal.finish()
@@ -25,11 +28,17 @@ final class IndexerRests: Sendable {
         if try await condition() { return }
         for _ in 0..<Self.patience {
             guard await events.next() != nil else {
-                Issue.record("Indexer stopped reporting progress or the wait exceeded 180 seconds")
+                Issue.record(
+                    "Indexer stopped reporting progress or the wait exceeded 180 seconds",
+                    sourceLocation: sourceLocation
+                )
                 return
             }
             if try await condition() { return }
         }
-        Issue.record("Indexer did not reach the expected state after ten rests")
+        Issue.record(
+            "Indexer did not reach the expected state after ten rests",
+            sourceLocation: sourceLocation
+        )
     }
 }

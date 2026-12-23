@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -119,12 +120,12 @@ private func time(_ second: Int) -> Date {
         await stuck.waitUntilStartIsEntered()
         #expect(screen.isOn)
         try screen.show(at: [1, 5, 12])
-        try await waitFor { try saved().count == 2 }
+        try await waitUntil { try saved().count == 2 }
         #expect(try saved() == [time(1), time(5)])
 
         try control.update { $0.paused = true }
         if ending != .resumesAtOnce {
-            try await waitFor { !screen.isOn }
+            try await waitUntil { !screen.isOn }
             #expect(!screen.isOn)
         }
         try screen.show(at: [100, 105, 115])
@@ -140,13 +141,13 @@ private func time(_ second: Int) -> Date {
         try control.update { $0.paused = false }
         await stuck.releaseStart()
         await starting.value
-        try await waitFor { screen.isOn }
+        try await waitUntil { screen.isOn }
         #expect(screen.isOn)
-        try await waitFor {
+        try await waitUntil {
             await video.statusLine().hasPrefix("recording")
         }
         try screen.show(at: [200, 205, 211])
-        try await waitFor { try saved().contains(time(205)) }
+        try await waitUntil { try saved().contains(time(205)) }
         await live.stop()
 
         let kept = try saved()

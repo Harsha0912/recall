@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallTestSupport
 import Testing
 
@@ -67,13 +68,13 @@ private struct LateRig {
     func holdNextChange() async throws {
         await source.holdNext()
         await live.follow(audio.control)
-        try await waitFor { await source.isHolding }
+        try await waitUntil { await source.isHolding }
         try #require(await source.isHolding)
     }
 
     func finishTheLateStart() async throws {
         audio.input.release()
-        try await waitFor {
+        try await waitUntil {
             await live.statusLines().first?.contains("not answering") == false
         }
         try #require(await live.statusLines().first?.contains("not answering") == false)
@@ -81,7 +82,7 @@ private struct LateRig {
 
     func deliverTheLateMessage() async throws {
         await source.deliver()
-        try await waitFor { await source.hasLanded }
+        try await waitUntil { await source.hasLanded }
         try #require(await source.hasLanded)
     }
 
@@ -104,12 +105,12 @@ private struct LateRig {
         try rig.audio.control.update { $0.paused = false }
         await rig.live.follow(rig.audio.control)
         try await rig.finishTheLateStart()
-        try await waitFor { rig.audio.input.isOn }
+        try await waitUntil { rig.audio.input.isOn }
         #expect(rig.audio.input.isOn)
         try await Task.sleep(for: .seconds(2))
 
         try await rig.deliverTheLateMessage()
-        try await waitFor { rig.audio.input.stopCount >= 1 && rig.audio.input.isOn }
+        try await waitUntil { rig.audio.input.stopCount >= 1 && rig.audio.input.isOn }
         #expect(rig.audio.input.stopCount >= 1)
         try await Task.sleep(for: .seconds(1))
         #expect(rig.audio.input.isOn)
@@ -132,7 +133,7 @@ private struct LateRig {
         }
         await rig.live.follow(rig.audio.control)
         try await rig.finishTheLateStart()
-        try await waitFor { !rig.audio.input.isOn }
+        try await waitUntil { !rig.audio.input.isOn }
         #expect(!rig.audio.input.isOn)
         let starts = rig.audio.input.startCount
 
@@ -186,7 +187,7 @@ private struct LateRig {
         await slow.holdNextChange()
         try control.update { $0.visualRecordEnabled = true }
         let following = Task { await live.follow(control) }
-        try await waitFor { await slow.isHolding }
+        try await waitUntil { await slow.isHolding }
         try #require(await slow.isHolding)
 
         try control.update { $0.visualRecordEnabled = false }
@@ -208,7 +209,7 @@ private struct LateRig {
         )
         await source.holdSecondCheck()
         await live.start(control: control)
-        try await waitFor { await source.isHolding }
+        try await waitUntil { await source.isHolding }
         try #require(await source.isHolding)
         try control.update { $0.paused = true }
         await source.release()

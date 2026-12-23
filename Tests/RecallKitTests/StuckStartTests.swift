@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallScreen
 import RecallStorage
 import RecallTestSupport
@@ -58,7 +59,7 @@ private func finishes(
         let live = LiveSources(sources: [text, stuck])
         let starting = Task { await live.start(control: control) }
         await stuck.waitUntilStartIsEntered()
-        try await waitFor { try store.count() >= 2 }
+        try await waitUntil { try store.count() >= 2 }
         #expect(try store.count() >= 2)
 
         try control.update { $0.paused = true }
@@ -69,7 +70,7 @@ private func finishes(
 
         await stuck.releaseStart()
         await starting.value
-        try await waitFor { await text.statusLine() == "paused" }
+        try await waitUntil { await text.statusLine() == "paused" }
         #expect(await text.statusLine() == "paused")
         #expect(try store.count() == settled)
         await live.stop()
@@ -88,7 +89,7 @@ private func finishes(
         try await Task.sleep(for: .seconds(1))
         await stuck.releaseStart()
         await starting.value
-        try await waitFor { await later.lastApplied?.paused == true }
+        try await waitUntil { await later.lastApplied?.paused == true }
         let events = await later.events
         #expect(!events.contains("recording"))
         await live.stop()
@@ -136,7 +137,7 @@ private func finishes(
         try control.update { $0.paused = true }
         await live.follow(control)
         await stuck.releaseStart()
-        try await waitFor { await live.statusLines() == ["Stuck: fine"] }
+        try await waitUntil { await live.statusLines() == ["Stuck: fine"] }
 
         #expect(await live.statusLines() == ["Stuck: fine"])
         #expect(await stuck.lastApplied?.paused == true)
@@ -187,7 +188,7 @@ private func finishes(
         #expect(await rig.coordinator.status.subsystems.capture == "not recording")
 
         try rig.control.update { $0.paused = true }
-        try await waitFor {
+        try await waitUntil {
             await rig.coordinator.status.stillStopping == ["Screen text"]
         }
         #expect(await rig.coordinator.status.stillStopping == ["Screen text"])
@@ -196,7 +197,7 @@ private func finishes(
 
         try rig.control.update { $0.paused = false }
         await slow.releaseStart()
-        try await waitFor {
+        try await waitUntil {
             await rig.coordinator.status.subsystems.capture == "recording"
         }
         #expect(await rig.coordinator.status.subsystems.capture == "recording")
@@ -222,12 +223,12 @@ private func finishes(
             #expect(rig.coordinator.status.subsystems.capture == "pausing")
             #expect(rig.coordinator.status.subsystems.audio == "pausing")
         }
-        try await waitFor { await slow.isHolding }
+        try await waitUntil { await slow.isHolding }
         try await Task.sleep(for: .seconds(1))
         #expect(await rig.coordinator.isPausing)
 
         await slow.release()
-        try await waitFor { await !rig.coordinator.isPausing }
+        try await waitUntil { await !rig.coordinator.isPausing }
         #expect(await rig.coordinator.status.subsystems.capture == "paused")
 
         try rig.control.update { $0.paused = false }
@@ -243,9 +244,9 @@ private func finishes(
         let live = quick([slow])
         await live.start(control: control)
         await slow.release()
-        try await waitFor { await slow.starts == 2 }
+        try await waitUntil { await slow.starts == 2 }
         #expect(await slow.starts == 2)
-        try await waitFor { await live.statusLines() == ["Slow: fine"] }
+        try await waitUntil { await live.statusLines() == ["Slow: fine"] }
         #expect(await live.statusLines() == ["Slow: fine"])
         await live.stop()
     }
@@ -291,7 +292,7 @@ private func finishes(
             }
         }
         try control.update { $0.paused = true }
-        try await waitFor { await later.lastApplied?.paused == true }
+        try await waitUntil { await later.lastApplied?.paused == true }
         #expect(await later.lastApplied?.paused == true)
         #expect(await finishes(within: 60) { await asking.value })
         #expect(await finishes(within: 60) { _ = await live.report() })
@@ -309,12 +310,12 @@ private func finishes(
         await live.start(control: control)
         await stuck.hold()
         let following = Task { await live.follow(control) }
-        try await waitFor { await stuck.isHolding }
+        try await waitUntil { await stuck.isHolding }
         try control.update { $0.paused = true }
         await stuck.release()
         await following.value
         try control.update { $0.paused = false }
-        try await waitFor { await later.lastApplied?.paused == false }
+        try await waitUntil { await later.lastApplied?.paused == false }
         try await Task.sleep(for: .seconds(1))
         #expect(await later.lastApplied?.paused == false)
         await live.stop()
@@ -349,7 +350,7 @@ private func finishes(
         await MainActor.run { rig.coordinator.sources = live }
         await MainActor.run { rig.coordinator.startSources() }
         await stuck.waitUntilStartIsEntered()
-        try await waitFor { try store.count() >= 3 }
+        try await waitUntil { try store.count() >= 3 }
         let coordinator = rig.coordinator
         await MainActor.run { coordinator.stopSources() }
         let before = try store.count()
@@ -411,11 +412,11 @@ private func finishes(
         await live.follow(control)
         #expect(await !live.report().pauseConfirmed)
         await slow.release()
-        try await waitFor { await live.report().pauseConfirmed }
+        try await waitUntil { await live.report().pauseConfirmed }
         #expect(await live.report().pauseConfirmed)
         try control.update { $0.paused = false }
         await live.follow(control)
-        try await waitFor { await slow.starts == 2 }
+        try await waitUntil { await slow.starts == 2 }
         #expect(await slow.starts == 2)
         await live.stop()
     }
@@ -439,7 +440,7 @@ private func finishes(
         try await Task.sleep(for: .seconds(1))
         #expect(await source.starts == 1)
         await source.release()
-        try await waitFor { await source.starts == 2 }
+        try await waitUntil { await source.starts == 2 }
         #expect(await source.starts == 2)
         await live.stop()
     }
@@ -520,12 +521,12 @@ private func finishes(
                     asks += 1
                     return asks
                 }
-                if ask == 6 { _ = gate.wait(timeout: .now() + 20) }
+                if ask == 6 { _ = gate.wait(timeout: .now() + .seconds(longestWait)) }
                 return false
             }
         )
         let reading = Task.detached { await source.tick() }
-        try await waitFor { asks.withLock { $0 } == 6 }
+        try await waitUntil { asks.withLock { $0 } == 6 }
         #expect(asks.withLock { $0 } == 6)
         let discarding = Task { await source.discardBuffered() }
         try await Task.sleep(for: .milliseconds(500))
@@ -557,18 +558,18 @@ private func finishes(
         let pause = SavedPause(control: control)
         let live = LiveSources(sources: [text])
         await live.start(control: control)
-        try await waitFor { try store.count() >= 2 }
+        try await waitUntil { try store.count() >= 2 }
 
         try FileManager.default.removeItem(at: control.fileURL)
         #expect(!pause.isPaused)
         let whenGone = try store.count()
-        try await waitFor { try store.count() >= whenGone + 5 }
+        try await waitUntil { try store.count() >= whenGone + 5 }
         #expect(try store.count() >= whenGone + 5)
 
         try control.write(RecordingState())
         #expect(!pause.isPaused)
         let whenBack = try store.count()
-        try await waitFor { try store.count() >= whenBack + 5 }
+        try await waitUntil { try store.count() >= whenBack + 5 }
         #expect(try store.count() >= whenBack + 5)
 
         try control.update { $0.paused = true }
@@ -588,13 +589,13 @@ private func finishes(
         await live.start(control: control)
         await stuck.hold()
         try control.update { $0.paused = true }
-        try await waitFor { await later.lastApplied?.paused == true }
+        try await waitUntil { await later.lastApplied?.paused == true }
         #expect(await later.lastApplied?.paused == true)
         try control.update { $0.paused = false }
-        try await waitFor { await later.lastApplied?.paused == false }
+        try await waitUntil { await later.lastApplied?.paused == false }
         #expect(await later.lastApplied?.paused == false)
         await stuck.release()
-        try await waitFor { await stuck.last?.paused == false }
+        try await waitUntil { await stuck.last?.paused == false }
         #expect(await stuck.last?.paused == false)
         await live.stop()
     }

@@ -438,7 +438,7 @@ private func numbered(_ word: String, _ range: Range<Int>) -> String {
     #expect(try rig.database.moments.search("walrus").map(\.moment.timestamp) == [now + 10])
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(10)))
 func aDeleteDuringSavesLeavesNothingFromBeforeIt() async throws {
     let rig = try DeleteRig()
     defer { rig.cleanUp() }

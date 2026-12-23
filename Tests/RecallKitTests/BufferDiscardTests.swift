@@ -40,7 +40,7 @@ private actor DiscardCounter: CaptureSource {
 
     let request = Date(timeIntervalSince1970: 200)
     try control.update { $0.discardBuffersRequestedAt = request }
-    try await waitFor { confirmed.all == [request] }
+    try await waitUntil { confirmed.all == [request] }
     try control.update { $0.callMode = true }
     try await Task.sleep(for: .milliseconds(700))
     await live.stop()
@@ -70,11 +70,11 @@ private actor DiscardCounter: CaptureSource {
             source.stopGate.send()
         }
         try control.update { $0.discardBuffersRequestedAt = first }
-        try await waitFor { !confirmed.all.isEmpty }
+        try await waitUntil { !confirmed.all.isEmpty }
         #expect(await source.discards == 0)
         #expect(confirmed.all == [nil])
     }
-    try await waitFor { await source.discards == 1 }
+    try await waitUntil { await source.discards == 1 }
     await live.lateStopsFinished()
     await live.follow(control)
     #expect(await source.discards == 1)
@@ -100,20 +100,21 @@ private actor DiscardCounter: CaptureSource {
     try AppStatusFile.write(status, in: folder)
     Thread.detachNewThread {
         let control = RecordingControl(dataDirectory: folder)
-        for _ in 0..<200 {
-            if let request = try? control.read().discardBuffersRequestedAt {
-                var answered = status
-                answered.buffersDiscardedAt = request
-                try? AppStatusFile.write(answered, in: folder)
-                return
+        do {
+            try waitOnThisThread("the delete request") {
+                (try? control.read().discardBuffersRequestedAt) != nil
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            var answered = status
+            answered.buffersDiscardedAt = try control.read().discardBuffersRequestedAt
+            try AppStatusFile.write(answered, in: folder)
+        } catch {
+            Issue.record(error)
         }
     }
 
     let outcome = try await onOwnThread {
         try BufferDiscardRequest(dataDirectory: folder)
-            .send(now: now, timeout: 10, isRunning: { _ in true })
+            .send(now: now, timeout: TimeInterval(longestWait), isRunning: { _ in true })
     }
 
     #expect(outcome == .confirmed)

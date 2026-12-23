@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -110,9 +111,9 @@ private func makeContext() throws -> CaptureContext {
         let reports = OSAllocatedUnfairLock(initialState: [RecordingState]())
         pause.onPause { state in reports.withLock { $0.append(state) } }
         await live.start(control: control)
-        try await waitFor { tap.starts == 1 }
+        try await waitUntil { tap.starts == 1 }
         tap.hear(0.7, seconds: 1.2)
-        try await waitFor { await recorder.isHoldingAudio() }
+        try await waitUntil { await recorder.isHoldingAudio() }
         #expect(await recorder.isHoldingAudio())
 
         try control.write(RecordingState(paused: true))
@@ -122,10 +123,10 @@ private func makeContext() throws -> CaptureContext {
         #expect(seen.map(\.paused) == [true])
         for state in seen { await live.pauseSeen(state) }
 
-        try await waitFor { await !recorder.isHoldingAudio() }
+        try await waitUntil { await !recorder.isHoldingAudio() }
         #expect(await !recorder.isHoldingAudio())
         try await Task.sleep(for: .seconds(1))
-        try await waitFor {
+        try await waitUntil {
             tap.hear(0.2, seconds: 1.2)
             return await recorder.isHoldingAudio()
         }
@@ -156,7 +157,7 @@ private func makeContext() throws -> CaptureContext {
             )
         }
         for source in sources {
-            try await waitFor {
+            try await waitUntil {
                 let calls = await source.calls
                 return calls.count { $0 == "paused" } == times && calls.last == "on"
             }

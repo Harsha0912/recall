@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallEmbeddings
+import RecallProcessTestSupport
 import RecallScreen
 import RecallStorage
 import RecallTestSupport
@@ -356,12 +357,13 @@ private func recordRecallWindow(showing shown: Moment, in fixture: MeaningFixtur
             frames: []
         )
     )
-    for _ in 0..<60_000 where !windows.isApproved(9) {
-        try await Task.sleep(for: .milliseconds(5))
+    do {
+        try await waitUntil("the Recall window to be recorded") { windows.isApproved(9) }
+    } catch {
+        await recorder.stop()
+        throw error
     }
-    let recorded = windows.isApproved(9)
     await recorder.stop()
-    try #require(recorded)
 }
 
 @Test func recordedRecallWindowsStayOutOfSearchUnlessRecallIsChosen() async throws {

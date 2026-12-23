@@ -2,6 +2,7 @@ import Foundation
 import RecallAudio
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallScreen
 import RecallStorage
 import RecallTestSupport
@@ -40,7 +41,7 @@ private actor RecordingSource: CaptureSource {
 
     await live.start(control: control)
     try control.update { $0.paused = false }
-    try await waitFor { await source.calls.count >= 3 }
+    try await waitUntil { await source.calls.count >= 3 }
     await live.stop()
 
     #expect(await source.calls == ["paused", "start", "recording", "stop"])

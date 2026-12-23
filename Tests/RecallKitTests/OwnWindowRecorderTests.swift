@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallKit
@@ -218,19 +219,17 @@ private struct Rig {
             .filter { $0.bundleID == OwnApp.bundleID }
     }
 
-    func becomes(_ recording: Bool) async throws -> Bool {
-        for _ in 0..<4_000 {
-            if isRecording == recording { return true }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        return false
+    func becomes(
+        _ recording: Bool,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) async throws {
+        let what = recording ? "the window to be recorded" : "the window to be left out"
+        try await waitUntil(what, file: file, line: line) { isRecording == recording }
     }
 
     func staysOut() async throws -> Bool {
-        for _ in 0..<40 {
-            if isRecording { return false }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        guard try await staysFalse(for: .milliseconds(200), { isRecording }) else { return false }
         return try copies().isEmpty
     }
 
@@ -249,7 +248,7 @@ private struct Rig {
 
     let resumed = Date()
     try rig.control.update { $0.paused = false }
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     let copies = try rig.copies()
     #expect(copies.count == 1)
     #expect(copies.allSatisfy { $0.timestamp >= resumed })
@@ -264,7 +263,7 @@ private struct Rig {
     try rig.control.update { $0.paused = true }
     let resumed = Date()
     try rig.control.update { $0.paused = false }
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     #expect(try rig.copies().allSatisfy { $0.timestamp >= resumed })
     await rig.recorder.stop()
 }
@@ -285,7 +284,7 @@ private struct Rig {
     try await rig.start(.always)
     try rig.recorder.show(rig.view([try rig.original()]))
     #expect(try rig.copies().isEmpty)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     let copy = try #require(try rig.copies().first)
     #expect(copy.appName == "Recall")
     #expect(copy.windowTitle == "Quick Search")
@@ -299,7 +298,7 @@ private struct Rig {
     try rig.recorder.show(rig.view())
     #expect(try await rig.staysOut())
     rig.recorder.setMarking(true)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.recorder.setMarking(false)
     #expect(!rig.isRecording)
     await rig.recorder.settled()
@@ -314,21 +313,21 @@ private struct Rig {
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     var off = RecordingState()
     off.ownWindows = .off
     rig.recorder.follow(off)
     #expect(!rig.isRecording)
 
     await rig.record(.always)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     await rig.record(.always, paused: true)
     #expect(!rig.isRecording)
 
     await rig.record(.always)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.away.set(true)
-    #expect(try await rig.becomes(false))
+    try await rig.becomes(false)
     let count = try rig.copies().count
     try rig.recorder.show(rig.view(title: "Timeline"))
     try await Task.sleep(for: .milliseconds(150))
@@ -359,10 +358,6 @@ private final class SlowDrawing: @unchecked Sendable {
     }
 }
 
-private func reached(_ condition: () -> Bool) async throws {
-    while !condition() { try await Task.sleep(for: .milliseconds(5)) }
-}
-
 @Test(.timeLimit(.minutes(5)), arguments: ["pause", "lock", "delete", "hide rule"])
 func aSlowDrawingIsThrownAwayEvenWhenWhatEndedItIsOverAgain(_ ended: String) async throws {
     let rig = try Rig()
@@ -383,7 +378,7 @@ func aSlowDrawingIsThrownAwayEvenWhenWhatEndedItIsOverAgain(_ ended: String) asy
     try await rig.start(.always)
     let page = try rig.view([rig.original()])
     rig.recorder.show(page)
-    try await reached { drawing.asked >= 1 }
+    try await waitUntil { drawing.asked >= 1 }
     let first = try #require(rig.windows.approved())
 
     switch ended {
@@ -399,21 +394,21 @@ func aSlowDrawingIsThrownAwayEvenWhenWhatEndedItIsOverAgain(_ ended: String) asy
         rig.recorder.show(page)
     case "lock":
         away.set(true)
-        try await reached { !rig.isRecording }
+        try await waitUntil { !rig.isRecording }
         away.set(false)
         try rig.recorder.show(rig.view(title: "Timeline"))
     default:
         try rig.write(["claudeHiddenBundleIDs": ["com.apple.Notes"]])
-        try await reached { !rig.isRecording }
+        try await waitUntil { !rig.isRecording }
         try rig.write([:])
         try rig.recorder.show(rig.view(title: "Timeline"))
     }
-    try await reached { rig.windows.approved() != nil }
+    try await waitUntil { rig.windows.approved() != nil }
     let second = try #require(rig.windows.approved())
     #expect(second.token != first.token)
     #expect(drawing.kept.isEmpty)
     drawing.finish()
-    try await reached { !drawing.kept.isEmpty }
+    try await waitUntil { !drawing.kept.isEmpty }
     #expect(drawing.kept.map(\.ownWindow) == [second.token])
     await rig.recorder.stop()
 }
@@ -430,7 +425,7 @@ private func always(paused: Bool) -> RecordingState {
     try await rig.start(.always)
     rig.recorder.follow(always(paused: false))
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     try rig.control.update { $0.paused = true }
     await rig.recorder.apply(always(paused: true))
     rig.recorder.follow(always(paused: true))
@@ -438,7 +433,7 @@ private func always(paused: Bool) -> RecordingState {
 
     try rig.control.update { $0.paused = false }
     await rig.recorder.apply(always(paused: false))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.recorder.follow(always(paused: true))
     #expect(rig.isRecording)
     rig.recorder.follow(always(paused: false))
@@ -451,14 +446,14 @@ private func always(paused: Bool) -> RecordingState {
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     try rig.control.update { $0.paused = true }
     rig.recorder.follow(always(paused: true))
     #expect(!rig.isRecording)
     #expect(await rig.recorder.statusLine() == "paused")
     try rig.control.update { $0.paused = false }
     rig.recorder.follow(always(paused: false))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     #expect(try rig.copies().count == 2)
     await rig.recorder.stop()
 }
@@ -468,12 +463,12 @@ private func always(paused: Bool) -> RecordingState {
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     try rig.control.update { $0.paused = true }
     rig.recorder.follow(always(paused: true))
     try rig.control.update { $0.paused = false }
     rig.recorder.follow(always(paused: false))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     try rig.control.update { $0.paused = true }
     rig.recorder.follow(always(paused: true))
     let count = try rig.copies().count
@@ -512,7 +507,7 @@ func aPauseTheFileDoesNotShowStopsRecallWindows(_ reason: String) async throws {
     defer { observation.cancel() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     if reason == "unsaved" {
         try allowSaving(false)
         #expect(throws: RecordingControlError.self) {
@@ -584,7 +579,7 @@ private final class LatePause: @unchecked Sendable {
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view([try rig.original()]))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.recorder.hold()
     #expect(!rig.isRecording)
     let secret = try rig.original(app: "Vault", bundleID: "com.example.Vault", at: 60)
@@ -612,8 +607,8 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
     let copies = try rig.copies()
     #expect(copies.count >= 3, "\(copies.count) of \(typed) in \(took)")
     #expect(copies.count <= Int(took / .milliseconds(250)) + 1, "\(copies.count) in \(took)")
-    while try !rig.copies().contains(where: { $0.windowTitle == "typed \(typed)" }) {
-        try await Task.sleep(for: .milliseconds(5))
+    try await waitUntil("the last title") {
+        try rig.copies().contains { $0.windowTitle == "typed \(typed)" }
     }
 }
 
@@ -632,7 +627,7 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
     let changed = ContinuousClock.now
     rig.recorder.hold()
     try rig.recorder.show(rig.view(title: "allowed"))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     #expect(ContinuousClock.now - changed >= .milliseconds(290))
 }
 
@@ -657,8 +652,8 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
         try rig.recorder.show(rig.view(title: "typed \(turn)"))
         try await Task.sleep(for: .milliseconds(90))
     }
+    try await waitUntil("a typed page") { try !rig.copies().isEmpty }
     #expect(try rig.copies().allSatisfy { $0.windowTitle.hasPrefix("typed") })
-    #expect(try !rig.copies().isEmpty)
 }
 
 @Test func aWindowWithUnchangedContentCarriesOnAfterAHold() async throws {
@@ -666,10 +661,10 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.recorder.hold()
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     #expect(try rig.copies().count == 1)
 }
 
@@ -687,7 +682,7 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
         await rig.recorder.settled()
         checks = log.values.count
         try rig.recorder.show(rig.view(title: title))
-        #expect(try await rig.becomes(true))
+        try await rig.becomes(true)
         let since = log.values.dropFirst(checks)
         #expect(since.first == false, "\(title)")
     }
@@ -704,7 +699,7 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
         try await rig.start(.always)
         if wasShown {
             try rig.recorder.show(rig.view())
-            #expect(try await rig.becomes(true))
+            try await rig.becomes(true)
         }
         let copies = try rig.copies().count
         rig.recorder.hold()
@@ -726,7 +721,7 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
         }
         #expect(try rig.copies().count == copies)
         try rig.recorder.show(rig.view())
-        #expect(try await rig.becomes(true))
+        try await rig.becomes(true)
     }
 }
 
@@ -742,7 +737,7 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
     }
     #expect(try rig.copies().isEmpty)
     try rig.recorder.show(rig.view(title: "new"))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     #expect(try rig.copies().map(\.windowTitle) == ["new"])
 }
 
@@ -752,7 +747,7 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
     let shown = try rig.original(app: "Vault", bundleID: "com.example.Vault")
     try await rig.start(.always)
     try rig.recorder.show(rig.view([shown]))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.recorder.hold()
     try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
     try rig.recorder.show(rig.view([shown]))
@@ -925,7 +920,7 @@ func aPageEmptiedByADeleteKeepsAWindowOut(listsApps: Bool) throws {
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     let copy = try #require(try rig.copies().last)
     clock.move(by: 1)
     var view = try rig.view([copy], title: "Timeline")
@@ -937,11 +932,11 @@ func aPageEmptiedByADeleteKeepsAWindowOut(listsApps: Bool) throws {
     state.ownWindows = .always
     state.ownWindowsMore = true
     rig.recorder.follow(state)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     try await Task.sleep(for: .milliseconds(200))
     #expect(rig.isRecording)
     _ = try rig.database.deleteRecords(from: copy.timestamp, to: clock.now)
-    #expect(try await rig.becomes(false))
+    try await rig.becomes(false)
     #expect(try rig.copies().isEmpty)
 }
 
@@ -1105,7 +1100,7 @@ func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(own: [String]?) throws {
     for held in [false, true] {
         state.ownWindowsMore = true
         rig.recorder.follow(state)
-        #expect(try await rig.becomes(true))
+        try await rig.becomes(true)
         if held { rig.recorder.hold() }
         state.ownWindowsMore = false
         rig.recorder.follow(state)
@@ -1169,7 +1164,7 @@ func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(own: [String]?) throws {
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view([try rig.original()]))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     let token = try #require(rig.windows.approvedToken(9))
     let saved = rig.windows.copies(of: token)
     #expect(saved == [try #require(try rig.copies().first).id])
@@ -1191,7 +1186,7 @@ func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(own: [String]?) throws {
         )
     }
     #expect(try rig.database.video.frameCount() == 0)
-    #expect(try await rig.becomes(false))
+    try await rig.becomes(false)
     #expect(try rig.copies().isEmpty)
 }
 
@@ -1201,9 +1196,9 @@ func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(own: [String]?) throws {
     try await rig.start(.always)
     let shown = try rig.original(app: "Vault", bundleID: "com.example.Vault")
     try rig.recorder.show(rig.view([shown]))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
-    #expect(try await rig.becomes(false))
+    try await rig.becomes(false)
     let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
     let shared = rig.database.hiding(filter).moments
     #expect(try shared.moments(from: .distantPast, to: .distantFuture).isEmpty)
@@ -1229,7 +1224,7 @@ private final class StoppedClock: @unchecked Sendable {
     }
     func save(_ title: String) async throws {
         rig.recorder.show(try rig.view(title: title))
-        #expect(try await rig.becomes(true))
+        try await rig.becomes(true)
         rig.recorder.show(nil)
         await rig.recorder.settled()
     }
@@ -1287,7 +1282,7 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     }
     try await rig.start(.always)
     rig.recorder.show(try rig.view(title: "before"))
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     #expect(try shared() == ["before"])
     let older = try Data(contentsOf: file)
     rig.recorder.show(nil)
@@ -1329,7 +1324,7 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     }
     func save(_ title: String, _ moments: [Moment] = []) async throws {
         try rig.recorder.show(rig.view(moments, title: title))
-        #expect(try await rig.becomes(true))
+        try await rig.becomes(true)
         rig.recorder.show(nil)
         await rig.recorder.settled()
     }
@@ -1389,7 +1384,7 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     #expect(try await rig.staysOut())
     #expect(!FileManager.default.fileExists(atPath: file))
     await rig.record(.always)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     #expect(FileManager.default.fileExists(atPath: file))
     let saved = try String(contentsOfFile: file, encoding: .utf8)
     #expect(!saved.contains("Vault"))
@@ -1401,7 +1396,7 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     defer { rig.remove() }
     try await rig.start(.always)
     rig.recorder.show(try rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     clock.move(by: -120)
     try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
     try await Task.sleep(for: .milliseconds(200))
@@ -1415,14 +1410,14 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     await rig.recorder.discardBuffered()
     #expect(!rig.isRecording)
     await rig.record(.always)
     try await Task.sleep(for: .milliseconds(150))
     #expect(!rig.isRecording)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
 }
 
 @Test func theChoiceIsOffByDefaultAndForOlderOrDamagedFiles() throws {
@@ -1470,7 +1465,7 @@ func changingWhetherMoreIsRecordedChecksTheWindowAgain(follows: Bool) async thro
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view())
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     var state = RecordingState()
     state.ownWindows = .always
     for more in [true, false] {
@@ -1478,7 +1473,7 @@ func changingWhetherMoreIsRecordedChecksTheWindowAgain(follows: Bool) async thro
         state.ownWindowsMore = more
         if follows { rig.recorder.follow(state) } else { await rig.recorder.apply(state) }
         #expect(rig.windows.approvedToken(9) == nil || rig.windows.approvedToken(9) != before)
-        #expect(try await rig.becomes(true))
+        try await rig.becomes(true)
         #expect(rig.windows.approvedToken(9) != before)
     }
 }
@@ -1582,7 +1577,7 @@ func changingWhetherMoreIsRecordedChecksTheWindowAgain(follows: Bool) async thro
     #expect(try rig.review.allows(speech))
     let before = try rig.review.sources(of: beside)
     rig.recorder.show(beside)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.recorder.show(nil)
 
     _ = try rig.database.deleteRecords(
@@ -1611,7 +1606,7 @@ func changingWhetherMoreIsRecordedChecksTheWindowAgain(follows: Bool) async thro
     try rig.original("neighbour", at: 7)
     let view = try rig.view([shown], spans: true)
     rig.recorder.show(view)
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     rig.recorder.show(nil)
     #expect(!rig.isRecording)
     _ = try rig.database.deleteRecords(
@@ -1714,10 +1709,7 @@ private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async th
         for _ in 0..<Int(minutes * 30) {
             clock.move(by: 2)
             let next = asked.values.count + 2
-            for _ in 0..<2_000 where asked.values.count < next {
-                try await Task.sleep(for: .milliseconds(2))
-            }
-            #expect(asked.values.count >= next)
+            try await waitUntil("two more checks") { asked.values.count >= next }
         }
     }
     try await rig.start(.always)
@@ -1726,7 +1718,7 @@ private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async th
         #expect(try await rig.staysOut())
         return
     }
-    #expect(try await rig.becomes(true))
+    try await rig.becomes(true)
     try await pass(minutes: 0.9)
     #expect(rig.isRecording)
     #expect(try rig.copies().count == 1)
@@ -1754,7 +1746,7 @@ private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async th
     }
     func save(_ title: String, _ moments: [Moment] = []) async throws {
         try rig.recorder.show(rig.view(moments, title: title))
-        #expect(try await rig.becomes(true))
+        try await rig.becomes(true)
         rig.recorder.show(nil)
         await rig.recorder.settled()
     }

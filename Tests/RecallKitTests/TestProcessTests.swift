@@ -21,7 +21,7 @@ private let shell = URL(fileURLWithPath: "/bin/sh")
     defer { slow.stop() }
     let other = try TestProcess(URL(fileURLWithPath: "/bin/sleep"), ["600"])
     defer { other.stop() }
-    try await waitFor(within: 300) { FileManager.default.fileExists(atPath: ready.path) }
+    try await waitUntil { FileManager.default.fileExists(atPath: ready.path) }
     let error = await #expect(throws: ProcessTookTooLong.self) { try await slow.finish(within: 2) }
     #expect(error?.description.contains("exec sleep 600 was still running after 2.0") == true)
     #expect(error?.description.contains("started") == true)
@@ -31,7 +31,7 @@ private let shell = URL(fileURLWithPath: "/bin/sh")
 
 @Test func aProgramThatIsAlreadyGoneIsNotWaitedFor() async throws {
     let process = try TestProcess(shell, ["-c", "cat"], input: Data("hello".utf8))
-    try await waitFor { !process.isRunning }
+    try await waitUntil { !process.isRunning }
     let result = try await process.finish(within: 60)
     #expect(result.output == "hello")
     #expect(result.status == 0)

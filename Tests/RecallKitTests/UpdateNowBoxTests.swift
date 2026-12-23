@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallKit
@@ -117,14 +118,7 @@ private enum Scheduling: CaseIterable {
     case takeFirst
 }
 
-private func waitUntil(_ limit: TimeInterval, _ condition: () -> Bool) -> Bool {
-    let deadline = Date().addingTimeInterval(limit)
-    while !condition() {
-        guard Date() < deadline else { return false }
-        usleep(1_000)
-    }
-    return true
-}
+private let patience = TimeInterval(longestWait)
 
 private struct RaceFailure: Error, CustomStringConvertible {
     let description: String
@@ -144,7 +138,7 @@ private func race(
     let withdrawal = Locked<UpdateNowBox.Withdrawal?>(nil)
     let taken = Locked<UpdateNowBox.Taken?>(nil)
     let withdraw: @Sendable () -> Void = {
-        let result = box.withdraw(request.id)
+        let result = box.withdraw(request.id, waiting: patience)
         withdrawal.update { $0 = result }
     }
     let take: @Sendable () -> Void = {
@@ -172,33 +166,26 @@ private func overlap(_ sides: [@Sendable () -> Void]) throws {
     let release = DispatchSemaphore(value: 0)
     let finished = DispatchGroup()
     let go = Locked(false)
-    let stranded = Locked(0)
     for side in sides {
         finished.enter()
         Thread {
             arrived.signal()
-            if release.wait(timeout: .now() + 30) == .timedOut {
-                stranded.update { $0 += 1 }
-            } else if go.value {
-                side()
-            }
+            release.wait()
+            if go.value { side() }
             finished.leave()
         }.start()
     }
     var arrivals = 0
-    while arrivals < sides.count, arrived.wait(timeout: .now() + 30) == .success {
+    while arrivals < sides.count, arrived.wait(timeout: .now() + patience) == .success {
         arrivals += 1
     }
     go.update { $0 = arrivals == sides.count }
     for _ in sides { release.signal() }
-    guard finished.wait(timeout: .now() + 30) == .success else {
+    guard finished.wait(timeout: .now() + patience) == .success else {
         throw RaceFailure(description: "a side never finished")
     }
     guard arrivals == sides.count else {
         throw RaceFailure(description: "only \(arrivals) of \(sides.count) sides arrived")
-    }
-    guard stranded.value == 0 else {
-        throw RaceFailure(description: "a side was never released")
     }
 }
 
@@ -226,11 +213,14 @@ private final class Churn: Sendable {
         }.start()
     }
 
-    func stop() -> Bool {
+    func stop() {
         done.update { $0 = true }
-        let ended = waitUntil(10) { stopped.value }
+        do {
+            try waitOnThisThread("the churn to stop") { stopped.value }
+        } catch {
+            Issue.record(error)
+        }
         try? FileManager.default.removeItem(at: folder)
-        return ended
     }
 }
 
@@ -274,7 +264,7 @@ private func ownership(
     #expect(box.take(launch: launch, now: start) == UpdateNowBox.Taken())
 
     let churn = try Churn()
-    defer { #expect(churn.stop()) }
+    defer { churn.stop() }
     var problems: [String] = []
     for _ in 0..<400 {
         let request = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
@@ -353,7 +343,7 @@ private final class LockHolder: @unchecked Sendable {
         released.update { $0 = true }
         stalled.release()
     }.start()
-    #expect(box.withdraw(request.id, waiting: 30) == .withdrawn)
+    #expect(box.withdraw(request.id, waiting: patience) == .withdrawn)
     #expect(released.value)
     #expect(box.take(launch: launch, now: start) == UpdateNowBox.Taken())
 }
@@ -716,9 +706,13 @@ private struct Responder: Sendable {
     Thread { responder.serve(until: done, then: stopped) }.start()
     defer {
         done.update { $0 = true }
-        #expect(waitUntil(30) { stopped.value })
+        do {
+            try waitOnThisThread("the made-up app to stop") { stopped.value }
+        } catch {
+            Issue.record(error)
+        }
     }
-    try #require(waitUntil(30) { (try? AppStatusFile.read(in: data)) != nil })
+    try waitOnThisThread("the first status") { (try? AppStatusFile.read(in: data)) != nil }
 
     let rounds = 120
     let lost = Locked(0)
@@ -731,7 +725,7 @@ private struct Responder: Sendable {
     Thread {
         var client = UpdateNowClient(directory: data, thisCopy: appPath, build: build)
         client.pause = { _ in usleep(1_000) }
-        let deadline = Date().addingTimeInterval(120)
+        let deadline = Date().addingTimeInterval(patience)
         while !finished.value || outcomes.value.count < 10, Date() < deadline {
             let mode: UpdateNowClient.Mode =
                 outcomes.value.count.isMultiple(of: 2) ? .cancel : .update
@@ -745,12 +739,10 @@ private struct Responder: Sendable {
         }
         asked.update { $0 = true }
     }.start()
+    try waitOnThisThread("the command's first answer") {
+        !outcomes.value.isEmpty || !failures.value.isEmpty
+    }
     Thread {
-        guard waitUntil(30, { !outcomes.value.isEmpty }) else {
-            failures.update { $0.append("the command never answered") }
-            finished.update { $0 = true }
-            return
-        }
         let control = RecordingControl(dataDirectory: data)
         for round in 0..<rounds {
             let until = base.addingTimeInterval(TimeInterval(round))
@@ -767,7 +759,7 @@ private struct Responder: Sendable {
         finished.update { $0 = true }
     }.start()
 
-    try #require(waitUntil(180) { finished.value && asked.value })
+    try waitOnThisThread("both sides to finish") { finished.value && asked.value }
     #expect(failures.value.isEmpty)
     #expect(outcomes.value.count >= 10)
     #expect(lost.value == 0)

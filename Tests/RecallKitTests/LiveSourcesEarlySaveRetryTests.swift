@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallKit
@@ -125,10 +126,10 @@ private func started(
 
     clock.set(2)
     let one = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor { waits.asked == [8] }
+    try await waitUntil { waits.asked == [8] }
     clock.set(4)
     let two = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor { await source.asked.count == 2 }
+    try await waitUntil { await source.asked.count == 2 }
     try await letOtherWorkFinish()
     #expect(waits.count == 1)
 
@@ -151,7 +152,7 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor { !waits.asked.isEmpty }
+    try await waitUntil { !waits.asked.isEmpty }
     clock.set(10)
     waits.release()
     await ask.value
@@ -171,7 +172,7 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor { !waits.asked.isEmpty }
+    try await waitUntil { !waits.asked.isEmpty }
     try RecordingControl(dataDirectory: folder).write(RecordingState(paused: true))
     clock.set(10)
     waits.release()
@@ -191,7 +192,7 @@ private func started(
 
         clock.set(2)
         let ask = Task { await live.saveBuffered(capturedIn: first) }
-        try await waitFor { !waits.asked.isEmpty }
+        try await waitUntil { !waits.asked.isEmpty }
         if ending == "discard" {
             await live.discardBuffered()
         } else {
@@ -218,9 +219,9 @@ private func started(
     let one = Task {
         await live.saveBuffered(capturedIn: first, isWanted: { wanted.isSet })
     }
-    try await waitFor { !waits.asked.isEmpty }
+    try await waitUntil { !waits.asked.isEmpty }
     let two = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor { await source.asked.count == 2 }
+    try await waitUntil { await source.asked.count == 2 }
 
     wanted.set(false)
     clock.set(10)
@@ -241,10 +242,10 @@ private func started(
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor { !waits.asked.isEmpty }
+    try await waitUntil { !waits.asked.isEmpty }
     #expect(waits.asked == [LiveSources.longestRetryWait])
     waits.release()
-    try await waitFor { waits.count == 2 }
+    try await waitUntil { waits.count == 2 }
     #expect(waits.asked == [LiveSources.longestRetryWait])
     waits.release()
     await ask.value
@@ -263,10 +264,10 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor { waits.asked == [8] }
+    try await waitUntil { waits.asked == [8] }
     clock.set(9.5)
     waits.release()
-    try await waitFor { waits.asked == [0.5] }
+    try await waitUntil { waits.asked == [0.5] }
     #expect(await source.asked == [first])
 
     clock.set(10)
@@ -287,13 +288,13 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor { waits.asked == [8] }
+    try await waitUntil { waits.asked == [8] }
     clock.set(10)
     waits.release()
-    try await waitFor { waits.asked == [10] }
+    try await waitUntil { waits.asked == [10] }
     clock.set(15)
     let joining = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor { await source.asked.count == 3 }
+    try await waitUntil { await source.asked.count == 3 }
     try await letOtherWorkFinish()
     #expect(waits.count == 2)
 
@@ -317,7 +318,7 @@ private func started(
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let blocking = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor { held.count == 1 }
+    try await waitUntil { held.count == 1 }
     let discard = Task { await live.discardBuffered() }
     try await letOtherWorkFinish()
     clock.set(2)
@@ -328,7 +329,7 @@ private func started(
     held.release()
     await blocking.value
     await discard.value
-    try await waitFor { waits.asked == [8] }
+    try await waitUntil { waits.asked == [8] }
     #expect(await source.discards == 1)
     #expect(await source.asked == [first, second])
 

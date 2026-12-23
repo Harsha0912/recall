@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallKit
@@ -81,7 +82,7 @@ private func started(_ source: SavingSource) async throws -> (LiveSources, URL) 
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let discard = Task { await live.discardBuffered() }
-    try await waitFor { await source.calls == ["discard started"] }
+    try await waitUntil { await source.calls == ["discard started"] }
     let save = Task { await live.saveBuffered(capturedIn: ranges) }
     try await Task.sleep(for: .milliseconds(100))
     #expect(await source.calls == ["discard started"])
@@ -100,7 +101,7 @@ private func started(_ source: SavingSource) async throws -> (LiveSources, URL) 
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let save = Task { await live.saveBuffered(capturedIn: ranges) }
-    try await waitFor { await source.calls == ["save"] }
+    try await waitUntil { await source.calls == ["save"] }
     await live.discardBuffered()
     #expect(await source.calls == ["save", "discard started", "discard finished"])
 

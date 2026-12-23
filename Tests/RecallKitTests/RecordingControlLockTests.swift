@@ -340,7 +340,7 @@ func aProcessThatDiesHoldingTheLockLetsItGo() async throws {
     let held = control.dataDirectory.appendingPathComponent("held").path
     let process = try startHelper("hold-control-lock", in: control.dataDirectory)
     defer { process.stop() }
-    try await waitFor(within: 300) { FileManager.default.fileExists(atPath: held) }
+    try await waitUntil { FileManager.default.fileExists(atPath: held) }
     try #require(FileManager.default.fileExists(atPath: held))
 
     #expect(throws: RecordingControlError.self) { try control.update { $0.paused = false } }

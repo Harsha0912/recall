@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallProcessTestSupport
 import RecallTestFolders
 import Security
 import Testing
@@ -11,6 +12,7 @@ private final class EchoSession: PeerSession {
     let id: UUID
     let listed: @Sendable (UUID) -> Bool
     let ends = OSAllocatedUnfairLock(initialState: [Bool]())
+    let waiting = OSAllocatedUnfairLock(initialState: [Int]())
     let cancelled = OSAllocatedUnfairLock(initialState: [Int]())
     let releases = OSAllocatedUnfairLock(initialState: [Int: [PeerRelease]]())
     let releasedAt = OSAllocatedUnfairLock(initialState: [Int: ContinuousClock.Instant]())
@@ -28,7 +30,8 @@ private final class EchoSession: PeerSession {
         else { return nil }
         let method = object["method"] as? String ?? ""
         if method == "wait" || method == "quiet" {
-            try? await Task.sleep(for: .seconds(30))
+            waiting.withLock { $0.append(id) }
+            try? await Task.sleep(for: .seconds(3_600))
             if Task.isCancelled {
                 cancelled.withLock { $0.append(id) }
                 if method == "quiet" { return nil }
@@ -79,15 +82,6 @@ private func readable(_ fd: Int32, within milliseconds: Int32) -> Int32 {
 
 private func rest(_ duration: Duration) async {
     try? await Task.sleep(for: duration)
-}
-
-private func eventually(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(answerSeconds)
-    while ContinuousClock.now < deadline, !Task.isCancelled {
-        if condition() { return true }
-        await rest(.milliseconds(10))
-    }
-    return condition()
 }
 
 private final class LineReader: @unchecked Sendable {
@@ -210,16 +204,27 @@ private final class App: Sendable {
         await offPool { [arrived] in arrived.wait(timeout: .now() + answerSeconds) == .success }
     }
 
-    func waitForEnd(_ admission: PeerAdmission) async -> Int {
-        _ = await eventually { (session(admission)?.endCount ?? 0) > 0 }
+    func waitForEnd(
+        _ admission: PeerAdmission,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) async throws -> Int {
+        try await waitUntil("the session to end", file: file, line: line) {
+            (session(admission)?.endCount ?? 0) > 0
+        }
         return session(admission)?.endCount ?? 0
     }
 
-    func waitForRelease(_ admission: PeerAdmission, id: Int) async -> [PeerRelease] {
-        let found = await eventually {
+    func waitForRelease(
+        _ admission: PeerAdmission,
+        id: Int,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) async throws -> [PeerRelease] {
+        try await waitUntil("the release of reply \(id)", file: file, line: line) {
             session(admission)?.releases.withLock({ $0[id]?.isEmpty == false }) == true
         }
-        if found { await rest(.milliseconds(100)) }
+        await rest(.milliseconds(100))
         return session(admission)?.releases.withLock { $0[id] } ?? []
     }
 
@@ -230,8 +235,14 @@ private final class App: Sendable {
         return at - start < beforeRelayGivesUp
     }
 
-    func waitForSessions(_ expected: Set<UUID>) async -> Bool {
-        await eventually { listener.sessions == expected }
+    func waitForSessions(
+        _ expected: Set<UUID>,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) async throws {
+        try await waitUntil("\(expected.count) open sessions", file: file, line: line) {
+            listener.sessions == expected
+        }
     }
 }
 
@@ -444,8 +455,8 @@ struct PeerTransportTests {
         #expect(app.listener.recheck(session: admission.session))
         relay.closeInput()
         #expect(await relay.end() == .clientClosed)
-        #expect(await app.waitForEnd(admission) == 1)
-        #expect(await app.waitForSessions([]))
+        #expect(try await app.waitForEnd(admission) == 1)
+        try await app.waitForSessions([])
         #expect(!app.listener.recheck(session: admission.session))
     }
 
@@ -462,8 +473,8 @@ struct PeerTransportTests {
 
         #expect(await relay.end() == .recallClosed)
         #expect(cancel.isCancelled)
-        #expect(await app.waitForEnd(admission) == 1)
-        #expect(await app.waitForSessions([]))
+        #expect(try await app.waitForEnd(admission) == 1)
+        try await app.waitForSessions([])
     }
 
     @Test func aRelayCancelledBeforeItIsReadyEndsWithoutCarryingAnything() async throws {
@@ -475,7 +486,7 @@ struct PeerTransportTests {
         let relay = Relay(data: app.data, policy: try own(), cancel: cancel)
 
         #expect(await relay.end() == .recallClosed)
-        #expect(await app.waitForSessions([]))
+        try await app.waitForSessions([])
     }
 
     @Test func eachConnectionGetsItsOwnSessionAndNonce() async throws {
@@ -569,7 +580,7 @@ struct PeerTransportTests {
         #expect(await first.end() == .recallClosed)
         second.send(#"{"id":2,"method":"ping"}"#)
         #expect(await second.reply()?.id == 2)
-        #expect(await app.waitForSessions([kept.session]))
+        try await app.waitForSessions([kept.session])
         #expect(app.session(kept)?.endCount == 0)
         first.closeInput()
         second.closeInput()
@@ -585,7 +596,7 @@ struct PeerTransportTests {
         let admission = try #require(app.first)
         relay.closeInput()
         #expect(await relay.end() == .clientClosed)
-        #expect(await app.waitForEnd(admission) == 1)
+        #expect(try await app.waitForEnd(admission) == 1)
         await rest(.milliseconds(100))
         #expect(app.session(admission)?.ends.withLock { $0 } == [false])
     }
@@ -605,7 +616,7 @@ struct PeerTransportTests {
         }
         app.release.signal()
         #expect(await relay.end() == .refused(.refused))
-        #expect(await app.waitForEnd(admission) == 1)
+        #expect(try await app.waitForEnd(admission) == 1)
         #expect(app.listener.sessions.isEmpty)
         #expect(!app.listener.recheck(session: admission.session))
     }
@@ -627,7 +638,9 @@ struct PeerTransportTests {
         #expect(results == [7: "cancelled", 8: "ping"])
         let admission = try #require(app.first)
         let session = try #require(app.session(admission))
-        _ = await eventually { session.cancelled.withLock { $0.count >= 2 } }
+        try await waitUntil("both requests to be cancelled") {
+            session.cancelled.withLock { $0.count >= 2 }
+        }
         #expect(Set(session.cancelled.withLock { $0 }) == [6, 7])
         await rest(.milliseconds(100))
         relay.send(#"{"id":9,"method":"ping"}"#)
@@ -645,8 +658,8 @@ struct PeerTransportTests {
         #expect(await relay.reply() != nil)
         #expect(await relay.reply() != nil)
         let admission = try #require(app.first)
-        #expect(await app.waitForRelease(admission, id: 1) == [.whole])
-        #expect(await app.waitForRelease(admission, id: 2) == [.whole])
+        #expect(try await app.waitForRelease(admission, id: 1) == [.whole])
+        #expect(try await app.waitForRelease(admission, id: 2) == [.whole])
         relay.closeInput()
         #expect(await relay.end() == .clientClosed)
         #expect(app.session(admission)?.releases.withLock { $0 } == [1: [.whole], 2: [.whole]])
@@ -659,12 +672,13 @@ struct PeerTransportTests {
         relay.send(#"{"id":1,"method":"ping"}"#)
         #expect(await relay.reply() != nil)
         relay.send(#"{"id":5,"method":"wait"}"#)
-        await rest(.milliseconds(100))
+        let session = try #require(app.first.flatMap { app.session($0) })
+        try await waitUntil("request 5 to arrive") { session.waiting.withLock { $0 == [5] } }
         relay.closeInput()
         #expect(await relay.end() == .clientClosed)
         #expect(await relay.closesWithoutAnotherReply())
         let admission = try #require(app.first)
-        #expect(await app.waitForRelease(admission, id: 5) == [.none])
+        #expect(try await app.waitForRelease(admission, id: 5) == [.none])
         #expect(app.session(admission)?.cancelled.withLock { $0 } == [5])
     }
 
@@ -683,9 +697,9 @@ struct PeerTransportTests {
         connected = false
         let closed = ContinuousClock.now
         Darwin.close(fd)
-        #expect(await app.waitForRelease(admission, id: 3) == [.partial])
+        #expect(try await app.waitForRelease(admission, id: 3) == [.partial])
         #expect(app.released(admission, id: 3, soonAfter: closed))
-        #expect(await app.waitForEnd(admission) == 1)
+        #expect(try await app.waitForEnd(admission) == 1)
     }
 
     @Test func aReleaseThatMissesItsDeadlineStopsThereWithAPartialCount() async {
@@ -744,7 +758,7 @@ struct PeerTransportTests {
         await rest(.milliseconds(50))
         let revoked = ContinuousClock.now
         app.listener.close(session: admission.session)
-        #expect(await app.waitForRelease(admission, id: 4) == [.partial])
+        #expect(try await app.waitForRelease(admission, id: 4) == [.partial])
         #expect(app.released(admission, id: 4, soonAfter: revoked))
         #expect(app.session(admission)?.endCount == 1)
     }
@@ -758,7 +772,7 @@ struct PeerTransportTests {
         }
         #expect(await relay.end() == .recallClosed)
         let admission = try #require(app.first)
-        #expect(await app.waitForEnd(admission) == 1)
+        #expect(try await app.waitForEnd(admission) == 1)
         relay.closeInput()
     }
 
@@ -802,7 +816,7 @@ struct PeerTransportTests {
         _ = await offPool {
             PeerSocket.send(fd, Data(repeating: 0x20, count: PeerSocket.lineLimit + 2))
         }
-        #expect(await app.waitForEnd(admission) == 1)
+        #expect(try await app.waitForEnd(admission) == 1)
         #expect(await lines.closes())
     }
 
@@ -894,7 +908,7 @@ struct PeerTransportTests {
 
     @Test func theKernelLineageOfARealChildIsReadAndForgottenOnExit() async throws {
         var child: pid_t = 0
-        let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("5"), nil]
+        let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("3600"), nil]
         defer { arguments.forEach { free($0) } }
         #expect(posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil) == 0)
         let spawned = child

@@ -1,27 +1,12 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallAudio
 @testable import RecallScreen
 @testable import RecallStorage
-
-@MainActor
-private func eventually(
-    within seconds: Double = 180,
-    sourceLocation: SourceLocation = #_sourceLocation,
-    _ condition: @MainActor () async throws -> Bool
-) async throws {
-    let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-        if try await condition() { return }
-        try await Task.sleep(for: .milliseconds(20))
-    }
-    if try await condition() { return }
-    Issue.record("Still waiting after \(seconds) seconds", sourceLocation: sourceLocation)
-    throw WaitRanOut()
-}
 
 private actor FlakySource: CaptureSource {
     nonisolated let name: String
@@ -105,7 +90,7 @@ private struct RetryRig {
         await base.started()
         await source.holdNextStart()
         await base.deadline.fire(LiveSources.firstStartRetry)
-        try await eventually { await source.isStarting }
+        try await waitUntil { await source.isStarting }
         #expect(await source.isStarting)
     }
 
@@ -147,13 +132,13 @@ private struct RetryRig {
     #expect(await rig.line().hasSuffix(", trying again in 2 s"))
 
     await rig.base.deadline.fire(2)
-    try await eventually { await rig.line().hasSuffix(", trying again in 4 s") }
+    try await waitUntil { await rig.line().hasSuffix(", trying again in 4 s") }
     #expect(await rig.line().hasSuffix(", trying again in 4 s"))
     await rig.base.coordinator.idle()
     #expect(!seen.contains("recording"))
 
     await rig.base.deadline.fire(4)
-    try await eventually { rig.capture == "recording" }
+    try await waitUntil { rig.capture == "recording" }
     #expect(rig.capture == "recording")
     #expect(await rig.source.running)
     #expect(await rig.source.starts == 4)
@@ -168,12 +153,12 @@ private struct RetryRig {
     await rig.base.started()
 
     for (index, wait) in [2.0, 4, 8, 16, 32, 60, 60, 60].enumerated() {
-        try await eventually { rig.base.deadline.pending == [wait] }
+        try await waitUntil { rig.base.deadline.pending == [wait] }
         #expect(rig.base.deadline.pending == [wait])
         #expect(await rig.source.starts == index + 1)
         await rig.base.deadline.fire(wait)
     }
-    try await eventually { await rig.source.starts == 9 }
+    try await waitUntil { await rig.source.starts == 9 }
     #expect(await rig.source.starts == 9)
     #expect(await rig.source.recorded.isEmpty)
     await rig.base.finish()
@@ -191,7 +176,7 @@ private struct RetryRig {
         await rig.base.send(.displayWake)
     }
     #expect(await rig.source.starts == 1)
-    try await eventually { rig.base.deadline.pending == [2] }
+    try await waitUntil { rig.base.deadline.pending == [2] }
     #expect(rig.base.deadline.pending == [2])
     await rig.base.finish()
 }
@@ -202,7 +187,7 @@ private struct RetryRig {
     await rig.base.started()
 
     try rig.base.control.update { $0.paused = true }
-    try await eventually {
+    try await waitUntil {
         rig.base.deadline.fireAll()
         return await rig.line().hasSuffix(", trying again when recording resumes")
     }
@@ -212,7 +197,7 @@ private struct RetryRig {
     #expect(rig.base.deadline.pending.isEmpty)
 
     try rig.base.control.update { $0.paused = false }
-    try await eventually { await rig.source.running }
+    try await waitUntil { await rig.source.running }
     #expect(await rig.source.running)
     #expect(await rig.source.starts == 2)
     await rig.base.finish()
@@ -260,7 +245,7 @@ func aRetryWaitsWhileTheScreenIsLockedOrTaken(leave: SystemEvent, back: SystemEv
 @Test func stoppingEndsARetryThatIsWaiting() async throws {
     let rig = try RetryRig(FlakySource(failingStarts: [1]))
     await rig.base.started()
-    try await eventually { rig.base.deadline.pending == [2] }
+    try await waitUntil { rig.base.deadline.pending == [2] }
     #expect(rig.base.deadline.pending == [2])
 
     rig.base.coordinator.stopSources()
@@ -283,7 +268,7 @@ func aRetryWaitsWhileTheScreenIsLockedOrTaken(leave: SystemEvent, back: SystemEv
     #expect(await rig.source.recorded.isEmpty)
 
     try rig.base.control.update { $0.paused = false }
-    try await eventually { await !rig.source.recorded.isEmpty }
+    try await waitUntil { await !rig.source.recorded.isEmpty }
     #expect(await !rig.source.recorded.isEmpty)
     #expect(await rig.source.starts == 2)
     await rig.base.finish()
@@ -335,7 +320,7 @@ func sleepingOrStoppingDuringARetryRecordsNothing(sleeps: Bool) async throws {
         $0.visualRecordEnabled = false
     }
     await rig.base.deadline.fire(2)
-    try await eventually { await !rig.source.recorded.isEmpty }
+    try await waitUntil { await !rig.source.recorded.isEmpty }
     let recorded = await rig.source.recorded
     #expect(!recorded.isEmpty)
     #expect(recorded.allSatisfy { !$0.recordsSystemAudio && !$0.recordsScreenPixels })
@@ -349,7 +334,7 @@ func sleepingOrStoppingDuringARetryRecordsNothing(sleeps: Bool) async throws {
 
     try rig.base.control.update { $0.discardBuffersRequestedAt = Date() }
     await rig.source.releaseStart()
-    try await eventually { await rig.source.discards == 1 }
+    try await waitUntil { await rig.source.discards == 1 }
     #expect(await rig.source.discards == 1)
     #expect(await rig.source.running)
     await rig.base.finish()
@@ -405,7 +390,7 @@ private actor StuckScreenText: CaptureSource {
     await reporter.stick()
     let acknowledge = SleepAcknowledgement {}
     rig.system.send(.sleep, acknowledge: acknowledge)
-    try await eventually { acknowledge.isDone }
+    try await waitUntil { acknowledge.isDone }
     #expect(acknowledge.isDone)
     #expect(rig.coordinator.status.subsystems.capture == "asleep")
     await reporter.release()
@@ -434,7 +419,7 @@ private actor StuckScreenText: CaptureSource {
     await rig.send(.wake)
     #expect(rig.coordinator.status.subsystems.video == "not recording")
     await video.releaseStop()
-    try await eventually { rig.coordinator.status.subsystems.video == "recording" }
+    try await waitUntil { rig.coordinator.status.subsystems.video == "recording" }
     #expect(rig.coordinator.status.subsystems.video == "recording")
     await rig.finish()
 }
@@ -486,10 +471,10 @@ private final class ReportLog: @unchecked Sendable {
     try store.database.execute("ALTER TABLE moments_away RENAME TO moments")
     #expect(try store.count() == 0)
     await deadline.fire(2)
-    try await eventually { try store.count() == 1 }
+    try await waitUntil { try store.count() == 1 }
     #expect(try store.count() == 1)
     #expect(reports.all.first(where: { $0 != "failed" }) != nil)
-    try await eventually { rig.coordinator.status.subsystems.capture == "recording" }
+    try await waitUntil { rig.coordinator.status.subsystems.capture == "recording" }
     #expect(rig.coordinator.status.subsystems.capture == "recording")
     await rig.finish()
 }
@@ -581,7 +566,7 @@ private struct SilentHandler: AudioChunkHandler {
 
     await deadline.fire(RestartTiming().first)
     await deadline.fire(RetryTiming.standard.afterFailure)
-    try await eventually {
+    try await waitUntil {
         rig.coordinator.sourceLinesRead(await live.statusLines(), from: live)
         await rig.coordinator.idle()
         let now = rig.coordinator.status.subsystems

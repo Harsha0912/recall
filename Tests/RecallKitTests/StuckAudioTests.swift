@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -284,22 +285,22 @@ struct AudioRig {
         if ending == .stopped {
             await live.lateStopsFinished()
         } else {
-            try await waitFor {
+            try await waitUntil {
                 await live.statusLines().first?.contains("not answering") == false
             }
             #expect(await live.statusLines().first?.contains("not answering") == false)
         }
         if ending == .resumed {
-            try await waitFor { rig.input.isOn }
+            try await waitUntil { rig.input.isOn }
             #expect(rig.input.isOn)
         } else {
-            try await waitFor { !rig.input.isOn }
+            try await waitUntil { !rig.input.isOn }
             try await Task.sleep(for: .seconds(1))
             #expect(!rig.input.isOn)
         }
         if ending == .resumed {
             var from = Date(timeIntervalSince1970: 1_800_000_000)
-            try await waitFor {
+            try await waitUntil {
                 rig.input.speak(seconds: 40, from: from)
                 from += 100
                 try await Task.sleep(for: .milliseconds(500))
@@ -331,12 +332,14 @@ struct AudioRig {
         try rig.control.update { $0.paused = true }
         await live.follow(rig.control)
         rig.input.release()
-        try await waitFor { rig.input.stopCount == 1 && !rig.input.isOn }
+        try await waitUntil("the recorder to stop") {
+            rig.input.stopCount == 1 && !rig.input.isOn
+        }
         #expect(rig.input.stopCount == 1)
 
         try rig.control.update { $0.paused = false }
         await live.follow(rig.control)
-        try await waitFor { rig.input.isOn }
+        try await waitUntil("the recorder to start again") { rig.input.isOn }
         #expect(rig.input.startCount >= 2)
 
         await rig.counted.holdNextPause()
@@ -346,18 +349,22 @@ struct AudioRig {
         rig.input.speak(seconds: 40, from: pausedFrom)
         try rig.control.update { $0.paused = false }
         await live.controlChanged(rig.control, seen: paused)
-        try await waitFor { await rig.counted.isHolding && rig.input.isOn }
+        try await waitUntil("the held pause") {
+            await rig.counted.isHolding && rig.input.isOn
+        }
         try #require(await rig.counted.isHolding)
         #expect(rig.input.isOn)
         try await Task.sleep(for: .seconds(1))
         let before = rig.input.startCount
         await rig.counted.handOverThePause()
-        try await waitFor { rig.input.startCount > before && rig.input.isOn }
+        try await waitUntil("the restart after the late pause") {
+            rig.input.startCount > before && rig.input.isOn
+        }
         #expect(rig.input.startCount > before)
         #expect(rig.input.isOn)
 
         var from = Date(timeIntervalSince1970: 1_800_000_200)
-        try await waitFor {
+        try await waitUntil("saved speech") {
             rig.input.speak(seconds: 40, from: from)
             from += 100
             try await Task.sleep(for: .milliseconds(500))
@@ -387,12 +394,12 @@ struct AudioRig {
         await stuck.waitUntilStartIsEntered()
         #expect(rig.input.isOn)
         rig.input.speak(seconds: 8)
-        try await waitFor { await rig.recorder.isHoldingAudio() }
+        try await waitUntil { await rig.recorder.isHoldingAudio() }
         #expect(await rig.recorder.isHoldingAudio())
 
         try rig.control.update { $0.paused = true }
         rig.input.speak(seconds: 40, from: Date(timeIntervalSince1970: 1_800_000_100))
-        try await waitFor { !rig.input.isOn }
+        try await waitUntil { !rig.input.isOn }
         #expect(!rig.input.isOn)
         #expect(await !rig.recorder.isHoldingAudio())
 
@@ -414,20 +421,20 @@ struct AudioRig {
         let starting = Task { await live.start(control: rig.control) }
         await stuck.waitUntilStartIsEntered()
         rig.input.speak(seconds: 8)
-        try await waitFor { await rig.recorder.isHoldingAudio() }
+        try await waitUntil { await rig.recorder.isHoldingAudio() }
 
         let pausedFrom = Date(timeIntervalSince1970: 1_800_000_100)
         try rig.control.update { $0.paused = true }
-        if recordersHeardOfIt { try await waitFor { !rig.input.isOn } }
+        if recordersHeardOfIt { try await waitUntil { !rig.input.isOn } }
         #expect(rig.input.isOn != recordersHeardOfIt)
         rig.input.speak(seconds: 40, from: pausedFrom)
         try rig.control.update { $0.paused = false }
         await stuck.releaseStart()
         await starting.value
-        try await waitFor { rig.input.isOn }
+        try await waitUntil { rig.input.isOn }
         #expect(rig.input.isOn)
         rig.input.speak(seconds: 40, from: Date(timeIntervalSince1970: 1_800_000_200))
-        try await waitFor { try rig.saved() > 0 }
+        try await waitUntil { try rig.saved() > 0 }
         await live.stop()
         await live.lateStopsFinished()
 
@@ -444,17 +451,17 @@ struct AudioRig {
         let live = rig.live(with: [later])
         await live.start(control: rig.control)
         rig.input.speak(seconds: 8)
-        try await waitFor { await rig.recorder.isHoldingAudio() }
+        try await waitUntil { await rig.recorder.isHoldingAudio() }
         rig.input.holdStop()
 
         try rig.control.update { $0.paused = true }
-        try await waitFor { rig.input.stopCount == 1 }
+        try await waitUntil { rig.input.stopCount == 1 }
         #expect(rig.input.stopCount == 1)
         #expect(rig.input.isOn)
         rig.input.speak(seconds: 40, from: Date(timeIntervalSince1970: 1_800_000_100))
-        try await waitFor { await later.lastApplied?.paused == true }
+        try await waitUntil { await later.lastApplied?.paused == true }
         #expect(await later.lastApplied?.paused == true)
-        try await waitFor { await live.report().stillStopping == ["Audio"] }
+        try await waitUntil { await live.report().stillStopping == ["Audio"] }
         #expect(await live.report().stillStopping == ["Audio"])
         #expect(try rig.saved() == 0)
 
@@ -477,15 +484,15 @@ struct AudioRig {
         let live = rig.live(with: [later], limit: .seconds(3_600))
         await live.start(control: rig.control)
         rig.input.speak(seconds: 80)
-        try await waitFor { await handler.count > 0 }
+        try await waitUntil { await handler.count > 0 }
         #expect(await handler.count > 0)
         #expect(try rig.saved() > 0)
         rig.input.holdStop()
 
         try rig.control.update { $0.paused = true }
-        try await waitFor { await later.lastApplied?.paused == true }
+        try await waitUntil { await later.lastApplied?.paused == true }
         #expect(await later.lastApplied?.paused == true)
-        try await waitFor { try rig.saved() == 0 }
+        try await waitUntil { try rig.saved() == 0 }
         #expect(try rig.saved() == 0)
         #expect(await handler.count == 0)
         #expect(rig.input.isOn)
@@ -504,7 +511,7 @@ struct AudioRig {
         #expect(rig.input.isOn)
         rig.input.holdNextStart()
         rig.input.changeDevice()
-        try await waitFor { rig.input.startCount == 2 }
+        try await waitUntil { rig.input.startCount == 2 }
         #expect(rig.input.startCount == 2)
         try rig.control.update { $0.paused = true }
         await live.follow(rig.control)
@@ -524,7 +531,7 @@ struct AudioRig {
         #expect(await live.report().trouble.contains(.microphone))
 
         rig.input.release()
-        try await waitFor { await !live.report().trouble.contains(.microphone) }
+        try await waitUntil { await !live.report().trouble.contains(.microphone) }
         #expect(await !live.report().trouble.contains(.microphone))
         #expect(await live.statusLines().first?.hasPrefix("Audio: mic recording") == true)
         await live.stop()
@@ -538,20 +545,20 @@ struct AudioRig {
         let system = try #require(rig.other)
         let live = rig.live(limit: .seconds(5))
         let starting = Task { await live.start(control: rig.control) }
-        try await waitFor { system.isOn }
+        try await waitUntil { system.isOn }
         #expect(system.isOn)
         await starting.value
         system.speak(seconds: 8)
-        try await waitFor { await rig.recorder.isHoldingAudio() }
+        try await waitUntil { await rig.recorder.isHoldingAudio() }
         #expect(await rig.recorder.isHoldingAudio())
 
         #expect(await live.discardBuffered())
         #expect(await !rig.recorder.isHoldingAudio())
 
         system.speak(seconds: 8, from: Date(timeIntervalSince1970: 1_800_000_100))
-        try await waitFor { await rig.recorder.isHoldingAudio() }
+        try await waitUntil { await rig.recorder.isHoldingAudio() }
         try rig.control.update { $0.paused = true }
-        try await waitFor { !system.isOn }
+        try await waitUntil { !system.isOn }
         #expect(!system.isOn)
         #expect(await !rig.recorder.isHoldingAudio())
         rig.input.release()
@@ -575,7 +582,7 @@ struct AudioRig {
         }
         await stuck.releaseStart()
         await starting.value
-        try await waitFor {
+        try await waitUntil {
             await stuck.lastApplied?.paused == false && rig.input.isOn
         }
         try await Task.sleep(for: .seconds(1))
@@ -601,17 +608,17 @@ struct AudioRig {
             try await Task.sleep(for: .milliseconds(300))
         }
         rig.input.speak(seconds: 40)
-        try await waitFor { !rig.input.isOn }
+        try await waitUntil { !rig.input.isOn }
         await stuck.releaseStart()
         await starting.value
-        try await waitFor { await stuck.lastApplied?.paused == true }
+        try await waitUntil { await stuck.lastApplied?.paused == true }
         try await Task.sleep(for: .seconds(1))
         #expect(!rig.input.isOn)
         #expect(await stuck.lastApplied?.paused == true)
         #expect(try rig.saved() == 0)
 
         try rig.control.update { $0.paused = false }
-        try await waitFor { rig.input.isOn }
+        try await waitUntil { rig.input.isOn }
         #expect(rig.input.isOn)
         await live.stop()
         await live.lateStopsFinished()
@@ -625,7 +632,7 @@ struct AudioRig {
         #expect(rig.input.isOn)
         try Data("{\"paused\": fal".utf8).write(to: rig.control.fileURL)
         rig.input.speak(seconds: 40)
-        try await waitFor { !rig.input.isOn }
+        try await waitUntil { !rig.input.isOn }
         #expect(!rig.input.isOn)
         try rig.control.write(RecordingState(callMode: true))
         try FileManager.default.setAttributes(

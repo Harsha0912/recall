@@ -2,6 +2,7 @@ import CoreVideo
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -158,7 +159,7 @@ private func makeContext() throws -> CaptureContext {
     try await wrapped.start()
     let buffer = try #require(PixelBuffers.make(width: 64, height: 64) { _ in })
     await source.send(ScreenFrame(pixelBuffer: buffer, capturedAt: Date(), displayID: 1))
-    try await waitFor { await recorder.frameCounts().kept == 1 }
+    try await waitUntil { await recorder.frameCounts().kept == 1 }
 
     gate.set(.screenLocked, active: true)
     await wrapped.apply(RecordingState())
@@ -184,7 +185,7 @@ private func makeContext() throws -> CaptureContext {
     let wrapped = AwayAwareSource(wrapping: recorder, gate: gate)
     try await wrapped.start()
     mic.playTone(seconds: 5, startingAt: Date().addingTimeInterval(-5))
-    try await waitFor { await recorder.isHoldingAudio() }
+    try await waitUntil { await recorder.isHoldingAudio() }
 
     gate.set(.screenLocked, active: true)
     await wrapped.apply(RecordingState())
@@ -207,12 +208,12 @@ private func makeContext() throws -> CaptureContext {
     mic.hangNextStop()
     gate.set(.screenLocked, active: true)
     let locking = Task { await wrapped.apply(RecordingState()) }
-    try await waitFor { mic.isStopping }
+    try await waitUntil { mic.isStopping }
     mic.playTone(seconds: 40, startingAt: Date())
 
     gate.set(.screenLocked, active: false)
     mic.playTone(seconds: 5, startingAt: Date())
-    try await waitFor { await recorder.isHoldingAudio() }
+    try await waitUntil { await recorder.isHoldingAudio() }
 
     let saved = try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
     #expect(saved.isEmpty)
@@ -235,7 +236,7 @@ private func makeContext() throws -> CaptureContext {
     let live = LiveSources(sources: [recorder], stopWait: { _ in })
     try await recorder.start()
     mic.playTone(seconds: 5, startingAt: Date())
-    try await waitFor { await recorder.isHoldingAudio() }
+    try await waitUntil { await recorder.isHoldingAudio() }
 
     mic.hangNextStop()
     await live.stop()
@@ -243,7 +244,7 @@ private func makeContext() throws -> CaptureContext {
 
     let discards = recorder.saveGate.discardRequests
     await live.apply(RecordingState(paused: true))
-    try await waitFor { recorder.saveGate.discardRequests > discards }
+    try await waitUntil { recorder.saveGate.discardRequests > discards }
     mic.playTone(seconds: 40, startingAt: Date())
     mic.releaseStop()
     await live.lateStopsFinished()
@@ -270,7 +271,7 @@ private func makeContext() throws -> CaptureContext {
     gate.set(.displayAsleep, active: true)
     await wrapped.apply(RecordingState())
     mic.playTone(seconds: 5, startingAt: Date().addingTimeInterval(-5))
-    try await waitFor { await recorder.isHoldingAudio() }
+    try await waitUntil { await recorder.isHoldingAudio() }
     await wrapped.stop()
 
     let saved = try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)

@@ -94,7 +94,7 @@ private final class Probe {
             let fd = reader.fileDescriptor
             try #require(fcntl(fd, F_SETFL, O_NONBLOCK) == 0)
             var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let deadline = DispatchTime.now() + 30
+            let deadline = DispatchTime.now() + .seconds(longestWait)
             while true {
                 let now = DispatchTime.now()
                 try #require(now < deadline)
@@ -120,12 +120,12 @@ private final class Probe {
 
     private static func reap(_ process: Process, _ input: Pipe, _ exited: DispatchGroup) {
         try? input.fileHandleForWriting.close()
-        if exited.wait(timeout: .now() + 3) == .success { return }
+        if exited.wait(timeout: .now() + .seconds(longestWait)) == .success { return }
         Issue.record("Probe failed to exit after closing its input")
         let pid = process.processIdentifier
         for signal in [SIGTERM, SIGKILL] {
             if pid > 1 && process.isRunning { _ = kill(pid, signal) }
-            if exited.wait(timeout: .now() + 2) == .success { return }
+            if exited.wait(timeout: .now() + .seconds(longestWait)) == .success { return }
         }
         Issue.record("Probe termination was not confirmed")
     }

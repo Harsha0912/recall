@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallTestSupport
 import Testing
 import os
@@ -16,7 +17,7 @@ private struct ControlChanges: Sendable {
     }
 
     func next() -> RecordingState? {
-        guard arrival.wait(timeout: .now() + 3) == .success else { return nil }
+        guard arrival.wait(timeout: .now() + .seconds(longestWait)) == .success else { return nil }
         return states.withLock { $0.removeFirst() }
     }
 }

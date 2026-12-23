@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallKit
@@ -58,7 +59,7 @@ private actor LastStateSource: CaptureSource {
         ofItemAtPath: control.fileURL.path
     )
     #expect(await source.states.contains(.unreadable))
-    try await waitFor { await source.last?.recordsScreen == true }
+    try await waitUntil { await source.last?.recordsScreen == true }
     #expect(await source.last?.recordsScreen == true)
     await live.stop()
 }
@@ -76,7 +77,7 @@ private actor LastStateSource: CaptureSource {
     try control.write(RecordingState())
     await live.follow(control)
     try control.write(paused)
-    try await waitFor { await source.last == paused }
+    try await waitUntil { await source.last == paused }
     #expect(await source.states.contains(RecordingState()))
     #expect(await source.last == paused)
     await live.stop()
@@ -94,7 +95,7 @@ private actor LastStateSource: CaptureSource {
     await live.start(control: control)
 
     try control.update { $0.paused = false }
-    try await waitFor { await slow.isHoldingResume }
+    try await waitUntil { await slow.isHoldingResume }
     #expect(await slow.isHoldingResume)
     try control.update { $0.paused = true }
     try await Task.sleep(for: .milliseconds(1_500))

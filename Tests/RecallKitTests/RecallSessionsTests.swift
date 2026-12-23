@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -30,14 +31,6 @@ private func mode(_ url: URL) -> mode_t {
 
 private func names(_ data: URL) throws -> [String] {
     try FileManager.default.contentsOfDirectory(atPath: RecallSessions.folder(in: data).path)
-}
-
-private func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
 }
 
 private func stop(boot: String = "boot-a", at date: Date = Date()) -> SessionStop {
@@ -205,12 +198,12 @@ struct RecallSessionsTests {
         let lease = try RecallSessions.register(.mcp, in: data, host: host())
         defer { lease.end() }
         let heard = OSAllocatedUnfairLock(initialState: [SessionStop]())
-        lease.onStop(every: 30) { stop in heard.withLock { $0.append(stop) } }
+        lease.onStop(every: 3_600) { stop in heard.withLock { $0.append(stop) } }
         try await Task.sleep(for: .milliseconds(50))
         #expect(heard.withLock { $0 }.isEmpty)
 
         let first = try RecallSessions.requestStop(.quit, hold: 30, in: data, host: host())
-        #expect(await eventually { heard.withLock { $0 } == [first] })
+        try await waitUntil("the lease to hear the stop") { heard.withLock { $0 } == [first] }
         RecallSessions.clearStop(in: data) { _ in true }
         try RecallSessions.requestStop(.update, hold: 60, in: data, host: host())
         try await Task.sleep(for: .milliseconds(200))
@@ -226,9 +219,9 @@ struct RecallSessionsTests {
         defer { lease.end() }
         let heard = OSAllocatedUnfairLock<SessionStop?>(initialState: nil)
 
-        lease.onStop(every: 30) { stop in heard.withLock { $0 = stop } }
+        lease.onStop(every: 3_600) { stop in heard.withLock { $0 = stop } }
 
-        #expect(await eventually { heard.withLock { $0 } == active })
+        try await waitUntil("the lease to hear the stop") { heard.withLock { $0 } == active }
     }
 
     @Test func anEndedLeaseHearsNothing() async throws {

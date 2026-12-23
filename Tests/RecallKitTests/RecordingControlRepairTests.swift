@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -57,7 +58,7 @@ func aFileThatGoesMissingIsWrittenBackAsItWas(state: RecordingState) async throw
 
     try rig.lose()
     #expect(try rig.control.read() == state)
-    try await waitFor { (try? rig.onDisk()) == state }
+    try await waitUntil { (try? rig.onDisk()) == state }
 
     #expect(try rig.onDisk() == state)
     try await Task.sleep(for: .milliseconds(200))
@@ -82,7 +83,7 @@ func valuesThatGoMissingAreFilledInAndTheRestIsKept(
     wanted.callMode = true
 
     try rig.save(text)
-    try await waitFor { (try? rig.onDisk()) == wanted }
+    try await waitUntil { (try? rig.onDisk()) == wanted }
 
     #expect(try rig.onDisk() == wanted)
     #expect(rig.changes.all.allSatisfy { $0 == wanted })
@@ -282,7 +283,7 @@ func aPauseDuringTheRepairWins(step: RecordingControl.SaveStep) throws {
 
     for _ in 0..<5 {
         try rig.lose()
-        try await waitFor { (try? rig.onDisk()) == state }
+        try await waitUntil { (try? rig.onDisk()) == state }
     }
 
     #expect(try rig.onDisk() == state)
@@ -301,7 +302,7 @@ func aPauseDuringTheRepairWins(step: RecordingControl.SaveStep) throws {
     try rig.control.write(other)
     var wanted = state
     wanted.callMode = true
-    try await waitFor { (try? rig.onDisk()) == wanted }
+    try await waitUntil { (try? rig.onDisk()) == wanted }
 
     #expect(try rig.onDisk() == wanted)
 }

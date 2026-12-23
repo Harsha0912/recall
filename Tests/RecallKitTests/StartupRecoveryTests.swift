@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallKit
@@ -390,8 +391,8 @@ private struct StillWaiting: Error, CustomStringConvertible {
 }
 
 private func wait(for signal: DispatchSemaphore, _ what: String) throws {
-    guard signal.wait(timeout: .now() + 60) == .success else {
-        throw StillWaiting(description: "Waited 60 seconds for \(what).")
+    guard signal.wait(timeout: .now() + .seconds(longestWait)) == .success else {
+        throw StillWaiting(description: "Waited \(longestWait) seconds for \(what).")
     }
 }
 
