@@ -67,6 +67,13 @@ extension AppDelegate {
                 }
                 return MeetingAccess.soundSource(of: endpoint, in: context) != nil
             },
+            leavesOutSound: { [weak self] endpoint in
+                guard let context = self?.context else { return false }
+                return MeetingAccess.leavesOutSound(
+                    of: endpoint.app,
+                    in: context.exclusions.current
+                )
+            },
             renew: { [weak self] endpoint, continuing in
                 guard let self, let context, let audio = statusItem.audio,
                     meetingDetectionAvailable, CGPreflightScreenCaptureAccess(),

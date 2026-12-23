@@ -7,6 +7,7 @@ struct MeetingOffer: Equatable {
     let id: UUID
     let endpoint: MeetingEndpoint
     var addsSound = true
+    var privateWindowsLeftOut = false
 
     var menuTitle: String {
         guard addsSound else { return "Use My Microphone Only" }
@@ -18,14 +19,18 @@ struct MeetingOffer: Equatable {
 
     var explanation: String {
         guard addsSound else {
+            let why =
+                privateWindowsLeftOut
+                ? "Your settings leave out private windows, and Recall can’t always tell if a hidden browser window is private."
+                : "It may be excluded or hidden from AI apps, or Recall may need Screen Recording permission."
             return
-                "Recall will use the microphone transcript already being recorded. \(endpoint.app.displayName)’s sound stays off. It may be excluded or hidden from AI apps, or Recall may need Screen Recording permission. The other people aren’t included."
+                "Recall will use the microphone transcript already being recorded. \(endpoint.app.displayName)’s sound stays off. \(why) Other people may be missing, but your microphone can hear them through your speakers. Get everyone’s consent first."
         }
         return switch endpoint.app {
         case .zoom:
             "Recall will use your microphone notes, unless the microphone is off. If the call is confirmed, it will add Zoom’s sound, including other windows. Get everyone’s consent first."
         case .meet:
-            "Recall will record sound from every tab in this browser, not only Meet, until the call ends. Another call in this browser can keep it going. If Recall sees a private window or blocked site that your settings leave out, it leaves that sound out and uses only your microphone, unless the microphone is off. Get everyone’s consent first."
+            "Recall will record sound from every tab in this browser, not only Meet, until the call ends. Private windows are included. Another call in this browser can keep it going. If Recall sees a blocked site or an unreadable window that your settings leave out, it leaves that sound out and uses only your microphone, unless the microphone is off. Get everyone’s consent first."
         case .teams, .webex:
             "If the call is confirmed, Recall will add sound from this app, including other windows. Get everyone’s consent first."
         }
@@ -131,6 +136,7 @@ final class MeetingController {
     private let access: () -> @Sendable () -> MeetingAccess?
     private let save: (MeetingApp, MeetingPreference) -> Void
     private let addsSound: (MeetingEndpoint) -> Bool
+    private let leavesOutSound: (MeetingEndpoint) -> Bool
     private let renew: (MeetingEndpoint, Bool) -> Bool
     private let endAudio: () -> Void
     private let finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)?
@@ -180,6 +186,7 @@ final class MeetingController {
         access: @escaping () -> @Sendable () -> MeetingAccess? = { { nil } },
         save: @escaping (MeetingApp, MeetingPreference) -> Void,
         addsSound: @escaping (MeetingEndpoint) -> Bool = { _ in true },
+        leavesOutSound: @escaping (MeetingEndpoint) -> Bool = { _ in false },
         renew: @escaping (MeetingEndpoint, Bool) -> Bool,
         endAudio: @escaping () -> Void,
         finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
@@ -196,6 +203,7 @@ final class MeetingController {
         self.access = access
         self.save = save
         self.addsSound = addsSound
+        self.leavesOutSound = leavesOutSound
         self.renew = renew
         self.endAudio = endAudio
         self.finishAudio = finishAudio
@@ -382,6 +390,10 @@ final class MeetingController {
         case .possible(let endpoint) where needsMicrophone(endpoint):
             interrupt(notice: .microphone, lapsing: true)
             return
+        case .confirmed(let endpoint)
+        where endpoint == consent.active && leavesOutSound(endpoint) && needsMicrophone(endpoint):
+            interrupt(notice: .microphone, lapsing: true)
+            return
         default: break
         }
         lastSignal = instant
@@ -429,6 +441,10 @@ final class MeetingController {
 
     private func lacksMicrophone(_ offer: MeetingOffer) -> Bool {
         !offer.addsSound && micTurnedOff() && needsMicrophone(offer.endpoint)
+    }
+
+    private func promisesTooMuch(_ offer: MeetingOffer) -> Bool {
+        offer.addsSound && leavesOutSound(offer.endpoint)
     }
 
     func respond(to offer: MeetingOffer, accept: Bool) {
@@ -625,13 +641,16 @@ final class MeetingController {
             next.previous = nil
             next.notice = nil
         }
-        if next.offer?.endpoint != consent.prompt || next.offer.map(lacksMicrophone) == true {
+        if next.offer?.endpoint != consent.prompt || next.offer.map(lacksMicrophone) == true
+            || next.offer.map(promisesTooMuch) == true
+        {
             next.offer = consent.prompt.flatMap {
                 if needsMicrophone($0), !addsSound($0) { return nil }
                 return MeetingOffer(
                     id: UUID(),
                     endpoint: $0,
-                    addsSound: !$0.app.asksEveryTime || addsSound($0)
+                    addsSound: !$0.app.asksEveryTime || addsSound($0),
+                    privateWindowsLeftOut: leavesOutSound($0)
                 )
             }
             offerSince = next.offer == nil ? nil : instant
@@ -653,7 +672,7 @@ final class MeetingController {
             }
             if wantsSound, !heard, endpoint.app.asksEveryTime, micAvailable() {
                 sound = wasHeard ? .lost : .refused
-                consent.giveUpSound()
+                if wasHeard || !leavesOutSound(endpoint) { consent.giveUpSound() }
                 consent.continueUnconfirmed()
                 endAudio()
             }
