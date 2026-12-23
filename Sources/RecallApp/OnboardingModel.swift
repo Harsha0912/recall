@@ -24,6 +24,8 @@ final class OnboardingModel {
     @ObservationIgnored private let menuBarItemShown: () -> Bool?
     @ObservationIgnored private let checkPause: () -> Bool
     @ObservationIgnored private let checkUnfinished: () -> Bool
+    @ObservationIgnored private var changedAt: ContinuousClock.Instant?
+    @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
 
     init(
         loginItem: LoginItem = .system,
@@ -61,11 +63,14 @@ final class OnboardingModel {
     var offersRestore = true
     var isReturning = false
     var wasSetUp = false
+    var wasAskedFor = false {
+        didSet { if wasAskedFor { offersRestore = false } }
+    }
     private(set) var isPaused: Bool
     private(set) var isUnfinished: Bool
     private(set) var hasJustChanged = false
 
-    var keepsRecording: Bool { isReturning && wasSetUp && !isUnfinished }
+    var keepsRecording: Bool { (wasAskedFor || isReturning && wasSetUp) && !isUnfinished }
 
     var pauseNote: String? {
         keepsRecording && isPaused
@@ -112,8 +117,9 @@ final class OnboardingModel {
         if paused != isPaused { isPaused = paused }
         let unfinished = checkUnfinished()
         if unfinished != isUnfinished { isUnfinished = unfinished }
-        let changed = kept != keepsRecording
-        if changed != hasJustChanged { hasJustChanged = changed }
+        if kept != keepsRecording { changedAt = now() }
+        let isRecent = changedAt.map { $0.duration(to: now()) < .seconds(1) } ?? false
+        if isRecent != hasJustChanged { hasJustChanged = isRecent }
     }
 
     static let startFailed =

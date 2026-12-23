@@ -69,6 +69,7 @@ import Testing
     let paused = size()
     state.pausedUntil = nil
     state.hasEverSaved = false
+    state.learnEarlierHistory(false)
     #expect(state.isSetupUnfinished)
     let unfinished = size()
     for measured in [permission, failure, paused, unfinished] {

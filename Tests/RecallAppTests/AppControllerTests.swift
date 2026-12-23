@@ -48,6 +48,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     controller.update {
         $0.isDatabaseOpen = true
         $0.hasEverSaved = false
+        $0.learnEarlierHistory(false)
     }
     await controller.noticeFirstSave(in: database)
     #expect(controller.state.isSetupUnfinished)
@@ -64,6 +65,66 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     controller.update { $0.hasEverSaved = nil }
     await controller.noticeFirstSave(in: database)
     #expect(controller.state.hasEverSaved == nil)
+}
+
+@MainActor
+@Test(arguments: ["new", "older", "unreadable", "other folder"])
+func onlySomeoneWithoutOlderRecordingsIsOfferedSetup(_ history: String) async throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory
+        .appendingPathComponent("recall-app-tests-\(UUID().uuidString)")
+    let day = folder.appendingPathComponent("media/audio/2020-05-05")
+    defer {
+        try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: day.path)
+        try? files.removeItem(at: folder)
+    }
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    let database = try RecallDatabase(
+        databaseURL: folder.appendingPathComponent("recall.db"),
+        keyStore: InMemoryKeyStore()
+    )
+    let other = folder.appendingPathComponent("other")
+    if history == "other folder" {
+        try files.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("generated".utf8).write(to: other.appendingPathComponent("recall.db"))
+    }
+    if ["older", "unreadable"].contains(history) {
+        try files.createDirectory(at: day, withIntermediateDirectories: true)
+        let file = day.appendingPathComponent("\(UUID().uuidString).m4a.enc")
+        try Data("generated".utf8).write(to: file)
+        try files.setAttributes(
+            [.creationDate: Date() - 86_400, .modificationDate: Date() - 86_400],
+            ofItemAtPath: file.path
+        )
+    }
+    if history == "unreadable" {
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: day.path)
+    }
+    let controller = makeController()
+    try controller.perform(.pause)
+    controller.update {
+        $0.isDatabaseOpen = true
+        $0.hasEverSaved = false
+    }
+    #expect(!controller.state.isSetupUnfinished)
+
+    await controller.lookForEarlierHistory(
+        in: database,
+        dataDirectory: folder,
+        otherFolder: { other },
+        isCurrent: { false }
+    )
+    #expect(controller.state.hasEarlierHistory == nil)
+    await controller.lookForEarlierHistory(
+        in: database,
+        dataDirectory: folder,
+        otherFolder: { Thread.isMainThread ? nil : other }
+    )
+
+    let expected: [String: Bool] = ["new": false, "older": true, "other folder": true]
+    #expect(controller.state.hasEarlierHistory == expected[history])
+    #expect(controller.state.isSetupUnfinished == (history == "new"))
+    #expect(controller.state.reopenAction == (history == "new" ? .finishSetup : .openSearchPage))
 }
 
 @MainActor

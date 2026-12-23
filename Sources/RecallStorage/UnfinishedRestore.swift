@@ -1,7 +1,7 @@
 import Foundation
 
-struct UnfinishedRestore: Codable {
-    static let fileName = "restore-unfinished.json"
+package struct UnfinishedRestore: Codable {
+    package static let fileName = "restore-unfinished.json"
 
     var databaseChangedAt: Date
     var restored: RestoredHistory
