@@ -636,13 +636,17 @@ def classes(when_):
 
 def quiet(name, minutes):
     began = time.time()
-    subprocess.run([HANDS, "drive", "still", "20", base, FLAG, CALL], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=140)
-    time.sleep(max(0, minutes * 60 * scale - (time.time() - began)))
+    watch.fresh_block()
+    drive("still", 20)
+    if watch.recall.poll() is None:
+        time.sleep(max(0, minutes * 60 * scale - (time.time() - began)))
     ended_ = time.time()
     if watch.recall.poll() is not None:
         problems["NOT TESTED, Recall ended during " + name] += 1
-        ended_by_itself()
-        return None
+        raise SystemExit("RECALL ENDED, code " + str(watch.recall.poll()) + ", the rounds stop here")
+    off = watch.fresh_block().off
+    if off > 30 or not watch.recording():
+        problems[f"NOT TESTED, {name}: not recording for {round(off)} s of the quiet stretch"] += 1
     parts = [lowest(began + (ended_ - began) * i / 4, began + (ended_ - began) * (i + 1) / 4) for i in range(4)]
     say("QUIET", name, "minutes", round((ended_ - began) / 60), "lowest MB of each quarter", parts, "pid", watch.recall.pid)
     look_inside("end of " + name)
@@ -681,6 +685,11 @@ def retry_clips(number):
 
 def busy(number):
     retry_clips(number)
+    if not watch.recording():
+        problems[f"NOT TESTED, round {number}: not recording after the clips"] += 1
+    watch.fresh_block()
+    before = len(marks)
+    say("  CALL MODE", command("call-mode", "on"))
     look_inside(f"round {number}, after the clips")
     subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
     time.sleep(2)
@@ -692,11 +701,21 @@ def busy(number):
         mode = False
     calls.append({"from": began, "to": time.time(), "safari": False, "mode": mode, "measured": True})
     look_inside(f"round {number}, after speech")
+    time.sleep(45)
+    entries = safely("speech", speech_between, began, time.time())
+    words = sum(len(text.split()) for _, text in entries or [])
+    say("  HEARD round", number, "words", words, "call mode", mode)
+    if words < 150 * min(1, scale) or not mode:
+        problems[f"NOT TESTED, round {number}: only {words} words heard in the call, call mode {mode}"] += 1
     subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
     time.sleep(5)
     for kind, length in (("web", 300), ("write", 240), ("switch", 240), ("terminal", 120)):
         drive(kind, length * min(1, scale))
     look_inside(f"round {number}, after screen changes")
+    off = watch.fresh_block().off
+    say("  SHOWN round", number, "marks", len(marks) - before, "seconds not recording", round(off))
+    if len(marks) - before < 20 * min(1, scale) or off > 30:
+        problems[f"NOT TESTED, round {number}: {len(marks) - before} marks shown, not recording for {round(off)} s"] += 1
 
 
 def rounds():
@@ -704,27 +723,31 @@ def rounds():
     drive("write", 120)
     drive("web", 120)
     calm = 0
-    while calm < 5 and time.time() - began < 3600 * min(1, scale):
+    while calm < 5 and time.time() - began < 5400 * min(1, scale):
         watch.fresh_block()
         time.sleep(60)
         used = watch.fresh_block().rates().get("recall", 0)
-        calm = calm + 1 if used < 10 else 0
-    say("WARM-UP minutes", round((time.time() - began) / 60), "calm" if calm >= 5 else "STILL BUSY, so the first low is not a fair start")
+        index = [line for line in watch.status().get("sources") or [] if line.startswith("Meaning index")]
+        left = re.search(r"([1-9]\d*) indexed, (\d+) waiting", index[0]) if index else None
+        calm = calm + 1 if used < 10 and left and int(left.group(2)) < 50 else 0
+    say("WARM-UP minutes", round((time.time() - began) / 60), "calm" if calm >= 5 else "STILL BUSY", index[:1])
+    if calm < 5:
+        problems["NOT TESTED, the made-up history was still being indexed, so the lows are not a fair start"] += 1
     lows = [quiet("start", 15)]
-    pids = [watch.recall.pid]
     for number in (1, 2, 3):
         busy(number)
         if question():
             raise SystemExit("MACOS ASKS SOMETHING, stopping here")
         lows.append(quiet(f"round {number}", 60))
-        pids.append(watch.recall.pid)
         steps = [round(b - a, 1) if a is not None and b is not None else None for a, b in zip(lows, lows[1:])]
-        say("ROUNDS lows MB", lows, "steps", steps, "same process" if len(set(pids)) == 1 else "RESTARTED, NOT TESTED")
-    if len(set(pids)) > 1 or None in lows:
-        problems["NOT TESTED, the rounds are not one unbroken run"] += 1
+        say("ROUNDS lows MB", lows, "steps", steps)
+    question()
+    if None in lows:
+        problems["NOT TESTED, a quiet stretch has no low"] += 1
     else:
-        up = [b - a > max(5, a * 0.03) for a, b in zip(lows[1:], lows[2:])]
-        say("ROUNDS VERDICT", "NOT A FULL TEST, see PROBLEMS |" if any("round" in name for name in problems) else "", "GROWS EVERY ROUND" if all(up) else "grew in one of two repeats, look at the numbers" if any(up) else "no growth after the first round", "| the first step also holds what is loaded once, such as the speech model")
+        least = max(5, lows[1] * 0.03)
+        up = [b - a > least for a, b in zip(lows[1:], lows[2:])]
+        say("ROUNDS VERDICT", "NOT A FULL TEST, see PROBLEMS |" if problems else "", "GROWS EVERY ROUND" if all(up) else "grew in one of two repeats, look at the numbers" if any(up) else f"no growth above {round(least, 1)} MB per round after the first", "| the first step also holds what is loaded once, such as the speech model")
 
 
 def score_tries():
@@ -907,7 +930,7 @@ def gaps(times):
                 by_kind[kind] += extra
                 worst.append((round(after - before), kind, round((before - started) / 60, 1)))
     moving = sum(e - b for b, e, k in spans if k in MOVING and b >= started)
-    if arm == "steady":
+    if arm in ("steady", "rounds"):
         say("NOTHING KEPT in calls is not a loss here: with something hidden, the list leaves out pictures of apps it can't be sure of. See ROWS in call.")
     say("NOTHING KEPT seconds", round(total), "of", round(moving), "by kind", {k: round(v) for k, v in by_kind.items()}, "longest", sorted(worst, reverse=True)[:8])
 
@@ -1009,7 +1032,7 @@ try:
     if arm in ("steady", "rounds"):
         merge("config.json", {**({"transcriptionTier": "heavy"} if arm == "rounds" else {}), "server": {"enabled": True, "port": PORT}, "claudeHiddenBundleIDs": ["com.apple.Notes"], "claudeHiddenHosts": ["mail.example.test"]})
         step("filling history")
-        fill_history("76000" if hours >= 1 else "5000")
+        fill_history("76000" if hours >= 1 and arm != "rounds" else "5000")
     if arm in ("served", "calls", "notes"):
         merge("config.json", {"server": {"enabled": True, "port": PORT}})
     if arm == "notes":
@@ -1080,7 +1103,7 @@ try:
         except (OSError, urllib.error.URLError):
             time.sleep(1)
     step("checking what was kept")
-    safely("memory", hourly_lows, list(watch.sizes), started, ended)
+    safely("memory", hourly_lows, list(watch.sizes), started, ended) if arm != "rounds" else None
     safely("added CPU", compare)
     safely("marks", find_marks, started, ended, True)
     times = safely("pictures", open_pictures, started, ended, 900)
