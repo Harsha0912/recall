@@ -371,7 +371,8 @@ if Bundle.main.bundleIdentifier == "test.example.longcall" || args.dropFirst().f
     drive(args[2], seconds, args[4], args[5], args[6])
 } else if args.count == 2, args[1] == "windows" {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-    for window in list where (window["kCGWindowLayer"] as? Int ?? 0) < 25 {
+    let asking = ["UserNotificationCenter", "UniversalAccessAuthWarn", "SecurityAgent", "CoreServicesUIAgent"]
+    for window in list where (window["kCGWindowLayer"] as? Int ?? 0) < 25 || asking.contains(window["kCGWindowOwnerName"] as? String ?? "") {
         print("WINDOW \(window["kCGWindowOwnerName"] ?? "?") \(window["kCGWindowBounds"] ?? "")".replacingOccurrences(of: "\n", with: " "))
     }
 }

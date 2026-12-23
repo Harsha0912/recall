@@ -24,8 +24,23 @@ assert text.count(real) == 1
 made = 'guard let input = number(object, kAudioProcessPropertyIsRunningInput).map({ Self.bundle(object) == "com.microsoft.teams2" ? UInt32(1) : $0 }),'
 open(sys.argv[1], "w").write(text.replace(real, made))
 PATCH
-    git diff --stat
+    git diff
     echo "MADE UP: this test build is told that the call app uses the microphone, and that the Mac was locked once. All else is Recall's own code."
+fi
+if [ "$arm" = steady ]; then
+    /usr/bin/python3 -I - Sources/RecallKeychain/KeychainKeyStore.swift <<'PATCH' || finish 28
+import sys
+text = open(sys.argv[1]).read()
+line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
+assert text.count(line) == 1
+made = """        if service.hasPrefix("longtest.") {
+            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })
+        }
+"""
+open(sys.argv[1], "w").write(text.replace(line, line + made))
+PATCH
+    git diff
+    echo "MADE UP: this test build uses a fixed key instead of the Keychain, so the big made-up history can be filled. All else is Recall's own code."
 fi
 began=$(date +%s)
 RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build.log" 2>&1 || { grep error "$work/build.log" | head; tail -5 "$work/build.log"; finish 23; }

@@ -253,6 +253,19 @@ def command(*parts, limit=60):
         return "TIMED OUT " + " ".join(parts)
 
 
+def step(*parts):
+    say("STEP", time.strftime("%H:%M:%S"), *parts)
+
+
+def question():
+    shown = subprocess.run([HANDS, "windows"], capture_output=True, text=True, timeout=60).stdout
+    asking = re.findall("UserNotificationCenter|UniversalAccessAuthWarn|SecurityAgent|CoreServicesUIAgent", shown)
+    if asking:
+        problems["macOS asked something: " + asking[0]] += 1
+        say("MACOS ASKS SOMETHING, nobody answers it:", ", ".join(sorted(set(asking))))
+    return bool(asking)
+
+
 def press(pid, *titles):
     for title in titles:
         say(" ", subprocess.run([HANDS, "press", str(pid), title], capture_output=True, text=True).stdout.strip())
@@ -393,11 +406,6 @@ def note_tries():
         subprocess.run(["/usr/bin/plutil", *change, str(bundle / "Contents/Info.plist")], check=True)
     log = open(work / "join.log", "a")
 
-    def question():
-        shown = subprocess.run([HANDS, "windows"], capture_output=True, text=True).stdout
-        if re.search("UserNotificationCenter|UniversalAccessAuthWarn|SecurityAgent|CoreServicesUIAgent", shown):
-            raise SystemExit("MACOS ASKS SOMETHING, stopping here")
-
     def safari(page=0):
         subprocess.run(["/usr/bin/open", "-a", "Safari", f"{base}/page{page}.html"])
         time.sleep(5)
@@ -417,14 +425,16 @@ def note_tries():
     def call(case, steps):
         process = subprocess.Popen([str(bundle / "Contents/MacOS/Call"), "join"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         time.sleep(10)
-        question()
+        if question():
+            raise SystemExit("MACOS ASKS SOMETHING, stopping here")
         if case == "Safari closed":
             say("  ON SCREEN", " | ".join(subprocess.run([HANDS, "windows"], capture_output=True, text=True).stdout.splitlines())[:900])
         for now, step in steps:
             if step:
                 step()
             part(case, now)
-        question()
+        if question():
+            raise SystemExit("MACOS ASKS SOMETHING, stopping here")
         lines = (work / "join.log").read_text().splitlines()
         say("  CALL APP", " | ".join(lines[:1] + lines[-1:])[:300])
         process.terminate()
@@ -445,6 +455,26 @@ def note_tries():
     call("second link before", [("open", None)])
     close()
     call("Safari closed at the end", [("whole call", None)])
+
+
+def fill_history(count):
+    told = work / "seed.out"
+    with open(told, "w") as out:
+        made = subprocess.Popen([str(work / "seed"), str(data), count], env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        began = time.time()
+        while made.poll() is None and time.time() - began < 1500:
+            if time.time() - began > 180 and not told.read_text():
+                break
+            time.sleep(1)
+            if int(time.time() - began) % 10 == 5 and question():
+                break
+    if made.poll() is None:
+        say("  ON SCREEN", " | ".join(subprocess.run([HANDS, "windows"], capture_output=True, text=True).stdout.splitlines())[:900])
+        made.kill()
+        made.wait()
+    say("SEED", made.returncode, "wanted", count, "|", told.read_text().strip()[-300:])
+    if made.returncode:
+        raise SystemExit("NO HISTORY")
 
 
 def score_tries():
@@ -664,24 +694,21 @@ started = time.time() + 10 ** 9
 restarts = 0
 try:
     say("PLAN", arm, "hours", hours, "cycles", cycles, "scale", round(scale, 3), subprocess.run([HANDS, "access"], capture_output=True, text=True).stdout.strip())
+    step("measuring without Recall")
     open_apps()
     watch.start()
     for kind, minutes in CYCLE:
         if kind != "break" and cycles:
             block(kind, max(25, min(240, minutes * 60 * scale)), 0)
+    step("first transcription")
     began = time.time()
     voice = work / "voice.wav"
     subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(work / "Call.app/Contents/Resources/v00.aiff"), str(voice)])
     say("TRANSCRIBE", command("transcribe", str(voice), limit=900)[-300:], "seconds", round(time.time() - began))
     if arm == "steady":
-        for name in ("database-key", "media-key"):
-            made = subprocess.run(["/usr/bin/security", "add-generic-password", "-A", "-s", env["RECALL_KEYCHAIN_SERVICE"], "-a", name, "-l", "Generated test key", "-X", os.urandom(32).hex()], capture_output=True, text=True)
-            say("KEY", name, made.returncode, made.stderr.strip()[:200])
         merge("config.json", {"server": {"enabled": True, "port": PORT}, "claudeHiddenBundleIDs": ["com.apple.Notes"], "claudeHiddenHosts": ["mail.example.test"]})
-        made = subprocess.run([str(work / "seed"), str(data), "76000" if hours >= 1 else "5000"], env=env, capture_output=True, text=True, timeout=3600)
-        say("SEED", made.returncode, (made.stdout + made.stderr).strip()[-300:])
-        if made.returncode:
-            raise SystemExit("NO HISTORY")
+        step("filling history")
+        fill_history("76000" if hours >= 1 else "5000")
     if arm in ("served", "calls", "notes"):
         merge("config.json", {"server": {"enabled": True, "port": PORT}})
     if arm == "notes":
@@ -689,7 +716,10 @@ try:
         say("NOTES always for calls", made.returncode, made.stderr.strip()[:200])
         build = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.osversion"], capture_output=True, text=True).stdout.strip()
         (data / "lock-check.json").write_text(json.dumps({"build": build, "learnedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
+    step("opening Recall")
     recall = start_recall(True)
+    if question():
+        raise SystemExit("MACOS ASKS SOMETHING, stopping here")
     if arm == "steady":
         merge("control.json", {"visualTrial": {"steadySampling": True, "keepUnreadAddressLocally": False}, "callMode": True})
         time.sleep(8)
@@ -697,6 +727,7 @@ try:
         for line in watch.status().get("sources") or []:
             say("  ", line[:260])
         raise SystemExit("NOT RECORDING")
+    step("normal use")
     started = looked = time.time()
     watch.fresh_block()
     with watch.lock:
@@ -712,6 +743,11 @@ try:
                     raise SystemExit("RECALL KEEPS ENDING")
                 watch.recall = start_recall(False)
             block(kind, minutes * 60 * scale, cycle)
+            asked = question()
+            if asked:
+                break
+        if asked:
+            break
         if arm != "default" and cycle % 2 == 1 and cycle + 1 < cycles:
             interim(looked, time.time() - 90)
             looked = time.time() - 90
@@ -726,6 +762,7 @@ try:
     watch.row(watch.recall.pid)
     say("NOT RECORDING while present", dict(watch.states))
     began = time.time()
+    step("quitting")
     say("QUIT", command("quit"))
     try:
         watch.recall.wait(60)
@@ -742,6 +779,7 @@ try:
             break
         except (OSError, urllib.error.URLError):
             time.sleep(1)
+    step("checking what was kept")
     find_marks(started, ended, True)
     times = open_pictures(started, ended, 900)
     gaps(sorted(times + found))

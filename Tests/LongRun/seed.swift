@@ -3,6 +3,7 @@ import RecallCore
 import RecallKeychain
 import RecallStorage
 
+setvbuf(stdout, nil, _IOLBF, 0)
 let environment = ProcessInfo.processInfo.environment
 guard environment["RECALL_CLOUD_JOB"] == "1", KeychainKeyStore.defaultService != KeychainKeyStore.standardService,
     CommandLine.arguments.count == 3, let count = Int(CommandLine.arguments[2])
