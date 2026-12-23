@@ -31,6 +31,7 @@ enum MenuModel {
         }
         if let notice = state.lostChoiceNotice { entries.append(notice) }
         entries += state.videoNote.map { .info($0) }
+        entries += state.mutedSoundLines.map(MenuEntry.info)
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         if state.asksAboutDate {
             entries.append(.button(MenuButton(title: keptTitle, action: .settings(.storage))))
