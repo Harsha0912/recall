@@ -398,7 +398,7 @@ extension MenuState {
         if let problem = permissionProblem(compact: true), !hasFailureBesidesPermission {
             return problem
         }
-        if sourceFailure { return "Recording Limited" }
+        if sourceFailure || callSoundIsNotSaved { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
         case .upgrading(let progress): "Upgrading Database (\(progress.percent)%)"
