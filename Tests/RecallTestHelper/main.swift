@@ -3,6 +3,7 @@ import RecallCore
 import RecallStorage
 
 let arguments = CommandLine.arguments
+startItselfIfAsked(arguments)
 guard arguments.count == 5 else {
     print("usage: RecallTestHelper <command> <data folder> <keys folder> <go file>")
     exit(2)
