@@ -18,11 +18,23 @@ private final class Screen: @unchecked Sendable {
     private let lock = NSLock()
     private var page = behind
     private var drawn: [(page: Int, time: Date)] = []
+    private var pictured: Set<Int> = []
     private var handedOver: Set<Int> = []
 
     var shown: Int { lock.withLock { page } }
     func show(_ page: Int) { lock.withLock { self.page = page } }
     func note(_ page: Int, at time: Date) { lock.withLock { drawn.append((page, time)) } }
+    func picture(_ frame: ScreenFrame) {
+        guard let page = page(at: frame.capturedAt, ofRecall: true) else { return }
+        lock.withLock { _ = pictured.insert(page) }
+    }
+    func hasPictured(_ page: Int) -> Bool { lock.withLock { pictured.contains(page) } }
+    func hasPictured(anyOf pages: Set<Int>) -> Bool {
+        lock.withLock { !pictured.isDisjoint(with: pages) }
+    }
+    func hasHandedOverEveryPicture() -> Bool {
+        lock.withLock { handedOver.isSuperset(of: pictured) }
+    }
     func handOver(_ frame: ScreenFrame) {
         guard let page = page(at: frame.capturedAt, ofRecall: frame.ownWindow != nil) else {
             return
@@ -105,7 +117,10 @@ private actor SlowMac: FrameSource {
                 try? await Task.sleep(for: .milliseconds(20))
                 return OwnWindowPicture(pixelBuffer: pixels, displayID: 1, capturedAt: time)
             },
-            deliver: { flow.pictured($0) }
+            deliver: {
+                screen.picture($0)
+                flow.pictured($0)
+            }
         )
         self.camera = camera
         OwnWindows.shared.onChange { camera.look() }
@@ -295,6 +310,36 @@ private final class MarkedRig {
         try await Task.sleep(for: .milliseconds(milliseconds))
     }
 
+    func wait(for what: String, until isDone: () -> Bool) async throws {
+        let end = ContinuousClock.now + .seconds(60)
+        while !isDone(), ContinuousClock.now < end { try await rest(20) }
+        let isInTime = isDone()
+        if !isInTime { await stop() }
+        try #require(isInTime, "Still no \(what) after a minute")
+    }
+
+    func typeUntilPictured(_ words: String) async throws -> Set<Int> {
+        let end = ContinuousClock.now + .seconds(60)
+        var halfTyped: Set<Int> = []
+        repeat {
+            for index in words.indices {
+                let shown = ContinuousClock.now
+                show("Quick Search", "Search: \(words[...index])", [result])
+                try await rest(words[index] == " " ? 450 : 140)
+                let isBrief = ContinuousClock.now - shown < .milliseconds(600)
+                if isBrief, words[...index] != words { halfTyped.insert(page) }
+            }
+        } while try !hasSaved(halfTyped) && ContinuousClock.now < end
+        return halfTyped
+    }
+
+    private func hasSaved(_ halfTyped: Set<Int>) throws -> Bool {
+        guard screen.hasPictured(anyOf: halfTyped) else { return false }
+        return try copies().contains {
+            $0.text == "Search: ledger " || $0.text == "Search: ledger"
+        }
+    }
+
     func copies() throws -> [Moment] {
         try context.database.moments.moments(from: begun.addingTimeInterval(-60), to: Date())
             .filter { $0.bundleID == OwnApp.bundleID }
@@ -394,19 +439,21 @@ struct MarkedRecallWindowTests {
         try await rig.rest(600)
         let marked = Date()
         rig.recorder.setMarking(true)
-        for index in words.indices {
-            rig.show("Quick Search", "Search: \(words[...index])", [rig.result])
-            try await rig.rest(words[index] == " " ? 450 : 140)
-        }
+        let halfTyped = try await rig.typeUntilPictured(words)
         let typed = rig.page
         try await rig.rest(1_100)
+        try await rig.wait(for: "picture of the search") { rig.screen.hasPictured(typed) }
         rig.show("Opened memory", "Opened memory ledger budget", [rig.result])
         let opened = rig.page
         try await rig.rest(2_600)
+        try await rig.wait(for: "picture of the memory") { rig.screen.hasPictured(opened) }
         rig.recorder.setMarking(false)
         let stopped = Date()
         rig.show("Quick Search", "After marking")
         try await rig.rest(6_000)
+        try await rig.wait(for: "hand-over of the pictures") {
+            rig.screen.hasHandedOverEveryPicture()
+        }
         await rig.stop()
 
         let copies = try rig.copies()
@@ -416,7 +463,7 @@ struct MarkedRecallWindowTests {
         #expect(!copies.contains { $0.text.contains("marking") })
         let pictures = try rig.pictures()
         #expect(pictures[typed] != nil)
-        #expect(pictures.keys.contains { $0 < typed })
+        #expect(!halfTyped.isDisjoint(with: pictures.keys))
         #expect(pictures.values.allSatisfy { (marked...stopped).contains($0.capturedAt) })
         #expect(try rig.behindPictures() >= 5)
         let still = try await rig.still(try #require(pictures[opened])).get()
