@@ -253,6 +253,10 @@ if Bundle.main.bundleIdentifier == "test.example.meeting" {
     print("PRESS \(args[3]) \(press(pid, args[3]))")
 } else if args.count == 7, args[1] == "drive", let seconds = Double(args[3]) {
     drive(args[2], seconds, args[4], args[5], args[6])
+} else if args.count == 3, args[1] == "shows", let pid = Int(args[2]) {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    let isShown = list.contains { $0["kCGWindowOwnerPID"] as? Int == pid && $0["kCGWindowLayer"] as? Int == 0 }
+    print(isShown ? "SHOWN" : "HIDDEN")
 } else if args.count == 2, args[1] == "windows" {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     for window in list where (window["kCGWindowLayer"] as? Int ?? 0) < 25 {

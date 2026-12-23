@@ -500,10 +500,59 @@ def permissions(recall):
     say(run(WORK, "access")[1])
 
 
+def main_thread(path):
+    lines = path.read_text(errors="replace").split("Call graph:", 1)[-1].splitlines()[1:]
+    return lines[: next((n for n, line in enumerate(lines[1:], 1) if " Thread_" in line), len(lines))]
+
+
+def first_window(name, order):
+    folder = work / f"first-{order}-{name}"
+    folder.mkdir()
+    env = None
+    if name == "recall":
+        env = Recall(f"first-{order}", None).env
+    busy = os.getloadavg()[0]
+    began = time.time()
+    process = subprocess.Popen([APP if name == "recall" else str(work / "window")], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log = folder / "watch.log"
+    watcher = spawn(HELPER, "watch", str(process.pid), "0.5", str(folder), log=str(log))
+    shown = None
+    while time.time() - began < 25:
+        time.sleep(0.2)
+        if shown is None and run(WORK, "shows", str(process.pid))[1] == "SHOWN":
+            shown = time.time() - began
+    alive = process.poll() is None
+    if alive:
+        process.kill()
+    process.wait()
+    try:
+        watcher.wait(10)
+    except subprocess.TimeoutExpired:
+        watcher.kill()
+    after = f"{shown:.1f} s" if shown else "never"
+    say(f"FIRST WINDOW {order} {name} load {busy:.1f} window after {after} alive {alive}")
+    for line in log.read_text().splitlines():
+        say("   ", line)
+    for path in sorted(folder.glob("hang-*.txt"))[:1]:
+        for line in main_thread(path)[:75]:
+            say("   ", line.strip(" +!:|")[:150])
+
+
+def first_windows():
+    for _ in range(12):
+        if os.getloadavg()[0] < 3:
+            break
+        time.sleep(10)
+    names = ["recall", "small"] if seed % 2 else ["small", "recall"]
+    for order, name in enumerate(names + names, 1):
+        first_window(name, order)
+
+
 BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}
 PLANS = {"smoke": (None, 2000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False)}
 seen |= reports()
 settings, fill, steady = PLANS[plan]
+first_windows()
 stage_base = stage()
 say("PLAN", plan, "COMMIT", commit, run(WORK, "access")[1])
 try:
