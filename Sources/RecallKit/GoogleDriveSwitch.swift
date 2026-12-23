@@ -4,8 +4,9 @@ public enum GoogleDriveSwitch {
     static let fileName = "google-drive-on"
 
     public static let cleanupNote =
-        "Google Drive is on, so the Recall app does this cleanup: it deletes old video and audio "
-        + "only after checking the copies on Drive. Use --dry-run to see what it would delete."
+        "Keeping old video and audio on Google Drive has ended, but it's still on here. Recall "
+        + "deletes nothing by age or space until you turn it off in Settings → Storage. Use "
+        + "--dry-run to see what it would delete after that."
 
     public static func isOn(in dataDirectory: URL) -> Bool {
         FileManager.default.fileExists(atPath: url(in: dataDirectory).path)

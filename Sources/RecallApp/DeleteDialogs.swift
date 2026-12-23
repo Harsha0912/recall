@@ -59,7 +59,9 @@ enum DeleteDialogs {
         }
     ) async {
         let records = report.records
-        let isClean = !report.hasFailures && records.purged && !records.mayHaveKeptOpenPage
+        let isClean =
+            !report.hasFailures && records.purged && !records.mayHaveKeptOpenPage
+            && !report.driveCopiesStay
         await RunLoopCall.answer { answering(place, isClean) { showResult(report) } }
     }
 

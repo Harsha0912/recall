@@ -455,11 +455,14 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(!state.isServerEnabled)
 }
 
-@Test func googleDriveShowsOnlyInBuildsThatCanSignIn() throws {
-    let plain = SettingsSection.storage.entries(for: MenuState())
-    #expect(!buttons(plain).contains { $0.action == .toggleGoogleDrive })
-
+@Test func theOldDriveArchiveShowsOnlyWhileItIsOn() throws {
     var state = MenuState()
+    for drive in [nil, GoogleDriveStatus(isOn: false)] {
+        state.googleDrive = drive
+        let plain = SettingsSection.storage.entries(for: state)
+        #expect(!buttons(plain).contains { $0.action == .toggleGoogleDrive })
+    }
+
     state.googleDrive = GoogleDriveStatus(isOn: true, note: "Drive is full.")
     let settings = SettingsSection.storage.entries(for: state)
     let drive = try #require(buttons(settings).first { $0.action == .toggleGoogleDrive })
@@ -468,6 +471,20 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(drive.isChecked)
     #expect(infoLines(settings) == ["Drive is full."])
     #expect(!buttons(settings).contains { $0.action == .signInToGoogleDrive })
+}
+
+@MainActor @Test func theMenuSaysThatStorageLimitsAreOffWhileTheOldArchiveIsOn() {
+    var state = MenuState()
+    #expect(state.menuWarning == nil)
+    state.googleDrive = GoogleDriveStatus(isOn: false)
+    #expect(state.menuWarning == nil)
+    state.googleDrive = GoogleDriveStatus(isOn: true)
+    #expect(state.menuWarning?.title == "Storage Limits Are Off…")
+    #expect(state.menuWarning?.action == .settings(.storage))
+    state.driveCopiesNote = "Copies stay."
+    #expect(infoLines(SettingsSection.storage.entries(for: state)).contains("Copies stay."))
+    let held = DateJumpNote.choice(OldRecordings(videos: 3), isHeld: true)
+    #expect(held.contains("still deletes nothing"))
 }
 
 @Test func anExpiredGoogleSignInOffersToSignInAgain() throws {
@@ -524,6 +541,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     state.openFailure = nil
     state.lastTick = .recording
     state.sourceLines = ["Audio: mic recording, system recording"]
+    #expect(state.menuWarning?.title == "Storage Limits Are Off…")
+    state.googleDrive = nil
     #expect(state.menuWarning == nil)
 }
 

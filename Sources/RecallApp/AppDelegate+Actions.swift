@@ -418,8 +418,6 @@ extension AppDelegate {
         isRetentionRunning = true
         let removals = CleanupRemovals()
         let job = retentionJob(context, onRemoval: removals.note)
-        let media = MediaFolder(dataDirectory: context.dataDirectory)
-        let drive = googleDrive?.session
         let dates = cleanupDates
         Task {
             defer { isRetentionRunning = false }
@@ -440,7 +438,7 @@ extension AppDelegate {
                 let report = try await removals.closing(
                     { searchPanel.closeAfterCleanup() },
                     after: {
-                        try await runRetention(job, now: now, drive: drive, media: media)
+                        try await runRetention(job, now: now)
                     }
                 )
                 await localServer?.clearFrameCache()

@@ -133,11 +133,36 @@ public struct MediaArchiver: Sendable {
         }
     }
 
-    public func forgetPending() async throws -> ArchiveReport {
+    public func forgetPending(knownTo database: RecallDatabase? = nil) async throws
+        -> ArchiveReport
+    {
         let pending = try DriveForgetList.loadPending(in: mediaFolder.dataDirectory)
         guard !pending.isEmpty else { return ArchiveReport() }
         let stored = try await drive.list()
+        if let database, try !holdsAny(of: database, in: stored) { return ArchiveReport() }
         return try await removeCopies(of: pending, in: stored)
+    }
+
+    package func deleteEveryCopy(ifAnyBelongsTo database: RecallDatabase) async throws -> Int {
+        let copies = try await drive.list()
+        let own = try ownNames(database)
+        guard copies.contains(where: { own.contains($0.name) }) else { return 0 }
+        let ownLast =
+            copies.filter { !own.contains($0.name) } + copies.filter { own.contains($0.name) }
+        for copy in ownLast {
+            try await drive.delete(id: copy.id)
+        }
+        return copies.count
+    }
+
+    private func holdsAny(of database: RecallDatabase, in copies: [DriveFile]) throws -> Bool {
+        let own = try ownNames(database)
+        return copies.contains { own.contains($0.name) }
+    }
+
+    private func ownNames(_ database: RecallDatabase) throws -> Set<String> {
+        try database.mediaFilePaths()
+            .union(DriveForgetList.pending(in: mediaFolder.dataDirectory))
     }
 
     func removeCopies(of pending: Set<String>, in stored: [DriveFile]) async throws

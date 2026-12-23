@@ -8,31 +8,16 @@ extension AppDelegate {
     nonisolated static let googleBackUpInterval: TimeInterval = 15 * 60
     static let googleBackUpSettle: TimeInterval = 5 * 60
     static let signInAgainNote =
-        "Sign in to Google Drive again. Old recordings stay on this Mac until you do."
-    static let forgetFailedNote =
-        "Recall could not delete the Drive copies of recordings you deleted, "
-        + "so Google Drive stays on. Try again soon."
+        "Sign in to Google Drive again to play recordings that are only there, and to remove copies "
+        + "of recordings you delete."
 
-    nonisolated static let badCopyNote =
-        "Some recordings do not match their copy on Google Drive, or have an incomplete or "
-        + "duplicate copy there, so they are not counted as backed up. They stay on this Mac."
+    static let needsHistoryNote =
+        "Recall needs your history open to delete the copies on Google Drive. Nothing changed. Try "
+        + "again once it’s open."
 
-    nonisolated static func backUpNote(after report: ArchiveReport, showing current: String?)
-        -> String?
-    {
-        guard report.badCopies.isEmpty else { return badCopyNote }
-        return current == badCopyNote && report.unchecked.isEmpty ? nil : current
-    }
-
-    nonisolated static func retentionNote(after report: ArchiveReport, showing current: String?)
-        -> String?
-    {
-        guard report.errors.isEmpty else {
-            return "Some old recordings could not be checked on Google Drive, "
-                + "so they stay on this Mac."
-        }
-        return current == badCopyNote ? current : nil
-    }
+    static let cannotReachDriveNote =
+        "This version of Recall can’t reach Google Drive. It can’t play recordings that are only "
+        + "there, or remove copies of recordings you delete."
 
     var keepsOldMediaOnGoogleDrive: Bool {
         GoogleDriveSwitch.isOn(in: dataDirectory)
@@ -47,31 +32,46 @@ extension AppDelegate {
     }
 
     func setUpGoogleDrive() {
-        guard let client = GoogleClient.fromInfo(Bundle.main.infoDictionary) else { return }
-        googleDrive = (client, DriveSession(client: client, vault: .keychain()))
+        if let client = GoogleClient.fromInfo(Bundle.main.infoDictionary) {
+            googleDrive = (client, DriveSession(client: client, vault: .keychain()))
+        }
         Task { await showGoogleDrive(note: nil) }
     }
 
     func showGoogleDrive(note: String?) async {
-        guard let session = googleDrive?.session else { return }
-        let signedIn = (try? await session.isSignedIn()) == true
         let isOn = keepsOldMediaOnGoogleDrive
-        let needsSignIn = isOn && !signedIn
+        let session = googleDrive?.session
+        let copies = DriveCopiesLeft.note(in: dataDirectory)
+        if copies != controller.state.driveCopiesNote {
+            controller.update { $0.driveCopiesNote = copies }
+        }
+        guard session != nil || isOn || note != nil else {
+            return controller.update { $0.googleDrive = nil }
+        }
+        let signedIn = (try? await session?.isSignedIn()) == true
+        let needsSignIn = isOn && session != nil && !signedIn
         let status = GoogleDriveStatus(
             isOn: isOn,
             needsSignIn: needsSignIn,
-            note: note ?? (needsSignIn ? Self.signInAgainNote : nil)
+            note: note
+                ?? (needsSignIn ? Self.signInAgainNote : nil)
+                ?? (session == nil ? Self.cannotReachDriveNote : nil)
         )
         controller.update { $0.googleDrive = status }
     }
 
+    func followGoogleDriveSwitch() {
+        let isOn = keepsOldMediaOnGoogleDrive
+        guard isOn != (controller.state.googleDrive?.isOn == true) else { return }
+        if !isOn { try? useSavedLimits() }
+        controller.update { $0.googleDrive = GoogleDriveStatus(isOn: isOn) }
+        Task { await showGoogleDrive(note: nil) }
+    }
+
     func toggleGoogleDrive() {
-        guard let drive = googleDrive else { return }
-        if keepsOldMediaOnGoogleDrive {
-            turnOffGoogleDrive(drive.session)
-        } else {
-            signInToGoogleDrive(drive.client, drive.session)
-        }
+        followGoogleDriveSwitch()
+        guard keepsOldMediaOnGoogleDrive else { return }
+        turnOffGoogleDrive(googleDrive?.session)
     }
 
     func signInToGoogleDriveAgain() {
@@ -79,7 +79,7 @@ extension AppDelegate {
         signInToGoogleDrive(drive.client, drive.session)
     }
 
-    func backUpToGoogleDriveIfDue(now: Date = Date()) {
+    func forgetOnGoogleDriveIfDue(now: Date = Date()) {
         guard keepsOldMediaOnGoogleDrive, let session = googleDrive?.session, let context,
             googleDriveWork.canStartRetentionOrBackUp, googleBackUp.isDue(now: now)
         else { return }
@@ -90,54 +90,29 @@ extension AppDelegate {
             drive: DriveClient(accessToken: { try await session.accessToken() }),
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
-        let cutoff = now.addingTimeInterval(-Self.googleBackUpSettle)
         Task {
             defer { isGoogleBackUpRunning = false }
-            guard (try? await session.isSignedIn()) == true else { return }
+            guard (try? await session.isSignedIn()) == true else {
+                return await showGoogleDrive(note: nil)
+            }
             do {
                 let report = try await Task.detached {
-                    try await archiver.backUp(database, finishedBefore: cutoff)
+                    try await archiver.forgetPending(knownTo: database)
                 }.value
-                let failures = report.errors.count
+                guard !report.forgotten.isEmpty || !report.errors.isEmpty else { return }
                 let summary = report.summary
                 logger.log(
-                    "google drive backup: \(failures) errors; \(summary, privacy: .private)"
+                    "google drive: \(report.errors.count) errors; \(summary, privacy: .private)"
                 )
-                let shown = controller.state.googleDrive?.note
-                let note = Self.backUpNote(after: report, showing: shown)
-                if note != shown { await showGoogleDrive(note: note) }
             } catch {
                 let reason = String(describing: error)
-                logger.error("google drive backup: \(reason, privacy: .private)")
+                logger.error("google drive: \(reason, privacy: .private)")
             }
         }
     }
 
-    func runRetention(
-        _ job: RetentionJob,
-        now: Date,
-        drive: DriveSession?,
-        media: MediaFolder
-    ) async throws -> RetentionReport {
-        guard keepsOldMediaOnGoogleDrive else {
-            return try await Task.detached { try job.run(now: now) }.value
-        }
-        guard let drive, (try? await drive.isSignedIn()) == true else {
-            await showGoogleDrive(note: nil)
-            return try await Task.detached { try job.run(now: now, keepsMedia: true) }.value
-        }
-        let archiver = MediaArchiver(
-            drive: DriveClient(accessToken: { try await drive.accessToken() }),
-            mediaFolder: media
-        )
-        let result = try await Task.detached { try await archiver.offload(job, now: now) }.value
-        let failures = result.archive.errors.count
-        let summary = result.archive.summary
-        logger.log("google drive: \(failures) errors; \(summary, privacy: .private)")
-        let shown = controller.state.googleDrive?.note
-        let note = Self.retentionNote(after: result.archive, showing: shown)
-        await showGoogleDrive(note: note)
-        return result.retention
+    func runRetention(_ job: RetentionJob, now: Date) async throws -> RetentionReport {
+        return try await Task.detached { try job.runUnlessHeld(now: now) }.value
     }
 
     func googleDriveRestorer(media: MediaFolder) -> MediaRestorer? {
@@ -163,8 +138,8 @@ extension AppDelegate {
                 let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
                 _ = NSWorkspace.shared.open(try signIn.authorizationURL())
                 try await session.finishSignIn(signIn, callback: try await receiver.callback())
-                try GoogleDriveSwitch.set(true, in: dataDirectory)
                 logger.log("google drive: signed in")
+                if !keepsOldMediaOnGoogleDrive { try await session.signOut() }
             } catch is CancellationError {
                 note = "Google sign-in was not finished in time. Try again."
             } catch {
@@ -176,7 +151,39 @@ extension AppDelegate {
         }
     }
 
-    private func turnOffGoogleDrive(_ session: DriveSession) {
+    static func turnOffText(canReachDrive: Bool) -> String {
+        let deleting: String =
+            canReachDrive
+            ? "\(whatDeletingCopiesReaches) That can’t be undone. Recall signs out of Google."
+            : "This version of Recall can’t reach Google Drive to delete them."
+        return "Once this is off, you can’t turn it on again, and your time and space limits "
+            + "apply. At the next cleanup, Recall deletes recordings, text and old database copies past "
+            + "them from this Mac, also recordings that never reached Google Drive. To keep them longer, "
+            + "choose Cancel and raise the limits in config.json first.\n\n"
+            + "Recall can’t play recordings that are only on Google Drive any more. Google Drive may "
+            + "also have copies of recordings that are still on this Mac.\n\n"
+            + "If you keep the copies, Recall can’t delete them later, even when you delete a "
+            + "recording here. \(DriveCopiesLeft.howToDelete)\n\n"
+            + deleting
+    }
+
+    static let whatDeletingCopiesReaches =
+        "Turn Off, Delete Copies removes all video and audio Recall archived in this Google "
+        + "account, also from another Mac."
+
+    static let leftCopiesText =
+        "Google Drive may still have copies of recordings you deleted, because Recall couldn’t "
+        + "remove them. You can cancel and try again later. If you turn this off now, they stay "
+        + "there. \(DriveCopiesLeft.howToDelete)"
+
+    static let foundNoCopiesText =
+        "In this Google account, Recall found no copies of recordings that this history knows, so "
+        + "it deleted nothing this time. An earlier try may have removed some. Copies may be in "
+        + "another account, come from an earlier history, or belong to another build of Recall. If "
+        + "you turn this off now, they stay. "
+        + DriveCopiesLeft.howToDelete
+
+    private func turnOffGoogleDrive(_ session: DriveSession?) {
         guard !isTurningOffGoogleDrive else { return }
         guard googleDriveWork.canTurnOff else {
             showGoogleDriveBusy()
@@ -185,16 +192,14 @@ extension AppDelegate {
         isTurningOffGoogleDrive = true
         let alert = NSAlert()
         alert.messageText = "Stop keeping old video and audio on Google Drive?"
-        alert.informativeText =
-            "Recall signs out of Google. From now on, old recordings are deleted from this "
-            + "Mac without a copy. The copies already on Drive stay there unless you delete "
-            + "them. Recordings that are only on Drive can no longer be played once their "
-            + "copies are deleted, and deleting them cannot be undone."
-        alert.addButton(withTitle: "Turn Off, Keep Copies")
-        alert.addButton(withTitle: "Turn Off, Delete Copies").hasDestructiveAction = true
+        alert.informativeText = Self.turnOffText(canReachDrive: session != nil)
         alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Turn Off, Keep Copies")
+        if session != nil {
+            alert.addButton(withTitle: "Turn Off, Delete Copies").hasDestructiveAction = true
+        }
         let answer = alert.runModal()
-        guard answer != .alertThirdButtonReturn else {
+        guard answer != .alertFirstButtonReturn else {
             isTurningOffGoogleDrive = false
             return
         }
@@ -203,49 +208,107 @@ extension AppDelegate {
             showGoogleDriveBusy()
             return
         }
-        let deleteCopies = answer == .alertSecondButtonReturn
+        let deleteCopies = answer == .alertThirdButtonReturn
         Task {
             defer { isTurningOffGoogleDrive = false }
             var note: String?
             do {
-                let drive = DriveClient(accessToken: { try await session.accessToken() })
-                if deleteCopies {
-                    let pending = try DriveForgetList.loadPending(in: dataDirectory)
-                    for file in try await drive.list() {
-                        try await drive.delete(id: file.id)
+                try useSavedLimits()
+                var deleted: Int?
+                if deleteCopies, let session {
+                    guard let database = context?.database else {
+                        return await showGoogleDrive(note: Self.needsHistoryNote)
                     }
-                    try DriveForgetList.remove(pending, in: dataDirectory)
+                    deleted = try await deleteEveryCopy(session, database)
+                } else if let session {
+                    await forgetDeletedCopies(session)
+                }
+                try useSavedLimits()
+                if let deleted, deleted > 0 {
+                    try DriveForgetList.turnOffAfterDeletingCopies(in: dataDirectory)
                 } else {
-                    let media = MediaFolder(dataDirectory: dataDirectory)
-                    let archiver = MediaArchiver(drive: drive, mediaFolder: media)
-                    let report = try await archiver.forgetPending()
-                    guard report.errors.isEmpty else {
-                        let failures = report.errors.count
-                        let text = report.errors.joined(separator: "; ")
-                        logger.error(
-                            "google drive turn off: \(failures) failed; \(text, privacy: .private)"
-                        )
-                        await showGoogleDrive(note: Self.forgetFailedNote)
-                        return
+                    let hasNoneLeft = try? DriveForgetList.loadPending(in: dataDirectory).isEmpty
+                    let isOff =
+                        try deleted == nil && hasNoneLeft == true
+                        && DriveForgetList.turnOffIfEmpty(in: dataDirectory)
+                    if !isOff {
+                        let question =
+                            deleted == 0 ? Self.foundNoCopiesText : Self.leftCopiesText
+                        guard await RunLoopCall.answer({ self.leavesCopies(question) }) else {
+                            return await showGoogleDrive(note: nil)
+                        }
+                        try useSavedLimits()
+                        try DriveForgetList.turnOffLeavingCopies(in: dataDirectory)
                     }
                 }
-                guard try DriveForgetList.turnOffIfEmpty(in: dataDirectory) else {
-                    await showGoogleDrive(note: Self.forgetFailedNote)
-                    return
+                findEarlierRecordings()
+                logger.log("google drive: turned off, deleted copies \(deleteCopies)")
+                if let session {
+                    try await session.signOut()
+                } else {
+                    try TokenVault.keychain().remove()
                 }
-                try await session.signOut()
-                logger.log("google drive: signed out, deleted copies \(deleteCopies)")
             } catch {
                 let reason = String(describing: error)
                 logger.error("google drive turn off: \(reason, privacy: .private)")
-                note = "Recall could not turn off Google Drive: \(error)"
+                note =
+                    keepsOldMediaOnGoogleDrive
+                    ? "Recall could not turn off Google Drive: \(error)"
+                        + (deleteCopies ? " Some copies may already be deleted." : "")
+                    : "Recall could not sign out of Google: \(error)"
             }
             await showGoogleDrive(note: note)
         }
     }
 
+    private func useSavedLimits() throws {
+        guard var saved = context else {
+            _ = try ConfigFile.load(dataDirectory: dataDirectory)
+            return
+        }
+        try ConfigFile.useSavedLimits(in: &saved)
+        context = saved
+    }
+
+    private func deleteEveryCopy(_ session: DriveSession, _ database: RecallDatabase) async throws
+        -> Int
+    {
+        let archiver = MediaArchiver(
+            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            mediaFolder: MediaFolder(dataDirectory: dataDirectory)
+        )
+        return try await archiver.deleteEveryCopy(ifAnyBelongsTo: database)
+    }
+
+    private func forgetDeletedCopies(_ session: DriveSession) async {
+        guard let database = context?.database else { return }
+        let archiver = MediaArchiver(
+            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            mediaFolder: MediaFolder(dataDirectory: dataDirectory)
+        )
+        do {
+            let report = try await archiver.forgetPending(knownTo: database)
+            guard !report.errors.isEmpty else { return }
+            let text = report.errors.joined(separator: "; ")
+            logger.error("google drive turn off: \(text, privacy: .private)")
+        } catch {
+            let reason = String(describing: error)
+            logger.error("google drive turn off: \(reason, privacy: .private)")
+        }
+    }
+
+    private func leavesCopies(_ question: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Turn off Google Drive anyway?"
+        alert.informativeText = question
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Turn Off Anyway").hasDestructiveAction = true
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     private func showGoogleDriveBusy() {
-        let note = "Recall is copying recordings to Google Drive. Try again soon."
+        let note = "Recall is busy with your recordings. Try again soon."
         Task { await showGoogleDrive(note: note) }
     }
 }

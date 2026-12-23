@@ -400,6 +400,28 @@ func onlyTheNewHistorysOwnLeftoversGo(loss: HistoryLoss) throws {
     #expect(history.left(paths) == 3)
 }
 
+@Test func anArchiveFileThatAppearsKeepsTheOtherUnlistedRecordingsAndTheDatabaseCopy() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    let copy = try history.loose("recall.db-backup-20200101-080000", age: 100 * day)
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    let folder = history.folder
+
+    let report = try RetentionJob(
+        database: database,
+        mediaFolder: history.mediaFolder,
+        policy: RetentionPolicy(videoDays: 3, audioDays: 7),
+        onRemoval: { try? GoogleDriveSwitch.set(true, in: folder) }
+    ).runUnlessHeld(now: history.now + 40 * day)
+
+    #expect(report.isHeld && report.earlierExpired == 1 && report.earlierRecordings == 5)
+    #expect(report.backups.isEmpty && report.summary.contains("Then stopped"))
+    #expect(history.left(paths) == 5)
+    #expect(FileManager.default.fileExists(atPath: copy.path))
+}
+
 @Test func unlistedRecordingsNeverPushOutNewOnesOrTheLastDatabaseCopies() throws {
     let history = SavedHistory()
     defer { history.clean() }

@@ -26,6 +26,21 @@ private func temporaryDataFolder() throws -> URL {
     #expect(lines.first?.hasPrefix("Scrub pending: ") == true)
 }
 
+@Test func statusSaysThatTheOldArchiveHoldsEverything() throws {
+    let folder = try temporaryDataFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try Data().write(to: folder.appendingPathComponent("google-drive-on"))
+    try Data().write(to: folder.appendingPathComponent("recall.db-backup-20260601-120000"))
+    let lines = StorageNotes.lines(in: folder, purgePending: false)
+    #expect(lines.first?.contains("deletes nothing by age or space until you turn it off") == true)
+    #expect(lines.last?.contains("Recall keeps them until you turn that off.") == true)
+
+    #expect(try DriveForgetList.turnOffIfEmpty(in: folder))
+    let after = StorageNotes.lines(in: folder, purgePending: false)
+    #expect(after.first?.contains("Google Drive may still have copies") == true)
+    #expect(after.last?.contains("Recall keeps them until") == false)
+}
+
 @Test func statusSaysMediaWaitsForItsRowAndWhenMediaWasLost() throws {
     let folder = try temporaryDataFolder()
     defer { try? FileManager.default.removeItem(at: folder) }

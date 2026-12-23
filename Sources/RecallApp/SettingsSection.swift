@@ -184,7 +184,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:
             button("Open Data Folder", .openDataFolder)
-            if let drive = state.googleDrive {
+            if let drive = state.googleDrive, drive.isOn {
                 button(
                     "Keep old video and audio on Google Drive",
                     .toggleGoogleDrive,
@@ -195,6 +195,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 if let note = drive.note { entries.append(.info(note)) }
             }
+            if let note = state.driveCopiesNote { entries.append(.info(note)) }
         case .permissions:
             button("Request Missing Permissions…", .requestPermissions)
         case .developer:

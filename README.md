@@ -1,6 +1,6 @@
 # Recall
 
-Recall is a free, open-source menu bar app for Apple Silicon Macs. Search your screen history and transcripts, then replay the moment you remember. Recording and search run on your Mac. You can choose to archive encrypted media to Google Drive or connect an AI app. An AI app can send the results it retrieves to its provider.
+Recall is a free, open-source menu bar app for Apple Silicon Macs. Search your screen history and transcripts, then replay the moment you remember. Recording and search run on your Mac. You can choose to connect an AI app. An AI app can send the results it retrieves to its provider.
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
 
@@ -138,7 +138,7 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 
 ### Google Drive sign-in (optional)
 
-The opt-in Google Drive archive needs a Google OAuth client, and its ID and secret are not in this repository. Without one, the build works as before and cannot sign in to Drive. To add yours, create a Google Cloud project with the Drive API on, a consent screen with only the `https://www.googleapis.com/auth/drive.appdata` scope, and an OAuth client of type "Desktop app". Then put the two values in `google-oauth.env` at the top of the repository (git ignores it) and run `scripts/build-app.sh`:
+Reaching the older Google Drive archive needs a Google OAuth client, and its ID and secret are not in this repository. Without one, the build works as before and cannot sign in to Drive. To add yours, create a Google Cloud project with the Drive API on, a consent screen with only the `https://www.googleapis.com/auth/drive.appdata` scope, and an OAuth client of type "Desktop app". Then put the two values in `google-oauth.env` at the top of the repository (git ignores it) and run `scripts/build-app.sh`:
 
 ```sh
 RECALL_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
@@ -147,7 +147,7 @@ RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 
 The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. A shipping build leaves the client out unless `scripts/release-values.sh` says Google Drive is on. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
-In a build with a client, choose **Settings… > Storage > Keep old video and audio on Google Drive**. Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. The archive uploads no text, database or search index. Turning it off asks whether to keep the copies on Drive or delete them.
+The older setting **Keep old video and audio on Google Drive** has ended, and nobody can turn it on any more. If an earlier build left it on, Recall sends nothing there and deletes no recordings, text or database copies by age or space until you turn it off in **Settings… > Storage**. The menu then says **Storage Limits Are Off…** when nothing else needs your attention. Until you turn it off, text can stay longer than your limit and the disk can fill up. In a build with a client, recordings that are only on Google Drive still play while you're signed in, and a copy goes when you delete its recording. When you turn it off, your limits apply again, also to recordings that never reached Google Drive, and Recall can't play the ones that are only there any more. To keep more, raise the limits in `config.json` first; Recall reads them again when you turn it off. Recall asks whether to keep the copies on Google Drive or delete them. Deleting removes all of Recall's video and audio in that Google account, also from another Mac. If it finds no copy of a recording that this history knows, as in another account, it deletes nothing more and asks again. A build without a client can't reach them. If the copies stay, they also stay when you delete a recording here or a limit does, and Recall says so in Delete Recent, `recall delete`, `recall status` and Settings. To delete them yourself, open Google Drive in a browser with the Google account you used and choose **Settings**, then **Manage apps**. Find Recall there and choose **Options**, then **Delete hidden app data**. That deletes all of Recall's video and audio in that account, also from another Mac. In a build you made yourself, the entry has the name of your Google project. **Disconnect from Drive** in the same menu may leave the copies there.
 
 ## Grant permissions
 
@@ -305,7 +305,7 @@ Recall.app holds some recordings in memory before it saves them: the audio chunk
 - If Recall.app is not running, nothing is in memory and the command deletes straight away.
 - If the app runs but does not answer within 3 seconds, the command still deletes what is saved, and prints a warning that the app did not confirm. Audio or video the app saves from memory after that point can survive the delete. Run `recall pause`, run the same `recall delete` again, then `recall resume`.
 
-When Google Drive backup is on, deleting audio or video queues removal of matching Drive copies. The result says when removal is pending. Retries require Drive backup to be on and connected. Recall cannot remove copies you have shared elsewhere. The command reports failure if a media file or upgrade backup could not be removed, or if the Drive request could not be queued.
+While the older Google Drive setting is on, deleting audio or video queues removal of matching Drive copies. The result says when removal is pending. Retries need that setting on and a Google sign-in. If you turned the setting off and kept the copies, the result says that they may still be on Google Drive and how to delete them. Recall cannot remove copies you have shared elsewhere. The command reports failure if a media file or upgrade backup could not be removed, or if the Drive request could not be queued.
 
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 
@@ -623,8 +623,9 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days. If `recall.db` went missing after that, it stays for 30 days, because it may hold the only text.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `cleanup-dates.json` holds the date Recall expects and, if the Mac's date jumped, the date the Mac showed then. It holds nothing you recorded. Without it, Recall starts from the date of the newest recording.
-- `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
-- `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
+- `google-drive-on` is an empty file from the older Google Drive setting. While it is there, neither the app nor `recall retention run` deletes recordings, text or database copies by age or space. If it appears during a cleanup, what that cleanup had already begun to delete still goes. Turn it off in Settings.
+- `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive within about 15 minutes while it's signed in to a Google account that has copies of this history's recordings, then removes the names. In an account without any, the names wait. If you turn the setting off while Recall can't reach them, the names stay here.
+- `google-drive-kept` holds the date you turned that setting off without deleting the copies on Google Drive. It lets Recall say, when you delete something from before then, that a copy may still be there.
 - `recall.db-purge-pending` holds a random ID and exists from the start of each delete until its scrub of the database file finishes. If the scrub can't finish, the app retries every 5 seconds, and the next delete or retention run tries too.
 
 Outside that folder:
@@ -922,7 +923,7 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 
 ### A downloaded copy
 
-1. If you connected Claude Desktop or Codex in Recall's Settings, choose **Disconnect** there first. For Claude Code, Cursor or anything you added by hand, see "What stays behind". If you set up **Cloud AI Apps** in Settings, choose **Stop and Revoke** in that section. If you turned on Google Drive, turn it off in Settings and choose whether to delete the copies.
+1. If you connected Claude Desktop or Codex in Recall's Settings, choose **Disconnect** there first. For Claude Code, Cursor or anything you added by hand, see "What stays behind". If you set up **Cloud AI Apps** in Settings, choose **Stop and Revoke** in that section. If you turned on Google Drive, turn it off in Settings and choose whether to delete the copies. A build without a Google client can't delete them.
 2. Turn off **Open at Login** in Settings.
 3. To delete your history too, choose **Open Data Folder** in Settings and leave that Finder window open.
 4. Choose **Quit & Close AI Connections** in the Recall menu, or **Quit Recall** if no AI app is connected.
@@ -952,6 +953,7 @@ Delete the keys together with the folder. A key without its folder is useless, a
 
 Both ways can leave these:
 
+- Copies of older video and audio on Google Drive, if you ever turned on **Keep old video and audio on Google Drive** and didn't delete them. To delete them yourself, see [Google Drive sign-in](#google-drive-sign-in-optional).
 - The downloaded models. The speech models are in `~/Library/Application Support/FluidAudio/Models`, which other apps that use FluidAudio may share. The search models are in `~/Library/Application Support/Recall/models`, unless you deleted that folder.
 - The assistant's setting, if you didn't disconnect it first. Remove it with `claude mcp remove recall` or `codex mcp remove recall`, or delete the `recall` entry in Claude Desktop's config or `~/.cursor/mcp.json`. If you set up screen images, remove `recall-visual` the same way. In `~/.claude/settings.json`, delete any hook whose command runs `recall` with `hook session-start` or `hook prompt-submit`.
 - The permission switches. To clear them, run `tccutil reset All io.github.harsha0912.recall` yourself. That also clears the switches of any other Recall build on the Mac.
