@@ -127,6 +127,7 @@ extension FrameRecorder {
         inbox = nil
         await consumer?.value
         consumer = nil
+        refusedPictures = [:]
         recentFrames?.forgetAll()
         if keepOpenSegments && !state.paused {
             await saveOpenSegments(endingAt: now())

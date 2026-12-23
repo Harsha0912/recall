@@ -128,7 +128,7 @@ extension FrameRecorder {
         openSegments[frame.displayID] = segment
         appending.insert(ObjectIdentifier(segment))
         defer { appending.remove(ObjectIdentifier(segment)) }
-        return try await segment.append(frame)
+        return try await appended(frame, to: segment)
     }
 
     func saveOpenSegments(endingAt end: Date) async {
@@ -181,22 +181,28 @@ extension FrameRecorder {
 
     private var isSavedPaused: Bool { savedControl?().paused == true }
 
-    func save(_ segment: OpenSegment, endingAt end: Date) async {
+    func save(_ segment: OpenSegment, endingAt end: Date, holdsQueue: Bool = true) async {
         guard !isSavedPaused else {
             segment.cancel()
             return
         }
-        await close(segment, endingAt: end)
+        await close(segment, endingAt: end, holdsQueue: holdsQueue)
     }
 
-    private func close(_ segment: OpenSegment, endingAt end: Date) async {
+    private func close(
+        _ segment: OpenSegment,
+        endingAt end: Date,
+        holdsQueue: Bool = true
+    ) async {
         guard !segment.frames.isEmpty, !segment.localOnly || segment.session != nil else {
             segment.cancel()
             return
         }
         let discardsBefore = closingDiscards
         do {
-            let closed = try await segment.finish(at: end)
+            let closed = try await encoded(holdsQueue: holdsQueue) {
+                try await segment.finish(at: end)
+            }
             guard closingDiscards == discardsBefore else {
                 segment.releasePending()
                 return

@@ -672,6 +672,43 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(!SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
 }
 
+private let videoOff = ["Video isn’t being saved.", "Text in pictures isn’t read either."]
+private let someVideoLost = "Some video wasn’t saved."
+private let ifThisStays = "If this stays, reopen Recall."
+private let reopenRecall = "Reopen Recall to fix it."
+
+@Test(arguments: [
+    (
+        "stopped (the video encoder stopped answering, text in pictures isn't read either)",
+        videoOff + [reopenRecall]
+    ),
+    (
+        "stopped (the video encoder took no more pictures, text in pictures isn't read either)",
+        videoOff + [reopenRecall]
+    ),
+    ("not answering after 10 s", ["Video may not be saved right now.", ifThisStays]),
+    (
+        "recording, 4 frames kept, 0 segments saved, last failure: could not save video: the video encoder stopped answering",
+        [someVideoLost, ifThisStays]
+    ),
+])
+func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {
+    let line = "Visual record: " + video
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.sourceLines = [line]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording Limited"] + note)
+    let details = SettingsSection.diagnostics.entries(for: state)
+    #expect(details.contains(.info(note.joined(separator: " "))))
+    #expect(details.contains(.info(line)))
+    state.control.paused = true
+    #expect(state.videoNote.isEmpty)
+    state.control.paused = false
+    state.control.visualRecordEnabled = false
+    #expect(state.videoNote.isEmpty)
+}
+
 @Test func systemSaveFailuresStayScopedToCallMode() {
     var state = MenuState()
     state.lastTick = .recording

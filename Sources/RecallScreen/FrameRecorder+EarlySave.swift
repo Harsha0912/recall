@@ -162,11 +162,11 @@ extension FrameRecorder {
             let wait = newest.addingTimeInterval(earlySaveTiming.settle).timeIntervalSince(now())
             if wait > 0 { await earlySaveTiming.wait(min(wait, earlySaveTiming.settle)) }
         }
-        await saveSettling(segments)
+        await saveSettling(segments, holdsQueue: false)
         await savesFinished()
     }
 
-    private func saveSettling(_ wanted: [OpenSegment]? = nil) async {
+    private func saveSettling(_ wanted: [OpenSegment]? = nil, holdsQueue: Bool = true) async {
         let ready = settling.filter { entry in
             wanted?.contains { $0 === entry.segment } ?? true
         }
@@ -177,7 +177,11 @@ extension FrameRecorder {
                 entry.segment.cancel()
                 continue
             }
-            await save(entry.segment, endingAt: entry.end ?? earlyEnd(of: entry.segment))
+            await save(
+                entry.segment,
+                endingAt: entry.end ?? earlyEnd(of: entry.segment),
+                holdsQueue: holdsQueue
+            )
         }
     }
 

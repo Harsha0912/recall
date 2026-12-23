@@ -232,6 +232,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries.append(.info(earlier.text))
                 entries.append(.info(earlier.advice))
             }
+            if !state.videoNote.isEmpty {
+                entries.append(.info(state.videoNote.joined(separator: " ")))
+            }
             entries += state.sourceLines.map(MenuEntry.info)
         }
         return entries
