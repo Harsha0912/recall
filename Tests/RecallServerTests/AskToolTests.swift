@@ -933,6 +933,16 @@ struct AskToolTests {
         #expect(read.terms.first?.weight == 3)
     }
 
+    @Test(arguments: ["status line steady. ", "nearby text ", "words "])
+    func anExcerptAtTheEndKeepsItsFinalMask(_ padding: String) {
+        let text =
+            String(repeating: padding, count: 50) + "release notes password: [REDACTED:password]"
+        let snippet = AskTool.excerpt(text, near: [["release", "notes"]])
+        #expect(snippet.hasSuffix("release notes password: [REDACTED:password]"))
+        #expect(snippet.count <= AskTool.excerptLength + 1)
+        #expect(snippet.utf8.count <= AskTool.snippetBytes + 3)
+    }
+
     @Test func secretsAreMaskedBeforeExcerpting() async throws {
         let day = try AskDay()
         defer { day.remove() }
