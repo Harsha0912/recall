@@ -133,7 +133,7 @@ import Testing
     let response = try await fixture.service().search(SearchRequest(query: "budget"))
 
     #expect(response.items.map(\.text) == ["budget review"])
-    #expect(response.note?.contains("recall index run") == true)
+    #expect(response.note == SearchService.nothingIndexedNote)
 }
 
 @Test func limitCapsTheFusedList() async throws {

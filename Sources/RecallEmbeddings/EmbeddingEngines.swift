@@ -27,7 +27,7 @@ public enum EmbeddingEngines {
         let model = EmbeddingModel.forTier(tier)
         if !folder.isDownloaded(model) {
             return "The \(model.repository) model is not downloaded yet. "
-                + "Keep Recall.app running or run `recall index run`."
+                + "Keep Recall.app open and it downloads by itself."
         }
         return "Meaning search is available."
     }
