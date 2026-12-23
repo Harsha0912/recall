@@ -230,7 +230,7 @@ private final class ClosedRemote: RemoteSetupModel {
         "section", "firstSearchExpanded", "state", "loginStatus", "permissions", "receipt",
         "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
         "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
-        "page", "remote", "pageChanged", "endGuide", "query", "matchIndex", "mark",
+        "page", "remote", "pageChanged", "endGuide", "oldRecordings", "query", "matchIndex", "mark",
         "searchRequests", "isTyping",
         "$observationRegistrar",
     ]

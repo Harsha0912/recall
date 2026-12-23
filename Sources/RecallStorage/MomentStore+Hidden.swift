@@ -2,18 +2,23 @@ import Foundation
 import RecallCore
 import SQLCipher
 
-extension MomentStore {
-    func shownSQL(_ table: String) throws -> String {
-        try HiddenFunction.shownSQL(hidden, table: table)
-    }
-}
-
 extension VideoStore {
     package func showingOnlyProvenApps() -> VideoStore {
-        VideoStore(database: database, hidden: hidden, coverage: coverage, provesApp: true)
+        VideoStore(
+            database: database,
+            hidden: hidden,
+            coverage: coverage,
+            provesApp: true,
+            leavesOutEmptied: leavesOutEmptied
+        )
     }
 
     func shownSQL() throws -> String {
+        let shown = try allowedSQL()
+        return leavesOutEmptied ? "(\(shown)) AND \(EmptiedPage.pictureIsClearSQL())" : shown
+    }
+
+    private func allowedSQL() throws -> String {
         guard !hidden.isEmpty else { return "1" }
         let shown = try HiddenFunction.shownSQL(hidden, table: "m.", alsoAt: "frames.captured_at")
         let linked =
@@ -76,9 +81,14 @@ extension RecallDatabase {
     public func hiding(_ filter: ShareFilter) -> RecallDatabase {
         RecallDatabase(
             sharing: self,
-            moments: MomentStore(database: database, hidden: filter),
+            moments: MomentStore(database: database, hidden: filter, leavesOutEmptied: true),
             pins: PinStore(database: database, hidden: filter),
-            video: VideoStore(database: database, hidden: filter, coverage: video.coverage)
+            video: VideoStore(
+                database: database,
+                hidden: filter,
+                coverage: video.coverage,
+                leavesOutEmptied: true
+            )
         )
     }
 

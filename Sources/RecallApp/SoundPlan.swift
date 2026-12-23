@@ -25,7 +25,8 @@ struct AudioCapture: Equatable, Sendable {
         for stream in AudioStream.allCases {
             let status = stream == .mic ? Self.micStatus(line) : state.systemStatus
             let wanted =
-                stream == .mic ? !state.control.isStopped : state.control.recordsSystemAudio
+                stream == .mic
+                ? state.control.recordsMicrophone : state.control.recordsSystemAudio
             if status.hasPrefix("recording") {
                 recording.insert(stream)
             } else if !(status.hasPrefix("off") && !wanted || status.hasPrefix("needs ")) {

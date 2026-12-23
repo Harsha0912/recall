@@ -30,7 +30,7 @@ public struct Pin: Equatable, Sendable {
 }
 
 public final class PinStore: @unchecked Sendable {
-    private let database: Database
+    let database: Database
     let hidden: ShareFilter
 
     init(database: Database, hidden: ShareFilter = ShareFilter()) {
@@ -74,6 +74,14 @@ public final class PinStore: @unchecked Sendable {
         }
         let shown = pins.filter { !hides($0) }
         return limit.map { Array(shown.prefix($0)) } ?? shown
+    }
+
+    public func count(before end: Date) throws -> Int {
+        try database.locked {
+            let statement = try database.prepare("SELECT count(*) FROM pins WHERE time < ?")
+            try statement.bind(end, at: 1)
+            return try statement.step() ? statement.int(at: 0) : 0
+        }
     }
 
     func hides(_ pin: Pin) -> Bool {

@@ -9,7 +9,7 @@ This extends [Save the last words when a detected call ends](2026-12-21-save-the
 - A system audio recording that had to start again during the call. What was said in between was never captured, and Recall cannot tell whether anyone spoke.
 - A silent system audio recording that Recall replaced during the call because an allowed app was playing. The sound from before the switch never arrived.
 - A microphone clip that could not be saved and left no recovery note. This applies to Zoom notes too.
-- Anything a pause drops, even after the call has ended: speech still in memory, a clip being saved, and saved clips of either kind that were waiting for transcription.
+- Anything a pause drops, even after the call has ended: speech still in memory, a clip being saved, and clips of either kind from its last minute that had no words yet, also when they wait in a recovery note. If the pause cuts a clip, only the part it deletes counts. See [A pause deletes only the last minute](2026-12-22-a-pause-deletes-only-the-last-minute.md).
 - Call sound from before or during a pause that arrives only after Resume.
 - A word shorter than a second just before a gap, which is too short to become a clip.
 
@@ -33,7 +33,7 @@ Nothing about what is captured, filtered or saved has changed.
 
 ## Why the clip is not kept
 
-Keeping it would need a recovery note, which `2026-12-19-meeting-audio-storage.md` rules out for automatic sound. A pause does not remove notes that were already waiting. A note for call sound would need to be found and removed by a pause, a lock, Stop Meeting Notes or a withdrawn approval, including after a restart, when Recall no longer knows which notes came from a call.
+Keeping it would need a recovery note, which `2026-12-19-meeting-audio-storage.md` rules out for automatic sound. A pause removes only the waiting notes from the last minute. A note for call sound would need to be found and removed by a pause, a lock, Stop Meeting Notes or a withdrawn approval, including after a restart, when Recall no longer knows which notes came from a call.
 
 ## Limits
 
@@ -41,7 +41,7 @@ Gaps in microphone capture are reported too. See [A review says when the microph
 
 A clip is matched to a call by its whole length, including up to a second before the speech and three seconds after it. A clip lost just outside a call can mark that call too.
 
-A pause deletes the sound files of dropped clips first, and only then looks up when they were recorded. If the database can't be read at that moment, the clips are still deleted, but the review can say it is complete.
+A pause deletes the sound files of the clips it found first, and only then reads when they were recorded. While the database is busy, the review learns of them later. If the database can't be read at that moment, the clips are still deleted, but the review can say it is complete.
 
 Speech a pause drops from memory, and a short word before a gap, are judged by level only, so a noise can count as speech.
 

@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallScreen
 
 enum MomentMerge {
@@ -29,10 +30,18 @@ enum MomentMerge {
     }
 
     static func sharesMostLines(old: String, new: String) -> Bool {
-        let oldSet = Set(lines(of: old))
-        let newLines = lines(of: new)
-        let shared = newLines.filter(oldSet.contains).count
-        return shared > 0 && shared * 2 >= newLines.count
+        holdsMostLines(of: new, Set(lines(of: old)))
+    }
+
+    static func mostlyShown(_ parts: [Moment], on screen: String) -> [Moment] {
+        let shown = Set(lines(of: screen))
+        return parts.filter { holdsMostLines(of: $0.text, shown) }
+    }
+
+    private static func holdsMostLines(of text: String, _ known: Set<String>) -> Bool {
+        let all = lines(of: text)
+        let shared = all.filter(known.contains).count
+        return shared > 0 && shared * 2 >= all.count
     }
 
     static func carry(_ old: String, into new: String, except shown: String = "") -> String {

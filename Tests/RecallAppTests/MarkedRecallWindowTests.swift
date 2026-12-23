@@ -17,21 +17,27 @@ private let behind = -1
 private final class Screen: @unchecked Sendable {
     private let lock = NSLock()
     private var page = behind
-    private var drawn: [Date: Int] = [:]
+    private var drawn: [(page: Int, time: Date)] = []
     private var handedOver: Set<Int> = []
 
     var shown: Int { lock.withLock { page } }
     func show(_ page: Int) { lock.withLock { self.page = page } }
-    func note(_ page: Int, at time: Date) { lock.withLock { drawn[time] = page } }
-    func handOver(_ time: Date) {
-        guard let page = page(at: time) else { return }
+    func note(_ page: Int, at time: Date) { lock.withLock { drawn.append((page, time)) } }
+    func handOver(_ frame: ScreenFrame) {
+        guard let page = page(at: frame.capturedAt, ofRecall: frame.ownWindow != nil) else {
+            return
+        }
         lock.withLock { _ = handedOver.insert(page) }
     }
     func hasHandedOver(_ pages: Set<Int>) -> Bool {
         lock.withLock { handedOver.isSuperset(of: pages) }
     }
-    func page(at time: Date) -> Int? {
-        lock.withLock { drawn.first { abs($0.key.timeIntervalSince(time)) < 0.002 }?.value }
+    func page(at time: Date, ofRecall: Bool) -> Int? {
+        lock.withLock {
+            drawn.first {
+                ($0.page != behind) == ofRecall && abs($0.time.timeIntervalSince(time)) < 0.002
+            }?.page
+        }
     }
 }
 
@@ -119,7 +125,7 @@ private actor SlowMac: FrameSource {
                     }
                     for frame in result.released {
                         onFrame(frame)
-                        screen.handOver(frame.capturedAt)
+                        screen.handOver(frame)
                     }
                 }
             },
@@ -294,12 +300,19 @@ private final class MarkedRig {
             .filter { $0.bundleID == OwnApp.bundleID }
     }
 
+    func page(of frame: FrameRecord) throws -> Int? {
+        let segment = try #require(
+            try context.database.video.segment(id: frame.videoSegmentID)
+        )
+        return screen.page(at: frame.capturedAt, ofRecall: segment.width == 160)
+    }
+
     func pictures() throws -> [Int: FrameRecord] {
         var pages: [Int: FrameRecord] = [:]
         for copy in try copies() {
             guard let row = try context.database.moments.rowID(for: copy.id) else { continue }
             for frame in try context.database.video.frames(forMomentRowID: row) {
-                let shown = try #require(screen.page(at: frame.capturedAt))
+                let shown = try #require(try page(of: frame))
                 #expect(shown != behind)
                 pages[shown] = frame
             }
@@ -309,12 +322,12 @@ private final class MarkedRig {
 
     func everyPagePictured() throws -> Set<Int> {
         let all = try context.database.video.frames(from: begun.addingTimeInterval(-10), to: Date())
-        return Set(all.compactMap { screen.page(at: $0.capturedAt) })
+        return Set(try all.map { try #require(try page(of: $0)) })
     }
 
     func behindFrames() throws -> [FrameRecord] {
         try context.database.video.frames(from: begun.addingTimeInterval(-10), to: Date())
-            .filter { screen.page(at: $0.capturedAt) == behind }
+            .filter { try #require(try page(of: $0)) == behind }
     }
 
     func behindPictures() throws -> Int { try behindFrames().count }
@@ -436,6 +449,7 @@ struct MarkedRecallWindowTests {
         #expect(try !rig.exists(frame))
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(try rig.behindFrames().map(\.id) == (kind == "older" ? ordinary.map(\.id) : []))
+        for picture in ordinary { #expect(try rig.exists(picture) == (kind == "older")) }
         for ordinaryFile in ordinaryFiles {
             let isThere = FileManager.default.fileExists(atPath: ordinaryFile.path)
             #expect(isThere == (kind == "older"))
@@ -637,6 +651,6 @@ struct MarkedRecallWindowTests {
         #expect(try rig.copies().isEmpty)
         let all = try rig.context.database.video.frames(from: rig.begun, to: Date())
         #expect(!all.isEmpty)
-        #expect(all.allSatisfy { rig.screen.page(at: $0.capturedAt) == behind })
+        #expect(try all.allSatisfy { try rig.page(of: $0) == behind })
     }
 }

@@ -34,6 +34,10 @@ public struct RetentionSchedule: Equatable, Sendable {
         lastRun = date
     }
 
+    public mutating func runSoon() {
+        lastRun = nil
+    }
+
     public mutating func finished(_ report: RetentionReport, startedAt date: Date) {
         deletion = report.budget?.deletionNote(calendar: .current, locale: .current) ?? deletion
         guard let budget = report.budget, budget.after > 0 else { return }

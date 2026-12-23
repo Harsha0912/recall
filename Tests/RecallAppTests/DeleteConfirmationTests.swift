@@ -86,6 +86,17 @@ import Testing
 }
 
 @MainActor @Test(arguments: MenuModel.deleteChoices)
+func theDeleteQuestionSaysEarlierPartsOfALongWindowGoToo(minutes: Int) throws {
+    let text = DeleteDialogs.confirmationAlert(minutes: minutes).informativeText
+    let page = try #require(text.range(of: "tell whether it was open, it keeps the page"))
+    let parts = try #require(text.range(of: "A long chat or Terminal window is saved in parts."))
+    #expect(page.upperBound < parts.lowerBound)
+    #expect(text.contains("its last part from before that time and the part before it go too"))
+    #expect(text.contains("still mostly in the window, even if they were saved long before."))
+    #expect(text.contains("Recall knows this only for parts saved since it last started."))
+}
+
+@MainActor @Test(arguments: MenuModel.deleteChoices)
 func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     let alert = DeleteDialogs.confirmationAlert(minutes: minutes)
     let text = alert.informativeText

@@ -196,12 +196,15 @@ final class MomentDetailModel {
     func recheck(item: SearchItem, context: CaptureContext) async {
         guard let snapshot, canAccess() else { return }
         let token = loadID
-        let shown = screenFrame?.momentID
+        let shown = screenFrame
+        let chosen = frame
         let present = try? await snapshot.present(
             with: item,
-            showing: shown,
+            showing: shown?.momentID,
             database: context.database
         )
+        let hasFrame = await Self.isStored(shown?.record, in: context.database)
+        let hasChosen = await Self.isStored(chosen, in: context.database)
         guard let present, !Task.isCancelled, token == loadID, canAccess() else { return }
         guard present.has(item.source) else { return showGone() }
         var kept = self.snapshot
@@ -211,13 +214,12 @@ final class MomentDetailModel {
         {
             self.snapshot = kept
         }
-        if let shown, shown == screenFrame?.momentID, !present.has(shown) {
-            screenTask?.cancel()
-            imageID = UUID()
-            image = nil
-            frameLoading = false
-            previewMessage = "This frame is no longer available."
+        if let shown, shown.record == screenFrame?.record,
+            !hasFrame || !present.has(shown.momentID, wasEmptied: true)
+        {
+            clearPicture()
         }
+        if chosen != nil, chosen == frame, !hasChosen { clearPicture() }
         guard let picture = localPicture else { return }
         let isKept = await Self.stillSaved(picture, in: context)
         guard !isKept, !Task.isCancelled, token == loadID, canAccess(), localPicture == picture
@@ -225,6 +227,24 @@ final class MomentDetailModel {
         localPicture = nil
         localScreen = LocalPlayScreen()
         showScreen(changedDisplays: true)
+    }
+
+    private func clearPicture() {
+        screenTask?.cancel()
+        imageID = UUID()
+        image = nil
+        frameLoading = false
+        previewMessage = "This frame is no longer available."
+    }
+
+    @concurrent
+    private static func isStored(_ frame: FrameRecord?, in database: RecallDatabase) async -> Bool {
+        guard let id = frame?.id else { return true }
+        do {
+            return try database.video.frame(id: id) == frame
+        } catch {
+            return true
+        }
     }
 
     @concurrent

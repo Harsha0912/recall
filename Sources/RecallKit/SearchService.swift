@@ -172,7 +172,8 @@ public struct SearchService: Sendable {
                 in: database
             )
             screens = matches.compactMap { match in
-                guard let moment = moments[match.ownerID], request.keeps(moment) else {
+                guard let moment = moments[match.ownerID], !moment.isEmptied, request.keeps(moment)
+                else {
                     return nil
                 }
                 if let floor, match.similarity < floor { lists.markWeak(.screen(moment)) }

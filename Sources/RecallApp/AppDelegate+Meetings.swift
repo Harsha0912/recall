@@ -53,6 +53,9 @@ extension AppDelegate {
                 else { return false }
                 return AudioCapture(controller.state).recording.contains(.mic)
             },
+            micTurnedOff: { [weak self] in
+                self?.controller.state.control.microphoneEnabled == false
+            },
             access: { [weak self] in
                 guard let context = self?.context else { return { nil } }
                 return { MeetingAccess(context) }

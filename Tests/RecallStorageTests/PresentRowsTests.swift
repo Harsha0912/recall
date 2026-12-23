@@ -77,3 +77,24 @@ private func screen(_ bundleID: String, url: String? = nil) -> Moment {
     try database.moments.delete(from: start, to: start.addingTimeInterval(1))
     #expect(try present(database).moments.isEmpty)
 }
+
+@Test func aPageEmptiedSinceItWasReadIsNotPresent() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-present-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let read = screen("com.example.notes")
+    try database.moments.insert(read)
+    #expect(try database.present(moments: [read.id], transcripts: []).has(read))
+
+    var emptied = read
+    emptied.windowTitle = ""
+    emptied.text = ""
+    try database.moments.update(emptied)
+
+    let present = try database.present(moments: [read.id], transcripts: [])
+    #expect(!present.has(read))
+    #expect(!present.has(read.id))
+    #expect(present.has(read.id, wasEmptied: true))
+    #expect(present.has(emptied))
+}

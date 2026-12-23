@@ -113,9 +113,12 @@ struct PauseDropsWaitingWordsTests {
             #expect(try clips().subtracting(before).count == 1)
             #expect(files().count == 1)
         }
+        let staying = Set(
+            [finished, waiting == .beforeItIsHeard ? around : nil].compactMap(\.?.identity)
+        )
         if pause != .never {
             await recorder.apply(RecordingState(paused: true))
-            #expect(try clips() == before)
+            #expect(try clips() == staying)
             #expect(files().isEmpty)
         }
         await listener.letGo()
@@ -124,11 +127,11 @@ struct PauseDropsWaitingWordsTests {
         await pipeline.waitUntilIdle()
 
         #expect(isWaiting)
-        #expect(try clips().isSuperset(of: before))
+        #expect(try clips().isSuperset(of: pause == .never ? before : staying))
         #expect(try words().contains(savedWords))
         #expect(try words().contains(earlierWords) == (waiting == .beforeItIsHeard))
         #expect(try words().contains(newWords) == (pause == .never))
-        #expect(try (clips() == before) == (pause != .never))
+        #expect(try (clips() == staying) == (pause != .never))
         #expect(files().isEmpty == (pause != .never))
         if pause != .never {
             let remembered = pipeline.heardWords.lines().map(\.words.text)

@@ -106,6 +106,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     var present: @MainActor (NSWindow) -> Void = { AskedWindow.show($0) }
     var presentQuietly: @MainActor (NSWindow) -> Void = { AskedWindow.showQuietly($0) }
     var restore: @MainActor (NSRunningApplication) -> Void = { $0.activate(options: []) }
+    var typing: @MainActor (NSWindow?) -> SearchTyping = {
+        guard let editor = SearchPanelController.editor(in: $0) else { return .none }
+        return editor.hasMarkedText() ? .composing(editor.string) : .text(editor.string)
+    }
+    var hasKeys: @MainActor (NSWindow) -> Bool = { $0.isKeyWindow }
+    var ownWindows: @MainActor () -> [NSWindow] = { NSApp.windows }
+    private(set) var cleanupClose: Task<Void, Never>?
     let keepOpen = KeepOpen()
     private(set) var window: SearchWindow?
     private(set) var model: SearchPanelModel?
@@ -593,6 +600,42 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         let search = model?.kept
         dismiss()
         left = search.map { ($0, clock()) }
+    }
+
+    func closeAfterCleanup(checkingEvery interval: Duration = .milliseconds(500)) {
+        guard let shown = model else { return }
+        cleanupClose?.cancel()
+        cleanupClose = Task { [weak self] in
+            var wait = CleanupWait()
+            var wasCovered = false
+            while !Task.isCancelled, let self, self.model === shown {
+                if shown.settings != nil {
+                    wasCovered = true
+                } else if wasCovered || wait.isOver(self.typing(self.window), at: self.clock()) {
+                    let search = shown.kept
+                    if let window = self.window, self.hasKeys(window) {
+                        self.stopTyping(besides: window)
+                    }
+                    self.dismiss()
+                    self.left = search.map { ($0, self.clock()) }
+                    return
+                }
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    private static func editor(in window: NSWindow?) -> NSTextView? {
+        guard let editor = window?.firstResponder as? NSTextView, editor.isEditable else {
+            return nil
+        }
+        return editor
+    }
+
+    private func stopTyping(besides closing: NSWindow) {
+        for other in ownWindows() where other !== closing && Self.editor(in: other) != nil {
+            other.makeFirstResponder(nil)
+        }
     }
 
     func dismiss(restore: Bool = false) {

@@ -3,6 +3,7 @@ import Foundation
 public struct ProcessLock: Sendable {
     public let fileName: String
 
+    package static let updateGuard = ProcessLock(fileName: "update-guard.lock")
     package static let driveForget = ProcessLock(fileName: "google-drive-forget.lock")
     public static let keyCreation = ProcessLock(fileName: "recall.db-keys.lock")
     public static let schema = ProcessLock(fileName: "recall.db-schema.lock")

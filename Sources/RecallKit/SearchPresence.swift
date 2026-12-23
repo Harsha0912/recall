@@ -4,7 +4,7 @@ import RecallStorage
 extension PresentRows {
     package func has(_ source: SearchItem.Source) -> Bool {
         switch source {
-        case .screen(let moment): has(moment.id)
+        case .screen(let moment): has(moment)
         case .audio(let record): has(record)
         }
     }

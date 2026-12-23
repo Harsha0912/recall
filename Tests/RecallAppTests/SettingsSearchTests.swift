@@ -81,7 +81,8 @@ struct SettingsSearchTests {
 
     @Test(arguments: [
         ("Grok", SettingsItem.remoteMCP), ("cloud", .remoteMCP), ("ChatGPT", .remoteMCP),
-        ("mic", .microphone), ("incognito", .privateWindows), ("battery", .steadySampling),
+        ("mic", .recordMicrophone), ("microphone access", .microphone),
+        ("incognito", .privateWindows), ("battery", .steadySampling),
         ("zoom", .meetingNotes), ("webex", .meetingNotes), ("hotkey", .quickSearch),
         ("key", .quickSearch),
         ("delete everything", .dataFolder), ("broken", .status), ("how do I update", .updates),

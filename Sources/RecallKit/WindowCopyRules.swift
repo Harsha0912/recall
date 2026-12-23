@@ -11,6 +11,12 @@ public struct WindowCopyRules: Codable, Equatable, Sendable {
     var through: Int64
     var newest: UUID
 
+    package static func mayHaveRecordings(in dataDirectory: URL) -> Bool {
+        FileManager.default.fileExists(
+            atPath: dataDirectory.appendingPathComponent(fileName).path
+        )
+    }
+
     static func fingerprint(_ config: RecallConfig) throws -> String {
         let exclusions = config.exclusions
         let hidden = config.claudeHidden
