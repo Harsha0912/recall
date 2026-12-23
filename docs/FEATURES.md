@@ -235,7 +235,7 @@ Left behind: downloaded models, your assistant's MCP entry, and the macOS permis
 ## Not supported
 
 - Intel Macs, Windows and Linux.
-- Upgrading an existing installation with the [RC4 preview DMG](distribution.md#install-from-the-download). The preview is for fresh installs only.
+- Updating RC4 from inside the app. [Replace it by hand once](distribution.md#upgrade-an-existing-copy).
 - Exporting the whole history in one step.
 - Masking secrets in video.
 - Telling which browser tab made a sound. macOS reports sound per app.

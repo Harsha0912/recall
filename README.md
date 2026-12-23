@@ -8,9 +8,9 @@ After installation, use the [first-run guide](docs/first-run.md#2-grant-permissi
 
 ## Status
 
-For a fresh install on an Apple Silicon Mac, look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The free preview has an ad hoc signature and no Apple notarization. Read the [first-open instructions](docs/distribution.md#install-from-the-download) before installing. **Keep your existing copy if you already use Recall.** Never replace a certificate-signed app with the preview.
+Download `Recall-1.0.1.dmg` from the [latest release](https://github.com/Harsha0912/recall/releases/latest) for an Apple Silicon Mac. It is signed with a Developer ID and notarized by Apple. Read the [installation steps](docs/distribution.md#install-from-the-download) first. If you already use RC4 or a copy you built yourself, [move to this version by hand once](docs/distribution.md#upgrade-an-existing-copy). Your history and settings stay.
 
-RC4’s DMG has no automatic updates, Google Drive sign-in or MCP screen image sharing. GitHub also provides source archives to [build with Xcode](#build-from-source). No Recall account is required, and Recall has no telemetry.
+The download updates itself, automatically or only when you say so. GitHub also provides source archives to [build with Xcode](#build-from-source). No Recall account is required, and Recall has no telemetry.
 
 ## What Recall records
 
@@ -64,7 +64,7 @@ Edge and Brave show their page to other apps only after a request that Recall se
 
 You need an Apple Silicon Mac. Recall runs on macOS 14 or newer, and meaning search needs macOS 15 or newer. On macOS 14, search is keyword only.
 
-For a fresh install from the [RC4 disk image](docs/distribution.md#install-from-the-download), drag Recall into Applications. Cancel if Finder asks to replace an existing copy.
+Open the [downloaded disk image](docs/distribution.md#install-from-the-download) and drag Recall into Applications. If Finder asks to replace an existing copy, read [how to move from an older copy](docs/distribution.md#upgrade-an-existing-copy) first.
 
 ### The `recall` command in a downloaded copy
 
@@ -843,7 +843,7 @@ The row's status is checked on this Mac and sends no screen image. To confirm th
 
 **Ask Before Sharing** goes back to individual reviews and keeps the setup, even if the app has disconnected. **Turn Off Images** removes this setup and its choice, so using images again needs a new setup. A different signed launcher is blocked while a grant is active. Choose **Ask Before Sharing** before allowing another launcher. Session details and **End Session** are under **Setup and sessions**. Ending a session leaves the saved choice intact. The same controls apply to T3 Code and Claude Code with their own setups.
 
-The free preview download can’t share screen images. This command needs a build signed with an Apple certificate:
+This command needs a build signed with an Apple certificate, so it doesn't work in RC4:
 
 ```sh
 /Applications/Recall.app/Contents/MacOS/recall connect --client codex --visual
