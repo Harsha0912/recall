@@ -40,6 +40,8 @@ do {
                 source: .accessibility
             )
         )
+    case "quit-while-saving":
+        try quitWhileSaving(in: dataDirectory, keyStore: keyStore)
     case "open-media":
         let files = try EncryptedFileStore.open(in: dataDirectory, keyStore: keyStore)
         _ = try files.write(

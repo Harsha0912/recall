@@ -1,5 +1,7 @@
 import AppKit
+import OSLog
 import RecallKit
+import RecallStorage
 
 FunnelDriver.runWorkerIfNeeded()
 if let answer = PermissionEntry.runCheckIfNeeded() {
@@ -20,6 +22,10 @@ if let launch = DownloadLaunch.location(
     exit(EXIT_SUCCESS)
 }
 
+if !DatabaseLibrary.endProcessBeforeItsShutdown() {
+    Logger(subsystem: "io.github.harsha0912.recall", category: "database")
+        .error("cannot end before the database library shuts down")
+}
 let appDelegate = AppDelegate()
 app.delegate = appDelegate
 app.run()
