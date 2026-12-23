@@ -54,6 +54,8 @@ ARCHS = {0x0100000C: "arm64", 0x01000007: "x86_64", 0x00000007: "i386", 0x000000
 MACOS_PLATFORM = 1
 LC_BUILD_VERSION = 0x32
 LC_VERSION_MIN_MACOSX = 0x24
+LOADED_LIBRARIES = (0xC, 0x80000018, 0x8000001F)
+LC_RPATH = 0x8000001C
 VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,3}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 TEAM = re.compile(r"[A-Z0-9]{10}")
@@ -143,12 +145,13 @@ def slice_info(stream, offset, expected_cpu):
         refuse("mach-o", "universal slice does not match its header")
     arch = ARCHS.get(cpu, hex(cpu))
     if magic != 0xFEEDFACF:
-        return {"arch": arch, "platform": None, "minos": None}
+        return {"arch": arch, "platform": None, "minos": None, "libraries": [], "folders": []}
     ncmds, size = struct.unpack("<II", raw[16:24])
     commands = stream.read(size)
     if len(commands) < size or ncmds > 4096:
         refuse("mach-o", "truncated load commands")
     platform = minos = None
+    libraries, folders = [], []
     at = 0
     for _ in range(ncmds):
         if at + 8 > size:
@@ -157,13 +160,20 @@ def slice_info(stream, offset, expected_cpu):
         if length < 8 or at + length > size:
             refuse("mach-o", "malformed load command")
         if cmd == LC_BUILD_VERSION and length >= 16:
-            platform, value = struct.unpack("<II", commands[at + 8:at + 16])
-            minos = (value >> 16, (value >> 8) & 0xFF, value & 0xFF, 0)
+            kind, value = struct.unpack("<II", commands[at + 8:at + 16])
+            if platform is None or kind == MACOS_PLATFORM:
+                platform, minos = kind, (value >> 16, (value >> 8) & 0xFF, value & 0xFF, 0)
+        elif cmd in LOADED_LIBRARIES or cmd == LC_RPATH:
+            start = struct.unpack("<I", commands[at + 8:at + 12])[0] if length >= 12 else 0
+            if not 12 <= start < length:
+                refuse("mach-o", "malformed library path")
+            text = commands[at + start:at + length].split(b"\0", 1)[0].decode("utf-8", "replace")
+            (folders if cmd == LC_RPATH else libraries).append(text)
         elif cmd == LC_VERSION_MIN_MACOSX and length >= 12 and platform is None:
             value = struct.unpack("<I", commands[at + 8:at + 12])[0]
             platform, minos = MACOS_PLATFORM, (value >> 16, (value >> 8) & 0xFF, value & 0xFF, 0)
         at += length
-    return {"arch": arch, "platform": platform, "minos": minos}
+    return {"arch": arch, "platform": platform, "minos": minos, "libraries": libraries, "folders": folders}
 
 
 def regular_files(root):
@@ -242,6 +252,16 @@ def check_machos(tools, machos, minimum):
                 refuse("platform", f"{where} ({item['arch']}) is not built for macOS")
             if item["minos"] > minimum:
                 refuse("minimum-os", f"{where} needs macOS {'.'.join(map(str, item['minos'][:3]))}, above the app's minimum")
+
+
+def check_libraries(app, machos):
+    for program in (EXECUTABLE, CLI):
+        for item in machos.get(app / "Contents" / "MacOS" / program, []):
+            if any(folder.startswith("/") and not folder.startswith("/usr/lib/") for folder in item["folders"]):
+                refuse("libraries", f"{program} looks for libraries on the Mac that built it")
+            for library in item["libraries"]:
+                if library.startswith("@rpath/") and not (app / "Contents" / "Frameworks" / library[7:]).is_file():
+                    refuse("libraries", f"{program} needs {library[7:]}, but the app doesn't have it")
 
 
 def scan_for(root, needle):
@@ -466,6 +486,7 @@ def preflight(tools, app, revision, publish_drive_client):
     check_licenses(real)
     machos, items = inventory(real)
     check_machos(tools, machos, version_tuple(facts["minimum"], "minimum-os"))
+    check_libraries(real, machos)
     check_private_paths(tools, real)
     call(tools, [CODESIGN, "--verify", "--strict", "--deep", real], "signature")
     signed = code_signatures(tools, items, timestamped=False)
