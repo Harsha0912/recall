@@ -77,6 +77,7 @@ for commit in "$@"; do
         done
     fi
     small() { [ -f "$1" ] && sips -Z 520 -s format jpeg -s formatOptions 35 "$1" --out "$work/pack/$short/$2.jpg" > /dev/null 2>&1; }
+    case "$modes" in *rest*) small "$work/shots-$short/stopped.png" stopped; continue ;; esac
     for name in after-setup marker-settings secret-page stopped; do small "$work/shots-$short/$name.png" "$name"; done
     for picture in $(ls "$work/shots-$short"/1-[1-6]-*.png 2>/dev/null | grep -v bare); do small "$picture" "truth-$(basename "$picture" .png)"; done
     case "$modes" in *timeline*|*pages*|*moved*) for picture in $(ls "$work/shots-$short"/[1-9]-*.png 2>/dev/null | grep -v bare | head -45); do small "$picture" "scene-$(basename "$picture" .png)"; done ;; esac

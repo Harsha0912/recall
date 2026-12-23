@@ -439,7 +439,7 @@ def keep_pairs(this, number):
     kept = 0
     for step in this["steps"]:
         best = [s for s in this["shots"] if s["windowOnly"] and table.during(step, s) and table.shows(step, s, this["steps"])]
-        if not best or kept == 3 or step["kind"] == "behind":
+        if not best or kept == 3 or step["kind"] == "behind" or (this["name"] == "rest" and not step["name"].split()[1] == "rest"):
             continue
         shot = max(best, key=lambda s: s["at"])
         kept += 1
@@ -677,6 +677,8 @@ def collect(this, number):
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
     printed = table.lines(this, rows)
+    if this["name"] == "rest":
+        keep_pairs(this, number)
     own = [s for s in this["shots"] if s["windowOnly"]]
     first, last = this["cost"]
     places = [r for r in rows if r["cursor"] != "-" and not r["cursor"].startswith("0/")]
@@ -692,7 +694,8 @@ def collect(this, number):
         display = [s for s in this["shots"] if not s["windowOnly"] and gap["from"] <= s["at"] < gap["to"]]
         printed.append(f"BREAK {gap['name']} started {gap['worked']} ended {gap['ended']} drawn pictures inside {len(during)} with its word {len(worded)} texts {len(texts)} screen pictures {len(display)}")
     if this["name"] in ("normal", "half", "dark"):
-        keep_pairs(this, number)
+        if "rest" not in sys.argv[4]:
+            keep_pairs(this, number)
         printed.append(f"COVERED {this['name']} {this['mode']} pictures with words of a covered page: {len(covered(this))}")
     if this["name"] == "refused" or this["name"].startswith("list-"):
         seen = [s["id"] for s in this["shots"] if "kestrel" in table.words(s)]
