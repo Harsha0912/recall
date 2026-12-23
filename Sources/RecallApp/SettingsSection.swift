@@ -24,7 +24,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     ]
 
     static let screenImagesSetup =
-        "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
+        ScreenImagesNotice.person + " "
+        + "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
         + "image access without prompts. Otherwise you review each request. For new "
         + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
         + "in Recording. Screens recorded without them can’t be shared."
