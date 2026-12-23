@@ -805,4 +805,18 @@ private func toolText(_ reply: [String: Any]) -> String {
     let text = MCPTools.nothingRecorded(in: folder.path)
     #expect(text.contains("make a copy of the whole folder"))
     #expect(!text.contains("let it record"))
+    try FileManager.default.removeItem(
+        at: folder.appending(path: "recall.db-backup-20261201-120000")
+    )
+    try Data("{}".utf8).write(to: folder.appending(path: "full-backup-source.json"))
+    let restoring = MCPTools.nothingRecorded(in: folder.path)
+    #expect(!restoring.contains("let it record"))
+    #expect(restoring.contains("If Recall is restoring a history there, let it finish"))
+    try Data("history".utf8).write(to: folder.appending(path: "recall.db"))
+    for name in ["full-backup.json", "recall.db-backup-20261201-120000"] {
+        try Data("{}".utf8).write(to: folder.appending(path: name))
+        let late = MCPTools.nothingRecorded(in: folder.path)
+        #expect(late.contains("A history is there now, so start a new session"))
+        #expect(!late.contains("quit Recall") && !late.contains("Quit Recall"))
+    }
 }

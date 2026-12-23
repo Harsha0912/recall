@@ -30,7 +30,7 @@ struct RetentionRunCommand: ParsableCommand {
             throw ExitCode.failure
         }
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print(MissingDatabase.line(in: data.directory))
+            print(MissingHistory.line(in: data.directory))
             return
         }
         let directory = data.directory

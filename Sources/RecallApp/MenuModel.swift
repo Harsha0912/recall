@@ -343,7 +343,8 @@ extension MenuState {
     }
 
     var screenTextFails: Bool {
-        switch phase {
+        if shownQuietStop?.part == .looking || isScreenStuck { return true }
+        return switch phase {
         case .needsPermission, .error: true
         case .recording: SourceTrouble(lines: sourceLines).contains(.screenText)
         default: false
@@ -352,7 +353,8 @@ extension MenuState {
 
     var screenVideoFails: Bool {
         phase == .recording && control.recordsScreenPixels
-            && SourceTrouble(lines: sourceLines).contains(.video)
+            && (shownQuietStop?.part == .pictures
+                || SourceTrouble(lines: sourceLines).contains(.video))
     }
 
     private func sourceFailure(in isIncluded: (String) -> Bool) -> Bool {
