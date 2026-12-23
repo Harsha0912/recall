@@ -130,6 +130,7 @@ show_a_freeze() {
 }
 
 main_group() {
+  local -x SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     show_a_freeze "$$" &
     trap "kill $! 2> /dev/null || true" EXIT
