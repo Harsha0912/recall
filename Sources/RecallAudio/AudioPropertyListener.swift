@@ -11,16 +11,29 @@ final class AudioPropertyListener: Sendable {
     private struct Entries: Sendable {
         var nextID: UInt = 1
         var active: [UInt: Entry] = [:]
+        var lateListCalls = 0
     }
 
     private static let entries = OSAllocatedUnfairLock(initialState: Entries())
 
-    private static let changed: AudioObjectPropertyListenerProc = { _, _, _, client in
+    private static let changed: AudioObjectPropertyListenerProc = {
+        _,
+        _,
+        addresses,
+        client in
         let id = UInt(bitPattern: client)
-        guard let entry = entries.withLock({ $0.active[id] }) else { return noErr }
+        let isList = addresses.pointee.mSelector == kAudioHardwarePropertyProcessObjectList
+        let entry = entries.withLock { entries -> Entry? in
+            if let entry = entries.active[id] { return entry }
+            if isList { entries.lateListCalls += 1 }
+            return nil
+        }
+        guard let entry else { return noErr }
         entry.queue.async(execute: entry.action)
         return noErr
     }
+
+    static var lateListCalls: Int { entries.withLock { $0.lateListCalls } }
 
     private let objectID: AudioObjectID
     private let selector: AudioObjectPropertySelector

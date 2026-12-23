@@ -19,12 +19,14 @@ func aRestartedSoundWatchHearsEachChangeOnce() async throws {
         restarted.stop()
         steady.stop()
     }
+    let lateBefore = AudioPropertyListener.lateListCalls
     let visitor = Process()
     visitor.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
     visitor.arguments = ["SPAudioDataType"]
     visitor.standardOutput = FileHandle.nullDevice
     try visitor.run()
-    while visitor.isRunning || heard.withLock({ $0.steady }) == 0 {
+    defer { if visitor.isRunning { visitor.terminate() } }
+    while visitor.isRunning || heard.withLock({ $0.steady == 0 || $0.restarted == 0 }) {
         try await Task.sleep(for: .milliseconds(100))
     }
     try await Task.sleep(for: .seconds(1))
@@ -32,4 +34,5 @@ func aRestartedSoundWatchHearsEachChangeOnce() async throws {
     try #require(counts.steady > 0)
     #expect(counts.restarted > 0)
     #expect(counts.restarted <= counts.steady + 1)
+    #expect(AudioPropertyListener.lateListCalls - lateBefore < 5)
 }
