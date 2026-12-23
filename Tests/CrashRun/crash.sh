@@ -19,6 +19,12 @@ build() {
     RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build-$1.log" 2>&1 || { grep error: "$work/build-$1.log" | head; tail -5 "$work/build-$1.log"; finish 23; }
     echo "BUILD $1 SECONDS $(($(date +%s) - began))"
 }
+for try in 1 2 3 4; do
+    swift package resolve > "$work/resolve.log" 2>&1 && break
+    echo "DOWNLOAD FAILED, try $try"
+    [ "$try" = 4 ] && { grep error: "$work/resolve.log" | head -5; finish 22; }
+    sleep 45
+done
 build plain
 for program in RecallApp recall; do
     /usr/bin/python3 -I "$here/frame_scan.py" "build/Recall.app/Contents/MacOS/$program" > "$work/scan-$program.txt" 2>&1
