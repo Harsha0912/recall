@@ -23,6 +23,12 @@ import Testing
         MeetingStatus(offer: MeetingOffer(id: UUID(), endpoint: target)),
         MeetingStatus(waiting: target, episode: UUID()),
         MeetingStatus(active: target, episode: UUID()),
+        MeetingStatus(
+            active: MeetingEndpoint(app: .zoom, pid: 7),
+            microphoneOnly: true,
+            soundStopped: true,
+            episode: UUID()
+        ),
         MeetingStatus(notice: .audioStopped),
         MeetingStatus(notice: .notConfirmed),
         MeetingStatus(notice: .microphone),
