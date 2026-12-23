@@ -1,0 +1,46 @@
+import Foundation
+import Security
+
+struct KeychainCalls: Sendable {
+    var copyMatching: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+    var add: @Sendable (CFDictionary) -> OSStatus
+    var delete: @Sendable (CFDictionary) -> OSStatus
+
+    static let system = KeychainCalls(
+        copyMatching: { query, result in
+            guard let file = file(query) else { return errSecInteractionNotAllowed }
+            guard let key = try? Data(contentsOf: file) else {
+                return access(file.path, F_OK) == 0 ? errSecInteractionNotAllowed : errSecItemNotFound
+            }
+            result?.pointee = key as CFData
+            return errSecSuccess
+        },
+        add: { query in
+            guard let file = file(query), let key = (query as NSDictionary)[kSecValueData] as? Data
+            else { return errSecInteractionNotAllowed }
+            do {
+                try key.write(to: file, options: .withoutOverwriting)
+                return errSecSuccess
+            } catch CocoaError.fileWriteFileExists {
+                return errSecDuplicateItem
+            } catch {
+                return errSecInteractionNotAllowed
+            }
+        },
+        delete: { query in
+            guard let file = file(query) else { return errSecInteractionNotAllowed }
+            return unlink(file.path) == 0 || errno == ENOENT ? errSecSuccess : errSecInteractionNotAllowed
+        }
+    )
+
+    private static func file(_ query: CFDictionary) -> URL? {
+        let query = query as NSDictionary
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["RECALL_CLOUD_JOB"] == "1", let folder = environment["RECALL_LOSE_KEYS"],
+            let service = query[kSecAttrService] as? String, service.hasPrefix("losetest."),
+            let account = query[kSecAttrAccount] as? String
+        else { return nil }
+        let name = "\(service) \(account)".replacingOccurrences(of: "/", with: "_")
+        return URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(name)
+    }
+}

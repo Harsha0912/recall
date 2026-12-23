@@ -180,7 +180,16 @@ def seeded(home):
     if state != "recording":
         say("  STATUS", home.told())
         raise SystemExit("NOT RECORDING")
-    say(" ", run(CHECK, "seed", home.data, 76_000 if arm == "owner" else 200, env=home.env(), seconds=900)[1])
+    first = home.list()
+    if first.get("error"):
+        say("  CHECK TOOL", first["error"])
+        raise SystemExit("THE CHECK TOOL DOES NOT WORK")
+    seeds = 76_000 if arm == "owner" else 200
+    say(" ", run(CHECK, "seed", home.data, seeds, env=home.env(), seconds=900)[1])
+    now = home.list()
+    if now.get("error") or len(now["moments"]) < seeds:
+        say("  CHECK TOOL", now.get("error"), sizes(now))
+        raise SystemExit("THE CHECK TOOL DOES NOT WORK")
 
 
 def warm(home, seconds=50):
@@ -564,6 +573,8 @@ for part in PLANS[plan]:
     run("/usr/bin/pkill", "-9", "-f", str(work / "app/build/Recall.app"))
     run("/usr/bin/pkill", "-9", "-f", str(work / "before/Recall.app"))
     say(f"PART DONE {part.__name__} in {time.time() - began:.0f} s")
+    if any("CHECK TOOL" in line for line in problems):
+        break
 say(f"PROBLEMS {len(problems)}")
 for line in problems:
     say(" ", line[:300])

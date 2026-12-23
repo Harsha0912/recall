@@ -14,7 +14,7 @@ echo "$seen" > "$work/.seen"
 if [ "$(wc -l < "$work/main.log" | tr -d ' ')" -gt "$seen" ]; then echo "FOLLOW AGAIN $(date +%s)"; exit 0; fi
 over() {
     echo "ALL RESULTS AGAIN"
-    grep -E '^(START|BUILT|TOOLS|PLAN|PART|PROBLEMS|LOSE)|RESULT|BROKEN|RESTORE|SPACE|FILLED|SECOND COPY|NEW WHILE|NO OLDER' "$work/main.log" | cut -c1-420 | head -c 24000
+    grep -E '^(START|BUILT|TOOLS|PLAN|PART|PROBLEMS|LOSE)|RESULT|CHECK TOOL|BROKEN|RESTORE|SPACE|FILLED|SECOND COPY|NEW WHILE|NO OLDER' "$work/main.log" | cut -c1-420 | head -c 24000
     echo
     tail -2 "$work/main.log" | cut -c1-200
 }
