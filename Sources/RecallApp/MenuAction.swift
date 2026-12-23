@@ -48,6 +48,14 @@ enum MenuAction: Equatable {
     case toggleScreenImages
     case toggleGoogleDrive
     case signInToGoogleDrive
+    case connectGoogleDrive
+    case openPrivacyPolicy
+    case toggleFullBackup
+    case retryTurningOff
+    case leaveBackupCopy
+    case removeOldMacsBackup
+    case backUpNow
+    case restoreFromDrive
     case updateNow(UUID)
     case checkLocalUpdate
     case checkForUpdates

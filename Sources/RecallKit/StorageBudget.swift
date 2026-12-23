@@ -5,6 +5,7 @@ import RecallStorage
 public enum BudgetShortfall: Equatable, Sendable {
     case textIsKept(mediaBytes: Int64)
     case newestDayIsKept(olderBytes: Int64)
+    case backupIsKept(olderBytes: Int64)
 
     var sentence: String {
         switch self {
@@ -14,13 +15,16 @@ public enum BudgetShortfall: Equatable, Sendable {
         case .newestDayIsKept(let older):
             "Everything older than 24 hours adds up to only \(Bytes.text(older)), and the last 24 "
                 + "hours and anything not yet transcribed are always kept"
+        case .backupIsKept(let older):
+            "Only \(Bytes.text(older)) can go, because Recall keeps text from the first recording on "
+                + "that may be only in your Google Drive backup"
         }
     }
 
     var advice: String {
         switch self {
         case .textIsKept: "Raise storage.budgetGB or turn storage.deleteOldTextWhenFull on."
-        case .newestDayIsKept: "Raise storage.budgetGB."
+        case .newestDayIsKept, .backupIsKept: "Raise storage.budgetGB."
         }
     }
 }
@@ -230,7 +234,7 @@ public struct StorageBudget: Sendable {
             budget: limit,
             sizes: sizes,
             deletesOldText: deletesOldText,
-            textCutoff: try textCutoff(keepAfter: keepAfter)
+            textCutoff: try textCutoff(keepAfter: keepAfter, leaving: gone)
         )
         plan.keepsHistory = limit < budget
         guard plan.isOver else { return plan }
@@ -270,7 +274,10 @@ public struct StorageBudget: Sendable {
         }
         let olderText = try textBytes(before: plan.textCutoff, sizes: sizes)
         guard mediaBytes + olderText >= excess else {
-            plan.shortfall = .newestDayIsKept(olderBytes: mediaBytes + olderText)
+            let older = mediaBytes + olderText
+            plan.shortfall =
+                try firstOnlyInBackup(before: keepAfter, leaving: gone) == nil
+                ? .newestDayIsKept(olderBytes: older) : .backupIsKept(olderBytes: older)
             return plan
         }
         plan.choose(visual, among: local, keepAfter: keepAfter)
@@ -427,9 +434,24 @@ public struct StorageBudget: Sendable {
         return sizes
     }
 
-    private func textCutoff(keepAfter: Date) throws -> Date {
-        let waiting = try database.transcripts.pendingAudioSegments(limit: 1).first?.startedAt
-        return min(keepAfter, waiting ?? keepAfter)
+    private func textCutoff(keepAfter: Date, leaving gone: Leaving) throws -> Date {
+        let waiting = try database.transcripts.pendingAudioSegments(
+            excluding: Set(gone.audio.compactMap(\.identity)),
+            limit: 1
+        ).first?.startedAt
+        let onlyInBackup = try firstOnlyInBackup(before: keepAfter, leaving: gone)
+        return min(keepAfter, waiting ?? keepAfter, onlyInBackup ?? keepAfter)
+    }
+
+    private func firstOnlyInBackup(before end: Date, leaving gone: Leaving) throws -> Date? {
+        guard RestoredBackup.mayHoldRecordings(of: mediaFolder.dataDirectory) else { return nil }
+        let skipped = try RestoredBackup.neverSent(in: database)
+            .union(gone.video.map(\.file) + gone.audio.map(\.file))
+        let video = try database.video.segments(from: .distantPast, to: end)
+            .filter { !skipped.contains($0.file) && !isOnThisMac($0.file) }
+        let audio = try database.audioSegments.segments(from: .distantPast, to: end)
+            .filter { !skipped.contains($0.file) && !isOnThisMac($0.file) }
+        return (video.map(\.startedAt) + audio.map(\.startedAt)).min()
     }
 
     private func textBytes(before cutoff: Date, sizes: StoreSizes) throws -> Int64 {

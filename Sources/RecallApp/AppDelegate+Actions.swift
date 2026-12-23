@@ -25,11 +25,18 @@ extension AppController {
         guard state.canRetryStartup, recovery?.isDue(now: now) == true else { return }
         start()
     }
+
+    func openRestoredHistory(_ start: () -> Void) {
+        update { $0.historyRestored() }
+        start()
+    }
 }
 
 extension AppDelegate {
     func handle(_ action: MenuAction) {
         switch action {
+        case .control(let change) where welcomeResume.holdsBack(change):
+            fullBackupWindow.bringForward()
         case .control(let change):
             perform(change)
         case .deleteLast(let minutes):
@@ -108,6 +115,22 @@ extension AppDelegate {
             toggleGoogleDrive()
         case .signInToGoogleDrive:
             signInToGoogleDriveAgain()
+        case .connectGoogleDrive:
+            connectGoogleDrive()
+        case .openPrivacyPolicy:
+            if let page = PrivacyPolicy.page { NSWorkspace.shared.open(page) }
+        case .toggleFullBackup:
+            toggleFullBackup()
+        case .retryTurningOff:
+            turnOffFullBackup()
+        case .leaveBackupCopy:
+            askToLeaveTheCopy()
+        case .removeOldMacsBackup:
+            askToRemoveOldMacsBackup()
+        case .backUpNow:
+            backUpNow()
+        case .restoreFromDrive:
+            showRestore()
         case .connectClaude:
             showClaudeSetup()
         case .checkLocalUpdate:
@@ -123,6 +146,7 @@ extension AppDelegate {
         case .cancelAppUpdate:
             appUpdater.cancelUpdateNow()
         case .retry:
+            guard !restoreChoice.isRestoring else { return fullBackupWindow.bringForward() }
             controller.retryStartup { start() }
         case .quit:
             reopenMeetingNotes(atOnce: true)
@@ -300,8 +324,13 @@ extension AppDelegate {
             mediaFiles: context.mediaFiles
         )
         let hold = appUpdater.hold(.recording)
+        unfinishedDeletes += 1
         Task {
-            defer { hold.release() }
+            var isFinished = false
+            defer {
+                hold.release()
+                if !isFinished { unfinishedDeletes -= 1 }
+            }
             guard isCurrent() else { return }
             searchPanel.dismiss()
             await sources?.discardBuffered()
@@ -321,6 +350,9 @@ extension AppDelegate {
                     controller.update {
                         $0.backupRemovalPending = !report.records.backupErrors.isEmpty
                     }
+                    isFinished = true
+                    unfinishedDeletes -= 1
+                    if report.records.backupRemovalPending { sendDeletionsSoon() }
                     findEarlierRecordings()
                     await localServer?.clearFrameCache()
                     guard isCurrent() else { return }
@@ -329,6 +361,7 @@ extension AppDelegate {
                     return await DeleteDialogs.showResult(report, askedFrom: place)
                 case .failure(let error):
                     logger.error("delete failed: \(String(describing: error), privacy: .private)")
+                    sendDeletionsSoon()
                     guard isCurrent() else {
                         if isRetry { await DeleteDialogs.showUnfinishedRetry(period, error) }
                         return
@@ -368,6 +401,7 @@ extension AppDelegate {
                 controller.state.earlierRecordings != note
             else { return }
             controller.update { $0.earlierRecordings = note }
+            await refreshFullBackup()
         }
     }
 

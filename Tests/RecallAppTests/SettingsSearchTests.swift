@@ -1,4 +1,5 @@
 import AppKit
+import RecallKit
 import Testing
 
 @testable import RecallApp
@@ -35,6 +36,12 @@ struct SettingsSearchTests {
         state.screenImagesOffered = true
         state.isDatabaseOpen = true
         state.googleDrive = GoogleDriveStatus(isOn: true, needsSignIn: true)
+        var backup = FullBackupStatus()
+        backup.isOn = true
+        backup.facts.hasOldMacsBackup = true
+        backup.completeThrough = Date(timeIntervalSince1970: 0)
+        backup.recordings = RecordingsCount()
+        state.fullBackup = backup
         state.appUpdate = AppUpdateMenuState(
             availability: .ready(feed: URL(filePath: "/feed")),
             consent: .notify,
@@ -89,6 +96,8 @@ struct SettingsSearchTests {
         ("API", .localServer), ("start at login", .login), ("screenshots", .screenVideo),
         ("turn off video", .screenVideo), ("check for updates", .checkUpdates),
         ("update now", .updateNow), ("revoke", .remoteMCP), ("remote access", .remoteMCP),
+        ("new mac", .connectDrive), ("recovery code", .connectDrive), ("back up now", .backUpNow),
+        ("restore", .restoreHistory), ("privacy policy", .privacyPolicy),
     ])
     func everydayWordsFindTheSetting(_ words: String, _ item: SettingsItem) {
         #expect(SettingsItem.matching(words, in: SettingsItem.all).first == item)

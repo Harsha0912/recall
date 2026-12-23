@@ -7,7 +7,8 @@ public enum DriveCopiesLeft {
         "To delete them yourself, open Google Drive in a browser with the Google account you used. "
         + "Choose Settings, then Manage apps. Find Recall there, or your own Google project if you "
         + "built Recall with one. Choose Options, then Delete hidden app data. That "
-        + "deletes all of Recall’s video and audio in that account, also from another Mac."
+        + "deletes all of Recall’s video and audio in that account, also from another Mac, "
+        + "and full backups."
 
     package static let deleteNote =
         "Google Drive may still have copies of video and audio from this time, made by the older "
@@ -35,7 +36,8 @@ public enum DriveCopiesLeft {
         name: String = fileName,
         at now: Date = Date()
     ) throws {
-        try Data("\(now.timeIntervalSince1970)\n".utf8)
+        let last = until(in: directory, name: name).map { max($0, now) } ?? now
+        try Data("\(last.timeIntervalSince1970)\n".utf8)
             .write(to: directory.appendingPathComponent(name), options: .atomic)
     }
 

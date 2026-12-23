@@ -30,9 +30,10 @@ package enum BackupLeft {
         in directory: URL,
         database: RecallDatabase
     ) -> String? {
-        if (try? database.restoredBackup()) != nil {
-            let restoredAt = RestoredBackup.load(in: directory)?.restoredAt ?? .distantFuture
-            if start < restoredAt {
+        if let backup = try? database.restoredBackup() {
+            let source = RestoredBackup.load(in: directory)
+            let restoredAt = source?.backup == backup ? source?.restoredAt : nil
+            if start < restoredAt ?? .distantFuture {
                 return FullBackupState.exists(in: directory) ? sourceNote : sourceNoteWhileOff
             }
         }

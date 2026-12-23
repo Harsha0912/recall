@@ -22,7 +22,7 @@ Two tiers set the defaults. `auto` picks light under 16 GB of memory and heavy o
 
 ## Privacy boundaries
 
-Your history stays on the Mac by default. Recall encrypts the database and media. Settings and status files are stored separately. Exports or a connected AI app can take data off the Mac. Recording and local search require no Recall account.
+Your history stays on the Mac by default. Recall encrypts the database and media. Settings and status files are stored separately. Exports, a connected AI app, or an optional Google Drive backup can take data off the Mac. Recording and local search require no Recall account.
 
 | Boundary | Default |
 | --- | --- |
@@ -188,6 +188,7 @@ After a fix, repeat the test. Wait for the new transcript and ask “**Recall co
 - The default budget is 50 GB (heavy) or 20 GB (light), and less on a Mac short of free space. Over budget, the oldest video goes first, then audio. The last 24 hours are never deleted for the budget. Text goes only with `storage.deleteOldTextWhenFull`. Recording never stops because of the budget.
 - `recall status` shows each store's size, growth and days left.
 - **Ended**: the older Google Drive archive of old video and audio can't be turned on any more. If an earlier build left it on, Recall sends nothing there and deletes no recordings, text or database copies by age or space until you turn it off in Settings.
+- **Opt-in, Limited**: Back Up Everything is experimental. It sends an encrypted copy of the database, some settings, video and audio to a hidden folder in your Google Drive, so you can restore on a new Mac with that Google account and a recovery code. It is off until you connect Google Drive and save the code. A source build needs your own Google OAuth client. It only copies: this backup removes nothing from this Mac, and what is deleted here is deleted from this backup too. Keep your old Mac until you've checked the new one and Settings says the new Mac has its own complete backup. If you delete something while Recall can't reach Google Drive and lose the Mac before it can again, a restore can bring it back.
 
 ## Export
 

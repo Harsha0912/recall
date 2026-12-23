@@ -71,12 +71,31 @@ told_about_drive=false
 tell_about_drive() {
     [[ "$told_about_drive" == false ]] || return 0
     told_about_drive=true
-    [[ -e "$data_dir/google-drive-on" || -e "$data_dir/google-drive-kept" ]] || return 0
-    echo "==> Copies of older video and audio may stay on Google Drive. To delete them, open"
-    echo "    Google Drive in a browser with the Google account you used. Choose Settings,"
-    echo "    then Manage apps. Find Recall there, or your own Google project if you built"
-    echo "    Recall with one. Choose Options, then Delete hidden app data. That deletes"
-    echo "    all of Recall's video and audio in that account, also from another Mac."
+    local stays=false
+    if [[ -e "$data_dir/google-drive-on" || -e "$data_dir/google-drive-kept" ]]; then
+        stays=true
+        echo "==> Copies of older video and audio may stay on Google Drive."
+    fi
+    if [[ -e "$data_dir/full-backup.json" ]]; then
+        stays=true
+        echo "==> The copy that Back Up Everything keeps on Google Drive stays there."
+        if [[ "$data_choice" == "delete" ]]; then
+            echo "    Without this history, Recall can't remove it for you."
+        else
+            echo "    To have Recall remove it, keep the history for now, install Recall again,"
+            echo "    turn the backup off in its Settings and wait until it's off."
+        fi
+    fi
+    if [[ -e "$data_dir/full-backup-source.json" || -e "$data_dir/full-backup-left" ]]; then
+        stays=true
+        echo "==> An earlier full backup may stay on Google Drive."
+    fi
+    [[ "$stays" == true ]] || return 0
+    echo "    To delete that yourself, open Google Drive in a browser with the Google account you"
+    echo "    used. Choose Settings, then Manage apps. Find Recall there, or your own Google"
+    echo "    project if you built Recall with one. Choose Options, then Delete hidden app data."
+    echo "    That deletes everything Recall keeps in that account: video, audio and full"
+    echo "    backups, also from your other Macs."
 }
 
 dest="$prefix/Recall.app"

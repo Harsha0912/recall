@@ -8,6 +8,7 @@ public struct OldRecordings: Equatable, Sendable {
     public var databaseCopies = 0
     public var earlier = 0
     public var olderText = false
+    public var onlyInBackup = 0
 
     public init(
         videos: Int = 0,

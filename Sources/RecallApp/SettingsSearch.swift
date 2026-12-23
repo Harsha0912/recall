@@ -54,6 +54,12 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case dataFolder = "Open Data Folder"
     case googleDrive = "Keep old video and audio on Google Drive"
     case driveSignIn = "Sign in to Google Drive again"
+    case connectDrive = "Connect Google Drive"
+    case privacyPolicy = "Privacy Policy"
+    case fullBackup = "Back Up Everything to Google Drive"
+    case oldMacsBackup = "Remove the Older Backup"
+    case backUpNow = "Back Up Now"
+    case restoreHistory = "Restore from Google Drive"
     case login = "Open at Login"
     case version = "Version"
     case updates = "Updates"
@@ -88,7 +94,9 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .remoteMCP: .cloudApps
         case .hiddenApps: .hiddenApps
         case .quickSearch, .otherShortcuts, .timeMarker: .shortcuts
-        case .storageSizes, .dataFolder, .googleDrive, .driveSignIn: .storage
+        case .storageSizes, .dataFolder, .googleDrive, .driveSignIn, .connectDrive, .fullBackup,
+            .oldMacsBackup, .backUpNow, .restoreHistory, .privacyPolicy:
+            .storage
         case .login, .version, .updates, .updateNow, .cancelUpdate, .checkUpdates, .localUpdates:
             .general
         case .accessibility, .screenRecording, .microphone, .recheckPermissions,
@@ -132,6 +140,14 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
             "delete erase remove clear reset everything all history files location finder"
         case .googleDrive: "backup archive cloud old"
         case .driveSignIn: "backup account"
+        case .connectDrive:
+            "full backup back up everything cloud copy recovery code new mac transfer migrate move lost stolen"
+        case .privacyPolicy: "google drive data terms website"
+        case .oldMacsBackup: "delete old mac previous restored cloud"
+        case .fullBackup:
+            "full backup cloud copy recovery code new mac transfer migrate move lost stolen database text"
+        case .backUpNow: "full backup copy send upload"
+        case .restoreHistory: "recover recovery code backup new mac transfer migrate move"
         case .login: "startup start launch automatically boot"
         case .version: "about build number update new release"
         case .updates: "automatic automatically upgrade new release install"
@@ -178,6 +194,12 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .openDataFolder: self = .dataFolder
         case .toggleGoogleDrive: self = .googleDrive
         case .signInToGoogleDrive: self = .driveSignIn
+        case .connectGoogleDrive: self = .connectDrive
+        case .openPrivacyPolicy: self = .privacyPolicy
+        case .toggleFullBackup, .retryTurningOff, .leaveBackupCopy: self = .fullBackup
+        case .removeOldMacsBackup: self = .oldMacsBackup
+        case .backUpNow: self = .backUpNow
+        case .restoreFromDrive: self = .restoreHistory
         case .setUpdateConsent: self = .updates
         case .updateNow, .updateAppNow: self = .updateNow
         case .cancelAppUpdate: self = .cancelUpdate

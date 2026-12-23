@@ -114,6 +114,35 @@ private final class BackedUpMac: @unchecked Sendable {
 }
 
 @Suite struct FullBackupTests {
+    @Test func aRestoredHistoryForgetsTheDateOfTheOneBefore() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let new = mac.folder.appendingPathComponent("new", isDirectory: true)
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        let dates = new.appendingPathComponent(CleanupDates.fileName)
+        let later = day.addingTimeInterval(60 * 24 * 60 * 60)
+        try Data(#"{"version":1,"expected":"\#(later.ISO8601Format())"}"#.utf8).write(to: dates)
+        let keys = TestKeys()
+
+        _ = try await mac.restore(into: new, keys: keys).run(code: mac.code)
+
+        #expect(!FileManager.default.fileExists(atPath: dates.path))
+        let database = try #require(try RecallDatabase.openExisting(in: new, keyStore: keys))
+        let job = RetentionJob(
+            database: database,
+            mediaFolder: MediaFolder(dataDirectory: new),
+            policy: RetentionPolicy(videoDays: 14, audioDays: 30)
+        )
+        let jump = try job.dateJump(by: CleanupDates(dataDirectory: new), now: later)
+        #expect(jump?.asks == true && jump?.isRestored == false)
+        var source = try #require(RestoredBackup.load(in: new))
+        source.restoredAt = later
+        try source.save(in: new)
+        let after = try job.dateJump(by: CleanupDates(dataDirectory: new), now: later)
+        #expect(after?.isRestored == true)
+    }
+
     @Test func nothingIsSentUntilABackupRuns() async throws {
         let mac = try BackedUpMac()
         #expect(try !mac.backup().isDue(now: day))
@@ -703,6 +732,7 @@ private final class BackedUpMac: @unchecked Sendable {
         let found = Flag()
         #expect(try await mac.backup(of: database).turnOff { _ in found.set() } == 1)
         #expect(found.isSet)
+        #expect(BackupLeft.isKnown(in: mac.folder))
         #expect(mac.drive.names() == files)
         #expect(try mac.state() == nil)
     }
@@ -748,6 +778,7 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try mac.state()?.isTurningOff == true)
         #expect(try mac.tableCount() == 3)
         #expect(try await mac.backup().turnOff(evenIfNotFound: true) == 0)
+        #expect(BackupLeft.isKnown(in: mac.folder))
         #expect(try mac.state() == nil)
         #expect(try mac.tableCount() == 0)
     }
@@ -1157,6 +1188,13 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(!off.summary.contains(pending))
         let since = try deleter.delete(from: Date(timeIntervalSinceNow: 60), to: .distantFuture)
         #expect(since.backupStays == nil)
+        var source = try #require(RestoredBackup.load(in: new))
+        let own = source
+        source.backup = UUID()
+        try source.save(in: new)
+        let unknown = try deleter.delete(from: Date(timeIntervalSinceNow: 60), to: .distantFuture)
+        #expect(unknown.backupStays == BackupLeft.sourceNoteWhileOff)
+        try own.save(in: new)
 
         try mac.add(300, to: database)
         try await backup.turnOn(code: mac.code, now: day)
@@ -1171,6 +1209,18 @@ private final class BackedUpMac: @unchecked Sendable {
         let after = try delete(upTo: 600)
         #expect(after.summary.contains(BackupLeft.deleteNote) && !after.isClean)
         #expect(!after.summary.contains(pending))
+    }
+
+    @Test func aClockThatIsBehindNeverShortensTheWarning() throws {
+        let mac = try BackedUpMac()
+        try BackupLeft.mark(in: mac.folder, at: day)
+        try BackupLeft.mark(in: mac.folder, at: day.addingTimeInterval(-600))
+        #expect(DriveCopiesLeft.until(in: mac.folder, name: BackupLeft.fileName) == day)
+        try BackupLeft.mark(in: mac.folder, at: day.addingTimeInterval(600))
+        #expect(
+            DriveCopiesLeft.until(in: mac.folder, name: BackupLeft.fileName)
+                == day.addingTimeInterval(600)
+        )
     }
 
     @Test func aBackupThatIsRemovedLeavesNothingToSay() async throws {

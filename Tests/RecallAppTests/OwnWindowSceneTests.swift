@@ -231,7 +231,7 @@ private final class ClosedRemote: RemoteSetupModel {
         "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
         "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
         "page", "remote", "pageChanged", "endGuide", "oldRecordings", "query", "matchIndex", "mark",
-        "searchRequests", "isTyping", "neverRecorded", "exclusionsInUse",
+        "searchRequests", "isTyping", "neverRecorded", "exclusionsInUse", "isMoreOpen",
         "$observationRegistrar",
     ]
     let stored = Mirror(reflecting: settings(.aiApps)).children.compactMap(\.label).map {
@@ -245,6 +245,19 @@ private final class ClosedRemote: RemoteSetupModel {
         address, leave that out in OwnWindowScene.view(of:windowID:) first, then add it here.
         """
     )
+}
+
+@MainActor
+@Test func theFoldedBackupTextIsSavedOnlyWhileItIsOpen() throws {
+    let model = SearchPanelModel()
+    model.showSettings(settings(.storage), starting: false)
+    model.settings?.state.fullBackup = FullBackupStatus()
+    for isOpen in [false, true, false] {
+        model.settings?.isMoreOpen = isOpen
+        let text = try #require(OwnWindowScene.view(of: model, windowID: 9)).text
+        #expect(text.contains(FullBackupStatus.howItWorksTitle))
+        #expect(text.contains(FullBackupStatus.whatWouldGo) == isOpen)
+    }
 }
 
 @MainActor

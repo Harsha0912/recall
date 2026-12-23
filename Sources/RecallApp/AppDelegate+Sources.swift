@@ -84,10 +84,8 @@ extension AppDelegate {
             context: context,
             search: search,
             offloaded: OffloadedMedia(mediaFolder: media) { [weak self] file in
-                guard let restorer = await self?.googleDriveRestorer(media: media) else {
-                    throw CocoaError(.fileNoSuchFile)
-                }
-                _ = try await restorer.restore(file)
+                guard let self else { throw CocoaError(.fileNoSuchFile) }
+                try await fetchFromGoogleDrive(file, media: media)
             }
         )
         let unwrapped: [any StatusSource] = [
