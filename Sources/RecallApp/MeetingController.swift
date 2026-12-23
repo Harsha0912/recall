@@ -44,7 +44,8 @@ struct MeetingReview: Equatable {
 }
 
 enum MeetingNotice: String {
-    case audioStopped = "Meeting audio stopped. Check recording access and exclusions."
+    case audioStopped =
+        "Meeting audio stopped for this call. Check recording access and exclusions. If a browser is open, quit and reopen it before the next call."
     case notConfirmed = "Call not confirmed. Meeting audio stayed off."
     case microphone = "These notes need a working microphone."
 
@@ -62,6 +63,7 @@ struct MeetingStatus: Equatable {
     var waiting: MeetingEndpoint?
     var active: MeetingEndpoint?
     var microphoneOnly = false
+    var soundStopped = false
     var episode: UUID?
     var previous: MeetingReview?
     var notice: MeetingNotice?
@@ -70,6 +72,7 @@ struct MeetingStatus: Equatable {
 
     var caption: String? {
         if let active {
+            if soundStopped { return active.app.displayName + " · Other people not recorded" }
             if microphoneOnly { return active.app.displayName + " · Microphone notes" }
             return active.app.displayName
                 + (active.app == .meet ? " · Recording all browser sound" : " · Meeting notes")
@@ -608,6 +611,7 @@ final class MeetingController {
             soundCameLate = false
             next.active = nil
             next.microphoneOnly = false
+            next.soundStopped = false
         }
         if next.active != consent.active { finishActive(callEnded: callEnded) }
         if let call = hiddenCall, call != consent.active {
@@ -665,6 +669,7 @@ final class MeetingController {
                 lastSeen = now()
                 next.active = endpoint
                 next.microphoneOnly = !heard
+                next.soundStopped = sound == .lost
                 next.notice = nil
             }
         }
