@@ -37,8 +37,8 @@ app, arm, hours = pathlib.Path(sys.argv[3]), sys.argv[4], float(sys.argv[5])
 HANDS, FLAG, CALL = str(work / "hands"), str(work / "print-now"), str(work / "Call.app")
 data = work / "data"
 PORT = 48731
-cycles = max(4, round(hours))
-scale = hours / cycles
+cycles = 0 if arm == "calls" else max(4, round(hours))
+scale = hours / max(1, cycles)
 env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"longtest.{os.getpid()}", RECALL_TEST_HOOKS="1")
 marks, spans, calls, tries, problems = {}, [], [], [], collections.Counter()
 
@@ -356,7 +356,7 @@ def sound_tries():
         time.sleep(3)
 
     def show(name):
-        extra = ["--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={work / 'chrome'}"] if name != "Safari" else []
+        extra = ["--args", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", f"--user-data-dir={work / 'chrome'}"] if name != "Safari" else []
         subprocess.run(["/usr/bin/open", "-a", name, base + "/page0.html", *extra])
         time.sleep(5)
 
@@ -603,7 +603,7 @@ try:
     open_apps()
     watch.start()
     for kind, minutes in CYCLE:
-        if kind != "break":
+        if kind != "break" and arm != "calls":
             block(kind, max(25, min(240, minutes * 60 * scale)), 0)
     began = time.time()
     voice = work / "voice.wav"
@@ -618,7 +618,7 @@ try:
         say("SEED", made.returncode, (made.stdout + made.stderr).strip()[-300:])
         if made.returncode:
             raise SystemExit("NO HISTORY")
-    if arm == "served":
+    if arm in ("served", "calls"):
         merge("config.json", {"server": {"enabled": True, "port": PORT}})
     recall = start_recall(True)
     if arm == "steady":
@@ -647,7 +647,7 @@ try:
             interim(looked, time.time() - 90)
             looked = time.time() - 90
             watch.fresh_block()
-    if hours < 1:
+    if arm == "calls":
         sound_tries()
     ended = time.time()
     watch.present = False

@@ -1,11 +1,11 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 4 ] || { echo "Usage: Tests/LongRun/long.sh COMMIT default|served|steady HOURS WORK_FOLDER"; exit 2; }
+[ $# = 4 ] || { echo "Usage: Tests/LongRun/long.sh COMMIT default|served|steady|calls HOURS WORK_FOLDER"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 commit=$1 arm=$2 hours=$3 work=$4
 here=$(cd "$(dirname "$0")" && pwd)
 finish() { echo "LONG FINISHED $1 AT $(date +%s)"; exit "$1"; }
-case "$arm" in default | served | steady) ;; *) finish 2 ;; esac
+case "$arm" in default | served | steady | calls) ;; *) finish 2 ;; esac
 mkdir -p "$work/models"
 for key in NSAutomaticCapitalizationEnabled NSAutomaticSpellingCorrectionEnabled NSAutomaticPeriodSubstitutionEnabled NSAutomaticTextCompletionEnabled NSAutomaticInlinePredictionEnabled; do
     /usr/bin/defaults write -g "$key" -bool false
