@@ -401,3 +401,24 @@ private struct SpeechRig {
     await rig.recorder.stop()
     #expect(rig.segments.count == 1)
 }
+
+@Test func theSpeechCheckStopsAtTheFirstVoiceAndReadsEverythingWithoutOne() async throws {
+    let window = 4_096
+    let lengths = [0, 1, window - 1, window, window + 1, 5 * window, 5 * window + 7]
+    for length in lengths {
+        let samples = (0..<length).map(Float.init)
+        let windows = (length + window - 1) / window
+        for voice in 0...windows {
+            var heard: [Float] = []
+            var asked = 0
+            let answer = try await SileroSpeechCheck.hearsVoice(in: samples) { part in
+                defer { asked += 1 }
+                heard += part
+                return asked == voice ? SileroSpeechCheck.threshold : 0.49
+            }
+            #expect(answer == (voice < windows))
+            #expect(asked == min(voice + 1, windows))
+            #expect(heard == Array(samples.prefix(asked * window)))
+        }
+    }
+}

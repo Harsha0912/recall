@@ -27,10 +27,25 @@ public actor SileroSpeechCheck: SpeechCheck, DetailedSpeechCheck {
         load = {
             let manager = try await VadManager(config: VadConfig(defaultThreshold: Self.threshold))
             return { samples in
-                let windows = try await manager.process(samples)
-                return windows.contains { $0.probability >= Self.threshold }
+                var state = await manager.makeStreamState()
+                return try await Self.hearsVoice(in: samples) { window in
+                    let heard = try await manager.processStreamingChunk(window, state: state)
+                    state = heard.state
+                    return heard.probability
+                }
             }
         }
+    }
+
+    static func hearsVoice(
+        in samples: [Float],
+        probability: ([Float]) async throws -> Float
+    ) async throws -> Bool {
+        for start in stride(from: 0, to: samples.count, by: VadManager.chunkSize) {
+            let end = min(start + VadManager.chunkSize, samples.count)
+            if try await probability(Array(samples[start..<end])) >= threshold { return true }
+        }
+        return false
     }
 
     init(
