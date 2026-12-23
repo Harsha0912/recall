@@ -140,16 +140,18 @@ Use the `recall` inside Recall.app, not `swift run recall`. The `swift run` copy
 
 ### Google Drive sign-in (optional)
 
-Backing up to Google Drive needs a Google OAuth client, and its ID and secret are not in this repository. Without one, the build works as before and cannot sign in to Drive. To add yours, create a Google Cloud project with the Drive API on, a consent screen with only the `https://www.googleapis.com/auth/drive.appdata` scope, and an OAuth client of type "Desktop app". Then put the two values in `google-oauth.env` at the top of the repository (git ignores it) and run `scripts/build-app.sh`:
+The signed download can already sign in to Google Drive, so you can go straight to [Back up everything](#back-up-everything-and-restore-it-on-a-new-mac-optional). The next steps are only for a copy you build yourself.
+
+A build needs a Google OAuth client for this, and its ID and secret are not in this repository. Without one, the build works as before and cannot sign in to Drive. To add yours, create a Google Cloud project with the Drive API on, a consent screen with only the `https://www.googleapis.com/auth/drive.appdata` scope, and an OAuth client of type "Desktop app". Then put the two values in `google-oauth.env` at the top of the repository (git ignores it) and run `scripts/build-app.sh`:
 
 ```sh
 RECALL_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 ```
 
-The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. A shipping build leaves the client out unless `scripts/release-values.sh` says Google Drive is on. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
+The script reads the two variables from the environment first, and reads `google-oauth.env` only when they are not set. A shipping build leaves the client out unless `scripts/release-values.sh` says Google Drive is on. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
-In a build with a client, Settings offers [Back Up Everything](#back-up-everything-and-restore-it-on-a-new-mac-optional).
+In the signed download, and in a build with a client, Settings offers [Back Up Everything](#back-up-everything-and-restore-it-on-a-new-mac-optional).
 
 The older setting **Keep old video and audio on Google Drive** has ended, and nobody can turn it on any more. If an earlier build left it on, Recall sends nothing there and deletes no recordings, text or database copies by age or space until you turn it off in **Settings… > Storage**. The menu then says **Storage Limits Are Off…** when nothing else needs your attention. Until you turn it off, text can stay longer than your limit and the disk can fill up. In a build with a client, recordings that are only on Google Drive still play while you're signed in, and a copy goes when you delete its recording. When you turn it off, your limits apply again, also to recordings that never reached Google Drive, and Recall can't play the ones that are only there any more. To keep more, raise the limits in `config.json` first; Recall reads them again when you turn it off. Recall asks whether to keep the copies on Google Drive or delete them. Deleting removes all video and audio that Recall archived in that Google account, also from another Mac, but leaves full backups. If it finds no copy of a recording that this history knows, as in another account, it deletes nothing more and asks again. A build without a client can't reach them. If the copies stay, they also stay when you delete a recording here or a limit does, and Recall says so in Delete Recent, `recall delete`, `recall status` and Settings. To delete them yourself, open Google Drive in a browser with the Google account you used and choose **Settings**, then **Manage apps**. Find Recall there and choose **Options**, then **Delete hidden app data**. That deletes all of Recall's video and audio in that account, also from another Mac, and full backups. In a build you made yourself, the entry has the name of your Google project. **Disconnect from Drive** in the same menu may leave the copies there.
 
@@ -157,7 +159,7 @@ The older setting **Keep old video and audio on Google Drive** has ended, and no
 
 This is experimental. Keep your old Mac until you've checked the new one.
 
-It is off until you set it up, and nothing is sent before that. It needs a build with a Google client, as above.
+It is off until you set it up, and nothing is sent before that. It needs the signed download, or a build with your own Google client, as above.
 
 1. In **Settings… > Storage**, choose **Connect Google Drive**. Google's page opens in your browser. Allow access there.
 2. Save the recovery code that Recall shows, then type its last 4 characters. The first backup starts by itself. If you stop before that, nothing is sent and Recall signs out of Google again. If it quits there, it signs out the next time it opens your history. The sign-in stays if something else needs it, such as an older backup that your recordings play from, or if Recall can't tell or can't remove it.
