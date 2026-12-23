@@ -255,7 +255,8 @@ enum KnownHistory {
         let reader = FrameReader(database: database, files: files)
         for (index, item) in all.reversed().enumerated() {
             if let saved = texts[item.moment], saved.text.contains(item.word),
-                saved.windowTitle.contains(item.word), saved.updatedAt == item.end
+                saved.windowTitle.contains(item.word),
+                let updated = saved.updatedAt, abs(updated.timeIntervalSince(item.end)) < 0.01
             {
                 state.text.insert(item.word)
             }
@@ -406,7 +407,7 @@ enum KnownTrial {
             }
             KnownHistory.say("STEPS DONE")
             fflush(stdout)
-            NSApp.terminate(nil)
+            RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
         }
     }
 
@@ -437,12 +438,22 @@ enum KnownTrial {
         let database = context.database
         let files = try context.mediaFiles.store()
         let parts = step.split(separator: ":").map(String.init)
+        if ["same", "limits", "budget"].contains(parts[0]) {
+            for _ in 0..<600 where delegate.isRetentionRunning {
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            if delegate.isRetentionRunning { KnownHistory.say("WRONG cleanup still running") }
+        }
         switch parts[0] {
         case "seed": return
+        case "wait":
+            guard let seconds = Int(parts[1]) else { return }
+            try await Task.sleep(for: .seconds(seconds))
         case "live":
             let rows = try liveRows(database)
+            let isWanted = parts.count > 1
             KnownHistory.say(
-                "LIVE recorded by the app itself: \(rows.count) screens, "
+                "\(isWanted && rows.isEmpty ? "WRONG " : "")LIVE recorded by the app itself: \(rows.count) screens, "
                     + "\(try liveVideo(database, files).count) videos"
             )
         case "open":
@@ -467,6 +478,11 @@ enum KnownTrial {
                 try await KnownHistory.state(database, files)
             }.value
             let start = clicked.addingTimeInterval(-Double(minutes) * 60)
+            if !(try KnownHistory.items().contains {
+                before.text.contains($0.word) && $0.end >= start
+            }) {
+                KnownHistory.say("WRONG nothing made up was left to delete, so this proves nothing")
+            }
             try KnownHistory.check(
                 "delete the last \(minutes) minutes",
                 state,
