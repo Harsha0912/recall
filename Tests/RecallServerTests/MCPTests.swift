@@ -708,10 +708,10 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(!text.contains("KeyError"))
 }
 
-@Test func instructionsPointToRecallUIAt() {
+@Test func instructionsPointToSearchRecallForSeeingAMoment() {
     let instructions = MCPServer.instructions(timeZone: .current)
-    #expect(instructions.contains("tell the user to run `recall ui --at <time>`"))
-    #expect(instructions.contains("startedAt"))
+    #expect(instructions.contains("search its words via Search Recall in its menu"))
+    #expect(!instructions.contains("recall ui"))
     #expect(!instructions.contains("at= in the link"))
 }
 
