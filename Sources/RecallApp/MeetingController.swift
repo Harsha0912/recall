@@ -71,7 +71,10 @@ struct MeetingStatus: Equatable {
 
     var caption: String? {
         if let active {
-            if soundStopped { return active.app.displayName + " · Other people not recorded" }
+            if soundStopped {
+                return active.app.displayName
+                    + " · Other people not recorded for the rest of this call"
+            }
             if microphoneOnly { return active.app.displayName + " · Microphone notes" }
             return active.app.displayName
                 + (active.app == .meet ? " · Recording all browser sound" : " · Meeting notes")

@@ -619,11 +619,17 @@ struct MeetNotesTests {
         fixture.granted = false
         try fixture.see(.confirmed(meet))
         #expect(fixture.events == ["keep", "discard"])
-        #expect(controller.status.caption == "Google Meet · Other people not recorded")
+        #expect(
+            controller.status.caption
+                == "Google Meet · Other people not recorded for the rest of this call"
+        )
         fixture.granted = true
         for _ in 0..<60 { try fixture.see(.confirmed(meet)) }
         #expect(fixture.events == ["keep", "discard"])
-        #expect(controller.status.caption == "Google Meet · Other people not recorded")
+        #expect(
+            controller.status.caption
+                == "Google Meet · Other people not recorded for the rest of this call"
+        )
         try fixture.see(.none)
         #expect(!controller.status.soundStopped)
         let review = try #require(controller.status.previous)
@@ -789,7 +795,10 @@ struct MeetNotesTests {
         #expect(fixture.events == ["discard"])
         #expect(controller.status.active == meet)
         #expect(controller.status.episode == episode)
-        #expect(controller.status.caption == "Google Meet · Other people not recorded")
+        #expect(
+            controller.status.caption
+                == "Google Meet · Other people not recorded for the rest of this call"
+        )
         for _ in 0..<10 { try fixture.see(.possible(meet)) }
         fixture.hears = true
         for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
