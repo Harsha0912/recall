@@ -16,18 +16,17 @@ touch "$work/.open"
 ended() { grep -q '^LONG FINISHED' "$work/main.log" 2>/dev/null || ! tmux -L long has-session -t long 2>/dev/null; }
 end=$(($(date +%s) + wait))
 while [ "$(date +%s)" -lt "$end" ] && ! ended; do sleep 3; done
-lines=$(grep -c '^TEN' "$work/main.log")
 told=$(cat "$work/.told" 2>/dev/null || echo 0)
-if [ "$lines" -gt "$told" ]; then
-    grep '^TEN' "$work/main.log" | tail -1 | cut -c1-900
-    echo "$lines" > "$work/.told"
-fi
-grep -E '^(RECALL ENDED|NOT RECORDING|INTERIM|LOST)' "$work/main.log" | tail -2 | cut -c1-300
+/usr/bin/tail -n +$((told + 1)) "$work/main.log" | /usr/bin/head -n "$(($(wc -l < "$work/main.log") - told))" 2>/dev/null | /usr/bin/head -n 20 | /usr/bin/cut -c1-1900 > "$work/.new"
+echo "NEW LINES FROM $((told + 1))"
+cat "$work/.new"
+echo "NEW LINES END"
 next=$((wait * 3 / 2))
 [ "$next" -gt 600 ] && next=600
 lost=$(tail -1 "$work/.aborted" 2>/dev/null || echo 0)
 [ $(($(date +%s) - ${lost:-0})) -lt 1800 ] && [ "$next" -gt 80 ] && next=80
 echo "$next" > "$work/.wait"
+echo $((told + $(wc -l < "$work/.new"))) > "$work/.told"
 rm -f "$work/.open"
 echo "LOOKED for $wait s, aborted so far $(wc -l < "$work/.aborted" 2>/dev/null | tr -d ' '), log lines $(wc -l < "$work/main.log" | tr -d ' ')"
 if ended; then
