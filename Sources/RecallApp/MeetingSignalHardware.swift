@@ -26,8 +26,12 @@ nonisolated enum MeetingSignalHardware {
         return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
     }
 
-    private static func runs(_ pid: Int32, as bundle: String) -> Bool {
-        guard let running = NSRunningApplication(processIdentifier: pid) else { return false }
+    static func runs(
+        _ pid: Int32,
+        as bundle: String,
+        ask: (Int32) -> NSRunningApplication? = CallApp.ask
+    ) -> Bool {
+        guard let running = CallApp.running(pid, ask: ask) else { return false }
         return !running.isTerminated && running.bundleIdentifier == bundle
     }
 
@@ -116,7 +120,7 @@ nonisolated enum MeetingSignalHardware {
         of users: [SoundUser],
         meet: Bool,
         path: (Int32) -> String? = MeetingSignalHardware.path,
-        runs: (Int32, String) -> Bool = MeetingSignalHardware.runs,
+        runs: (Int32, String) -> Bool = { MeetingSignalHardware.runs($0, as: $1) },
         browser: (Int32, String) -> MeetSource? = { MeetSource(audio: $0, bundle: $1) }
     ) -> Activity? {
         var result = Activity()
