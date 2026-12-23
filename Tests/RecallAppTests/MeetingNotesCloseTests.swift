@@ -28,6 +28,7 @@ private final class NotesStage {
 
     init() throws {
         _ = recordsExit
+        KeptMainLoop.keep()
         _ = NSApplication.shared
         fixture = try PanelSearchFixture()
         notes = MeetingNotesWindow(board: board, present: { $0.orderBack(nil) })
