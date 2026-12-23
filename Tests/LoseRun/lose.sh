@@ -1,7 +1,7 @@
 #!/bin/bash
 {
 set -u -o pipefail
-[ $# = 5 ] || { echo "Usage: Tests/LoseRun/lose.sh COMMIT OLDER_COMMIT PLAN ARM WORK_FOLDER, plans: smoke a b c, arms: default owner"; exit 2; }
+[ $# = 5 ] || { echo "Usage: Tests/LoseRun/lose.sh COMMIT OLDER_COMMIT PLAN ARM WORK_FOLDER, plans: smoke a b c d, arms: default owner"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 commit=$1 older=$2 plan=$3 arm=$4 work=$5
 here=$(cd "$(dirname "$0")" && pwd)

@@ -1,4 +1,4 @@
-import fcntl, json, os, pathlib, random, shutil, signal, struct, subprocess, sys, threading, time
+import contextlib, fcntl, json, os, pathlib, random, shutil, signal, struct, subprocess, sys, threading, time
 
 work, plan, arm = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 if os.environ.get("RECALL_CLOUD_JOB") != "1":
@@ -246,6 +246,7 @@ def long_video():
 
 def fill(folder):
     filler = folder / "filler"
+    rest_file = open(folder / "filler-rest", "wb")
     with open(filler, "wb") as out:
         piece = 1 << 30
         while piece >= 4096:
@@ -253,7 +254,7 @@ def fill(folder):
                 fcntl.fcntl(out.fileno(), 42, struct.pack("=Iiqqq", 4, 3, 0, piece, 0))
             except OSError:
                 piece //= 4
-    with open(folder / "filler-rest", "wb") as out:
+    with contextlib.suppress(OSError), rest_file as out:
         piece = 1 << 20
         while piece >= 4096:
             try:
@@ -263,12 +264,25 @@ def fill(folder):
     return filler
 
 
+def punch(file):
+    piece = 1 << 20
+    empty = bytes(piece)
+    with open(file, "r+b", buffering=0) as out:
+        for start in range(0, file.stat().st_size // piece * piece, piece):
+            out.seek(start)
+            if out.read(piece) == empty:
+                fcntl.fcntl(out.fileno(), 99, struct.pack("=IIqq", 0, 0, start, piece))
+        os.fsync(out.fileno())
+
+
 def image(name, raw=False):
     mount = work / f"mount-{name}"
     mount.mkdir()
     for kind, size in ([("UDIF", "24g"), ("UDIF", "1500m")] if raw else [("SPARSE", "24g")]):
         file = work / f"{name}-{size}{'.dmg' if raw else '.sparseimage'}"
         code, out = run("/usr/bin/hdiutil", "create", "-quiet", "-size", size, "-fs", "APFS", "-layout", "GPTSPUD", "-type", kind, "-volname", name, file, seconds=180)
+        if raw and code == 0:
+            punch(file)
         used = file.stat().st_blocks * 512 if file.exists() else 0
         say(f"  IMAGE {name}: {size} {kind}, exit {code}, uses {used >> 20} MB")
         if code == 0 and used < 4 << 30:
@@ -581,6 +595,7 @@ PLANS = {
     "a": [forced, quits, full],
     "b": [power, restore, two] + extra,
     "c": [damage, update, long_video],
+    "d": [power, full],
 }
 
 say("PLAN", plan, "ARM", arm, run(HOUR, "access")[1])
