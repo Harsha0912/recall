@@ -60,6 +60,15 @@ enum UpdateProcessProbe: Equatable {
             Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000
         return .running(path: String(cString: buffer), start: Date(timeIntervalSince1970: start))
     }
+
+    static func parent(of pid: Int32) -> Int32? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else {
+            return nil
+        }
+        return Int32(bitPattern: info.pbi_ppid)
+    }
 }
 
 package enum UpdateStopGate {

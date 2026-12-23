@@ -398,6 +398,44 @@ private final class Rig: @unchecked Sendable {
         #expect(rig.leftovers.isEmpty)
     }
 
+    @Test func theAppIsFoundAlthoughItsHelperIsNewer() throws {
+        let rig = try Rig()
+        let products = try productsFolder()
+        let programs = rig.app.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        let program = programs.appendingPathComponent("RecallApp")
+        let manager = FileManager.default
+        try manager.removeItem(at: program)
+        try manager.copyItem(at: products.appendingPathComponent("RecallTestHelper"), to: program)
+        try manager.copyItem(
+            at: products.appendingPathComponent("SQLCipher.framework"),
+            to: programs.appendingPathComponent("SQLCipher.framework")
+        )
+        let real = try #require(realpath(rig.app.path, nil))
+        defer { free(real) }
+        let input = Pipe()
+        let output = Pipe()
+        let app = Process()
+        app.executableURL = program
+        app.arguments = ["start-itself"]
+        app.standardInput = input
+        app.standardOutput = output
+        try app.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            app.waitUntilExit()
+        }
+        let line = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        let helper = try #require(
+            Int32(line.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "the program didn't start itself"
+        )
+
+        let platform = UpdateWayBackGuard.Platform.live(dataDirectory: rig.data)
+        let found = try #require(platform.running(String(cString: real)))
+        #expect(found.pid == app.processIdentifier)
+        #expect(found.pid != helper)
+    }
+
     @Test func theGuardOnlyUsesThePersonsOwnDataFolder() throws {
         let home = try #require(getpwuid(getuid())?.pointee.pw_dir)
         let folder = try #require(UpdateWayBackGuard.dataDirectory(environment: [:]))
@@ -680,6 +718,85 @@ private final class World {
         #expect(try run(rig, world)?.outcome == .wentBack)
         #expect(world.stopped == [20])
         #expect(rig.installed == "1.0.0")
+    }
+
+    @Test(arguments: [2.0, 60.0])
+    func aHelperLeftBehindByAFrozenVersionIsGivenSeconds(lasting: TimeInterval) throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        let world = World()
+        update(rig, world) { world.start(20) }
+        world.onOpen = { world.start(30, open: true) }
+        var checked = world.platform
+        checked.stop = { pid, _ in
+            world.stopped.append(pid)
+            world.process = 21
+            world.at(world.uptime + lasting) { if world.process == 21 { world.process = nil } }
+            return true
+        }
+        world.own = record.code
+        world.ownBundle = rig.store.copy
+        let result = try UpdateWayBackGuard(store: rig.store, platform: checked)
+            .run(expecting: record.code)
+
+        #expect(world.stopped.first == 20)
+        #expect((result?.outcome == .wentBack) == (lasting < 5))
+        #expect((rig.installed == "1.0.0") == (lasting < 5))
+    }
+
+    @Test func aHelperIsNeverTakenForTheAppAndTheAppIsNeverMissed() {
+        let path = "/Applications/Recall.app/Contents/MacOS/RecallApp"
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func app(
+            _ running: [Int32: String],
+            parents: [Int32: Int32],
+            among processes: [Int32]
+        ) -> Int32? {
+            UpdateWayBackGuard.app(
+                at: path,
+                among: processes,
+                inspect: { running[$0].map { .running(path: $0, start: start) } ?? .unknown },
+                parent: { parents[$0] }
+            )?.pid
+        }
+        let both: [Int32: String] = [20: path, 21: path]
+        #expect(app(both, parents: [20: 1, 21: 20], among: [21, 20]) == 20)
+        #expect(app(both, parents: [20: 1, 21: 20], among: [20, 21]) == 20)
+        #expect(app(both, parents: [20: 1, 21: 20], among: [21]) == 21)
+        #expect(app([21: path], parents: [21: 20], among: [21]) == 21)
+        #expect(app([21: path], parents: [21: 1], among: [21]) == 21)
+        #expect(app([20: path], parents: [:], among: [20]) == 20)
+        #expect(app([20: path, 9: "/usr/bin/open"], parents: [20: 9], among: [9, 20]) == 20)
+        #expect(app([9: "/usr/bin/open"], parents: [:], among: [9]) == nil)
+    }
+
+    @Test func aFrozenVersionWithAHelperIsStoppedItself() throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        let world = World()
+        let path = record.app + "/Contents/MacOS/RecallApp"
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        update(rig, world) { world.start(20) }
+        world.onOpen = { world.start(30, open: true) }
+        var checked = world.platform
+        checked.running = { _ in
+            guard let app = world.process else { return nil }
+            return UpdateWayBackGuard.app(
+                at: path,
+                among: [app + 1, app],
+                inspect: { _ in .running(path: path, start: start) },
+                parent: { $0 == app ? nil : app }
+            )
+        }
+        world.own = record.code
+        world.ownBundle = rig.store.copy
+        let result = try UpdateWayBackGuard(store: rig.store, platform: checked)
+            .run(expecting: record.code)
+
+        #expect(world.stopped == [20])
+        #expect(result?.outcome == .wentBack)
+        #expect(rig.installed == "1.0.0")
+        #expect(world.told.isEmpty)
     }
 
     @Test func goingBackIsCheckedAndQuietWhenItWorks() throws {
