@@ -78,7 +78,7 @@ public struct MediaArchiver: Sendable {
         let audio = try database.audioSegments.segments(from: .distantPast, to: cutoff)
             .filter { $0.endedAt < cutoff }
             .map(\.file)
-        let forget = try DriveForgetList.loadPending(in: mediaFolder.dataDirectory)
+        let forget = try DriveForgetList.snapshot(in: mediaFolder.dataDirectory)
         let finished = (video + audio).filter { !forget.contains($0) && isOnThisMac($0) }
         guard !finished.isEmpty || !forget.isEmpty else { return ArchiveReport() }
         let stored = try await drive.list()
@@ -134,13 +134,13 @@ public struct MediaArchiver: Sendable {
     }
 
     public func forgetPending() async throws -> ArchiveReport {
-        let pending = try DriveForgetList.loadPending(in: mediaFolder.dataDirectory)
+        let pending = try DriveForgetList.snapshot(in: mediaFolder.dataDirectory)
         guard !pending.isEmpty else { return ArchiveReport() }
         let stored = try await drive.list()
         return try await removeCopies(of: pending, in: stored)
     }
 
-    func removeCopies(of pending: Set<String>, in stored: [DriveFile]) async throws
+    func removeCopies(of pending: DriveForgetList.Snapshot, in stored: [DriveFile]) async throws
         -> ArchiveReport
     {
         var report = ArchiveReport()
@@ -154,7 +154,7 @@ public struct MediaArchiver: Sendable {
                 report.errors.append("\(copy.name): \(error)")
             }
         }
-        try DriveForgetList.remove(pending.subtracting(failed), in: mediaFolder.dataDirectory)
+        try DriveForgetList.acknowledge(pending, keeping: failed, in: mediaFolder.dataDirectory)
         return report
     }
 

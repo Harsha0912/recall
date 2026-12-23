@@ -207,11 +207,11 @@ extension AppDelegate {
             do {
                 let drive = DriveClient(accessToken: { try await session.accessToken() })
                 if deleteCopies {
-                    let pending = try DriveForgetList.loadPending(in: dataDirectory)
+                    let pending = try DriveForgetList.snapshot(in: dataDirectory)
                     for file in try await drive.list() {
                         try await drive.delete(id: file.id)
                     }
-                    try DriveForgetList.remove(pending, in: dataDirectory)
+                    try DriveForgetList.acknowledge(pending, in: dataDirectory)
                 } else {
                     let media = MediaFolder(dataDirectory: dataDirectory)
                     let archiver = MediaArchiver(drive: drive, mediaFolder: media)

@@ -149,7 +149,10 @@ public struct DeletionReport: Equatable, Sendable {
             ? "" : " Also deleted \(count(earlierDeleted, "recording")) from an earlier history."
         notes += backupNote(listingErrors: listingErrors)
         if driveRemovalQueued {
-            notes += " Removal of matching copies on Google Drive is pending."
+            notes +=
+                records.audioSegments.isEmpty && records.videoSegments.isEmpty
+                ? " A previous removal on Google Drive is pending."
+                : " Removal of matching copies on Google Drive is pending."
         }
         if let keptAfter {
             notes +=

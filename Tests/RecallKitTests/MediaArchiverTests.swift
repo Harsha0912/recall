@@ -1,10 +1,10 @@
 import Foundation
 import RecallCore
-import RecallStorage
 import Testing
 
 @testable import RecallDrive
 @testable import RecallKit
+@testable import RecallStorage
 
 final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private let lock = NSLock()
@@ -594,6 +594,83 @@ private func backingUpReportsABadCopyAndChangesNothing(_ bad: BadCopy) async thr
     #expect(report.forgotten.isEmpty)
     #expect(report.uploaded.isEmpty)
     #expect(DriveForgetList.pending(in: fixture.folder) == [fixture.file])
+}
+
+@Test func anUnreadableQueueDoesNotLoseACommittedDriveRemoval() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let folder = fixture.folder
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    try GoogleDriveSwitch.set(true, in: folder)
+    let queue = folder.appendingPathComponent(DriveForgetList.fileName)
+    let broken = Data("truncated".utf8)
+    try broken.write(to: queue)
+
+    let report = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(report.hasFailures)
+    #expect(report.fileErrors.contains { $0.contains("saved this request for retry") })
+    #expect(!report.fileErrors.joined().contains(fixture.file))
+    #expect(!fixture.fileExists)
+    #expect(try Data(contentsOf: queue) == broken)
+    let recovery = folder.appendingPathComponent(DriveForgetList.recoveryFileName)
+    let data = try Data(contentsOf: recovery)
+    #expect(data.range(of: Data(fixture.file.utf8)) == nil)
+    let offline = ScriptedDrive([])
+    await #expect(throws: CocoaError.self) { try await fixture.archiver(offline).forgetPending() }
+    #expect(offline.calls.isEmpty)
+
+    try Data().write(to: queue, options: .atomic)
+    #expect(try !DriveForgetList.turnOffIfEmpty(in: folder))
+    let retried = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(retried.summary.contains("A previous removal on Google Drive is pending."))
+    let partial = ScriptedDrive([(200, nil, #"{"files":[],"incompleteSearch":true}"#)])
+    await #expect(throws: DriveError.incompleteListing) {
+        try await fixture.archiver(partial).forgetPending()
+    }
+    let invalid = ScriptedDrive([(200, nil, listing(row("", fixture.file)))])
+    let invalidReport = try await fixture.archiver(invalid).forgetPending()
+    #expect(invalid.calls == ["GET"])
+    #expect(invalidReport.errors.count == 1)
+    #expect(try Data(contentsOf: recovery) == data)
+
+    let page = listing(row("other", "neighbor.enc"), row("a", fixture.file))
+    let failed = ScriptedDrive([(200, nil, page), (500, nil, "")])
+    let first = try await fixture.archiver(failed).forgetPending()
+    #expect(failed.lastPathComponents == ["files", "a"])
+    #expect(first.errors.count == 1)
+    #expect(try !DriveForgetList.turnOffIfEmpty(in: folder))
+
+    let retry = ScriptedDrive([(200, nil, page), (204, nil, "")])
+    let second = try await fixture.archiver(retry)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+    #expect(retry.lastPathComponents == ["files", "a"])
+    #expect(second.forgotten == [fixture.file])
+    #expect(second.errors.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: recovery.path))
+    #expect(try DriveForgetList.turnOffIfEmpty(in: folder))
+}
+
+@Test func rolledBackLocalDeletionNeverCreatesADriveRecoveryRecord() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    try Data([0xff]).write(to: folder.appendingPathComponent(DriveForgetList.fileName))
+    try fixture.database.database.execute(
+        """
+        CREATE TEMP TRIGGER abort_delete AFTER DELETE ON video_segments
+        BEGIN SELECT RAISE(ABORT, 'fixture abort'); END
+        """
+    )
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    #expect(throws: StorageError.self) {
+        try deleter.delete(from: .distantPast, to: .distantFuture)
+    }
+    let rows = try fixture.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(rows.map(\.file) == [fixture.file])
+    #expect(fixture.fileExists)
+    let recovery = folder.appendingPathComponent(DriveForgetList.recoveryFileName)
+    #expect(!FileManager.default.fileExists(atPath: recovery.path))
 }
 
 @Test func offloadKeepsMediaWhenOneListingPageHasTwoCopies() async throws {
