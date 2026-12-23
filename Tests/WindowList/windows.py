@@ -2,7 +2,7 @@ import http.server, json, os, pathlib, subprocess, sys, threading, time
 
 work, parts = pathlib.Path(sys.argv[1]), dict(pair.split("=", 1) for pair in sys.argv[2:])
 PROBE, end = str(work / "probe"), time.time() + float(os.environ.get("MINUTES", "15")) * 60
-WORDS = {"outside": "mirotavel", "typed": "dundrimore", "tab": "quandorimel", "form": "zelquorim", "private": "parlogrive", "loading": "gravendile", "away": "folmarant", "minimized": "bolandrique", "hidden app": "wexlanther"}
+WORDS = {"outside": "mirotavel", "typed": "dundrimore", "tab": "quandorimel", "form": "zelquorim", "private": "parlogrive", "loading": "gravendile", "away": "folmarant", "minimized": "bolandrique", "hidden app": "wexlanther", "no title": "hesperdune", "front": "tarquelune", "beside": "carvenolis"}
 MARKS = ("Private Browsing", "Incognito", "InPrivate", "(Private)")
 SHOWN = ("id", "title", "accessibilityTitle", "onScreen", "accessibilityLists", "sameTitle", "samePlace", "minimized", "fullScreen", "document", "subrole", "captureLists", "publicAllSpaces", "spaces", "orderedIn", "width", "height", "alpha")
 rows, processes, quiet = [], [], {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
@@ -16,7 +16,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         if name == WORDS["loading"]:
             time.sleep(12)
         form = "<label>Name <input id=p autofocus></label> <label>Password <input type=password></label>" if name == WORDS["form"] else ""
-        body = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><p>Entry about {name}: the garden budget.</p>{form}".encode()
+        body = f"<!doctype html><meta charset=utf-8>{'' if name == WORDS["no title"] else f'<title>Page {name}</title>'}<p>Entry about {name}: the garden budget.</p>{form}".encode()
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -92,15 +92,6 @@ def start(browser, binary):
     return pid
 
 
-def outside(browser, binary, name):
-    if browser == "safari":
-        subprocess.run(["/usr/bin/open", "-a", "Safari", address(name)])
-    elif browser == "firefox":
-        subprocess.Popen([binary, "-profile", str(work / "firefox-profile"), address(name)], **quiet)
-    else:
-        subprocess.Popen([binary, f"--user-data-dir={work / (browser + '-profile')}", address(name)], **quiet)
-
-
 def check(browser, name, good, title):
     print(f"CONTROL {'ok ' if good else 'BAD'} {browser} | {name} | {title}", flush=True)
     return good
@@ -127,66 +118,66 @@ def close(pid):
     time.sleep(1)
 
 
-def private(browser, pid, name, **options):
-    if time.time() > end:
-        print("NOT TRIED", browser, "|", name, flush=True)
-        return False
-    new(browser, pid, private=True)
-    return go(browser, pid, name, private=True, **options)
+def known(windows):
+    return {w["id"] for w in windows if any(mark in w["title"] + w["accessibilityTitle"] for mark in MARKS)}
+
+
+def where(browser, step, windows, private_ids):
+    mine = [w for w in windows if w["id"] in private_ids]
+    away = [w for w in mine if not w["onScreen"]]
+    check(browser, f"{step}: private windows off screen", len(away) == len(private_ids), f"{len(away)} of {len(private_ids)}")
+    for w in mine:
+        print("    PRIVATE", w["id"], json.dumps({k: w[k] for k in ("title", "onScreen", "accessibilityLists", "publicAllSpaces", "spaces", "orderedIn", "minimized")}), flush=True)
 
 
 def one(browser, binary):
     pid = start(browser, binary)
     if not pid:
         return check(browser, "started", False, "")
-    look(browser, "opened")
-    outside(browser, binary, "outside")
-    look(browser, "page opened from outside", 4)
     probe("front", pid)
     go(browser, pid, "typed")
-    look(browser, "address typed")
-    probe("key", pid, 17, "command")
-    time.sleep(1)
-    go(browser, pid, "tab")
-    look(browser, "second tab")
-    close(pid)
-    look(browser, "tab closed", 3)
+    new(browser, pid, private=True)
+    go(browser, pid, "away", private=True)
+    new(browser, pid, private=True)
+    probe("go", pid, address("no title"))
+    time.sleep(3)
+    ids = known(look(browser, "two PRIVATE windows open"))
+    check(browser, "two private windows", len(ids) == 2, str(len(ids)))
     new(browser, pid)
-    go(browser, pid, "form")
-    probe("write", pid, "garden")
-    look(browser, "form in a new window")
+    go(browser, pid, "front")
+    print("FULL SCREEN", probe("set", pid, "AXFullScreen", "true"), flush=True)
+    where(browser, "other Space", look(browser, "PRIVATE on another Space", 4), ids)
+    where(browser, "other Space later", look(browser, "PRIVATE on another Space, 10 seconds later", 9), ids)
+    probe("set", pid, "AXFullScreen", "false")
+    time.sleep(3)
     close(pid)
-    look(browser, "that window closed", 4)
-    if private(browser, pid, "private"):
-        look(browser, "PRIVATE open")
-    close(pid)
-    look(browser, "private closed", 4)
-    look(browser, "private closed, 12 seconds later", 10)
-    if private(browser, pid, "loading", loads=False):
-        look(browser, "PRIVATE loading", 1)
-        time.sleep(9)
-    close(pid)
-    if private(browser, pid, "away"):
-        print("FULL SCREEN", probe("set", pid, "AXFullScreen", "true"), flush=True)
-        time.sleep(3)
-        look(browser, "PRIVATE full screen in front")
+    look(browser, "back")
+    probe("key", pid, 37, "command")
+    probe("write", pid, "gar")
+    look(browser, "typing an address, list open", 1)
+    probe("key", pid, 53, "none")
+    look(browser, "list closed", 2)
+    print("MINIMIZED", probe("minimize", pid, "true"), flush=True)
+    where(browser, "minimized", look(browser, "PRIVATE minimized", 3), ids)
+    probe("minimize", pid, "false")
+    time.sleep(2)
+    probe("hide", pid)
+    where(browser, "hidden app", look(browser, "PRIVATE in a hidden app", 3), ids)
+    probe("unhide", pid)
+    time.sleep(1)
+    if time.time() < end:
+        switch(True)
         probe("front", desk.pid)
-        away = look(browser, "PRIVATE on another Space", 4)
-        mine = [w for w in away if WORDS["away"] in w["title"] + w["accessibilityTitle"]]
-        check(browser, "it is on another Space", bool(mine) and not mine[0]["onScreen"], "")
-        probe("front", pid)
-        time.sleep(3)
-        probe("set", pid, "AXFullScreen", "false")
-        time.sleep(3)
-        close(pid)
-    if private(browser, pid, "minimized"):
-        probe("set", pid, "AXMinimized", "true")
-        look(browser, "PRIVATE minimized", 3)
-        look(browser, "PRIVATE minimized, 8 seconds later", 6)
-    if private(browser, pid, "hidden app"):
+        where(browser, "aside", look(browser, "PRIVATE set aside", 4), ids)
         probe("hide", pid)
-        look(browser, "PRIVATE in a hidden app", 3)
+        where(browser, "aside and hidden", look(browser, "PRIVATE set aside, app hidden", 3), ids)
         probe("unhide", pid)
+        switch(False)
+
+
+def switch(on):
+    subprocess.run(["/usr/bin/defaults", "write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "true" if on else "false"])
+    time.sleep(3)
 
 
 def table():
@@ -196,7 +187,7 @@ def table():
         if row["width"] < 100 or row["height"] < 100 or not 0 <= row["layer"] <= 3 or row["onScreen"]:
             continue
         name = row["title"] + row["accessibilityTitle"]
-        kind = "private" if any(mark in name for mark in MARKS) or any(WORDS[n] in name for n in ("private", "loading", "away", "minimized", "hidden app")) else "other title" if name else "no title"
+        kind = "private" if any(mark in name for mark in MARKS) or any(WORDS[n] in name for n in ("private", "loading", "away", "minimized", "hidden app", "no title")) else "other title" if name else "no title"
         facts = (row["browser"], kind, f"accessibility {row['accessibilityLists']}", f"all Spaces list {row['publicAllSpaces']}", f"Spaces {row['spaces']}", f"ordered in {row['orderedIn']}")
         seen.setdefault(facts, []).append(f"{row['id']} at {row['step']}")
     for facts, where in sorted(seen.items()):

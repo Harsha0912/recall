@@ -188,5 +188,8 @@ case "write":
 case "set":
     guard let window = focused(pid) else { print("no window"); exit(0) }
     print(AXUIElementSetAttributeValue(window, args[3] as CFString, args[4] == "true" ? kCFBooleanTrue : kCFBooleanFalse).rawValue)
+case "minimize":
+    let windows = (accessibilityWindows(pid) ?? [:]).values
+    print(windows.filter { AXUIElementSetAttributeValue($0, "AXMinimized" as CFString, args[3] == "true" ? kCFBooleanTrue : kCFBooleanFalse) == .success }.count)
 default: print("unknown")
 }

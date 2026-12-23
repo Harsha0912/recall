@@ -13,23 +13,28 @@ permissions:
 
 jobs:
   look:
-    runs-on: macos-26
-    timeout-minutes: 20
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Look at the windows
-        timeout-minutes: 18
+        timeout-minutes: 14
         env:
           RECALL_CLOUD_JOB: "1"
-          MINUTES: "13"
+          MINUTES: "10"
         run: Tests/WindowList/windows.sh "$RUNNER_TEMP/windows"
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: windows
+          name: windows-${{ matrix.os }}
           path: ${{ runner.temp }}/windows/watch.jsonl.gz
           retention-days: 3
