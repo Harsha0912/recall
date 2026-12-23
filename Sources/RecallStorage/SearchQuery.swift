@@ -1,12 +1,29 @@
 import Foundation
 
 package enum SearchQuery {
+    package static let mostWords = 64
+    private static let wordsLookedAt = 256
+
     static func ftsQuery(from userText: String, phrase: Bool = false) -> String? {
         if phrase {
             return quoted(userText[...]).map { "text : " + $0 }
         }
-        let terms = userText.split(whereSeparator: \.isWhitespace).compactMap(term)
+        let terms = tellingWords(userText.split(whereSeparator: \.isWhitespace).compactMap(term))
         return terms.isEmpty ? nil : terms.joined(separator: " ")
+    }
+
+    package static func tellingWords<Word: Hashable & StringProtocol>(_ words: [Word]) -> [Word] {
+        guard words.count > mostWords else { return words }
+        var seen: Set<Word> = []
+        var different: [Word] = []
+        for word in words where seen.insert(word).inserted {
+            different.append(word)
+            if different.count == wordsLookedAt { break }
+        }
+        let lengths = different.map(\.utf8.count)
+        return different.indices
+            .sorted { (lengths[$1], $0) < (lengths[$0], $1) }
+            .prefix(mostWords).sorted().map { different[$0] }
     }
 
     private static func term(from word: Substring) -> String? {

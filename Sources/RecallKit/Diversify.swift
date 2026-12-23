@@ -36,8 +36,10 @@ public enum Diversify {
     }
 
     static func repeatsLast(_ items: [SearchItem], query: String, limit: Int) -> [SearchItem] {
-        let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .filter { $0.count > 1 }.map(String.init)
+        let words = SearchQuery.tellingWords(
+            query.lowercased().split { !$0.isLetter && !$0.isNumber }
+                .filter { $0.count > 1 }.map(String.init)
+        )
         guard !words.isEmpty else { return Array(items.prefix(limit)) }
         var windows: [[String]: Int] = [:]
         for case .screen(let moment) in items.map(\.source) {
