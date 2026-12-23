@@ -29,9 +29,9 @@ asked from, or Recall itself is in front, it comes to the front like the questio
 back the app they asked from, unless a Recall window opened meanwhile. If they moved to another app,
 it keeps the polite call, and gives that app back.
 
-A deletion that failed or left something behind always keeps the polite call. The person may already
-be typing in their app again, and a Return meant for that app would close the message before they read
-it. Closing it still gives their app back.
+A deletion that failed, left something behind or still has to finish always keeps the polite call.
+The person may already be typing in their app again, and a Return meant for that app would close the
+message before they read it. Closing it still gives their app back.
 
 The meeting notes window still uses the polite call. It's being redesigned, and coming to the front
 would need the same way back when it closes.

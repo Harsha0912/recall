@@ -42,7 +42,8 @@ enum DeleteDialogs {
             AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
         }
     ) {
-        answering(place, !report.hasFailures) { showResult(report) }
+        let isClean = !report.hasFailures && report.records.purged
+        answering(place, isClean) { showResult(report) }
     }
 
     static func showProblem(_ error: any Error, askedFrom place: AskedWindow.Place) {
