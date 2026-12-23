@@ -162,7 +162,8 @@ extension SystemAudioInput {
             let (released, dropped) = held.release(
                 surveyedAt: surveyedAt,
                 suspectFrom: suspectFrom,
-                dropping: playbackRanges()
+                dropping: playbackRanges(),
+                whileUnclear: meeting.isUnclear
             )
             ledger.dropped(dropped)
             ledger.released(released.reduce(0) { $0 + $1.seconds })

@@ -37,6 +37,21 @@ struct UnclearReadingTests {
         #expect(Set(MeetingDoubt.allCases.map(\.rawValue)).count == MeetingDoubt.allCases.count)
     }
 
+    @Test func aCallBrowserThatIsNotFoundIsNotAnotherProgram() {
+        var found: [MeetingDoubt] = []
+        for bundle in ["com.google.Chrome.helper", "com.example.call"] {
+            let activity = MeetingSignalHardware.activity(
+                of: [User(pid: 9, bundle: bundle, input: true, output: true)],
+                meet: true,
+                path: { _ in nil },
+                browser: { _, _ in nil },
+                note: { found.append($0) }
+            )
+            #expect(activity == nil)
+        }
+        #expect(found == [.callAppLookup, .otherMicrophone])
+    }
+
     private struct Answer: Equatable {
         let signal: MeetingSignal
         let doubt: MeetingDoubt?

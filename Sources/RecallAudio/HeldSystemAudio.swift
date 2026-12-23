@@ -13,6 +13,7 @@ struct HeldSystemAudio: Sendable {
     private static let mostSamples = Int(longestHold / .seconds(1) * rate)
 
     private var pieces: [AudioSamples] = []
+    private var unconfirmed: [AudioSamples] = []
     private var heldSamples = 0
     private var keptFrom: ContinuousClock.Instant?
     private var soundMissed: TimeInterval = 0
@@ -37,7 +38,7 @@ struct HeldSystemAudio: Sendable {
     }
 
     var heldSeconds: TimeInterval {
-        Double(heldSamples) / Self.rate
+        unconfirmed.reduce(Double(heldSamples) / Self.rate) { $0 + $1.seconds }
     }
 
     mutating func hold(_ piece: AudioSamples) -> [AudioDrop: TimeInterval] {
@@ -61,7 +62,8 @@ struct HeldSystemAudio: Sendable {
     mutating func release(
         surveyedAt: ContinuousClock.Instant,
         suspectFrom: ContinuousClock.Instant? = nil,
-        dropping silenced: [DropStretch] = []
+        dropping silenced: [DropStretch] = [],
+        whileUnclear: Bool = false
     ) -> (released: [AudioSamples], dropped: [AudioDrop: TimeInterval]) {
         let cleared = min(surveyedAt, suspectFrom ?? surveyedAt)
         let count = pieces.prefix { $0.heardUntil <= cleared }.count
@@ -82,7 +84,9 @@ struct HeldSystemAudio: Sendable {
         if suspectSeconds > 0 { dropped[.windowEvent, default: 0] += suspectSeconds }
         pieces.removeFirst(suspect.count)
         heldSamples = pieces.reduce(0) { $0 + $1.samples.count }
-        return (released, dropped)
+        released = unconfirmed + released
+        unconfirmed = whileUnclear ? released : []
+        return (whileUnclear ? [] : released, dropped)
     }
 
     mutating func drop(heardBefore instant: ContinuousClock.Instant) -> TimeInterval {
@@ -112,9 +116,10 @@ struct HeldSystemAudio: Sendable {
     mutating func dropAll() -> TimeInterval {
         defer {
             pieces = []
+            unconfirmed = []
             heldSamples = 0
         }
-        for piece in pieces { miss(piece.samples[...]) }
+        for piece in unconfirmed + pieces { miss(piece.samples[...]) }
         return heldSeconds
     }
 }

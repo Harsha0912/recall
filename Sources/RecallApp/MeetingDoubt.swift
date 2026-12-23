@@ -12,4 +12,13 @@ nonisolated enum MeetingDoubt: String, CaseIterable, Sendable {
     case severalCalls = "more than one call program used sound"
     case missingSign = "the call's own sign was missing or unusual"
     case otherCall = "the call was not the accepted one"
+
+    var mayPass: Bool {
+        switch self {
+        case .soundList, .namelessProgram, .otherMicrophone, .callAppLookup, .powerList,
+            .powerEntry, .changedPrograms, .changedSign, .slow:
+            true
+        case .callAppQuiet, .severalCalls, .missingSign, .otherCall: false
+        }
+    }
 }
