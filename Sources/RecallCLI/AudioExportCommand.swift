@@ -27,7 +27,7 @@ struct AudioExportCommand: ParsableCommand {
         let keyStore = KeychainKeyStore()
         guard let database = try RecallDatabase.openExisting(in: directory, keyStore: keyStore)
         else {
-            print(MissingDatabase.line(in: directory))
+            print(MissingHistory.line(in: directory))
             throw ExitCode.failure
         }
         guard let segment = try database.audioSegments.segment(id: segmentID) else {

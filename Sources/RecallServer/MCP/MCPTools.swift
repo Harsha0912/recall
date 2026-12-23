@@ -9,12 +9,26 @@ struct MCPTools: Sendable {
 
     static func nothingRecorded(in folder: String) -> String {
         let directory = URL(fileURLWithPath: folder)
-        if (try? DatabaseUpgrade.hasBackupFiles(in: directory)) != false {
-            return "Recall found no main database in \(quoted(folder)), but copies of it may "
-                + "remain. Quit Recall and make a copy of the whole folder before opening it again, "
-                + "because Recall can start an empty database there. This server does not check "
-                + "again: start a new session once the database is back. If Recall.app records to "
-                + "another folder, set RECALL_DATA_DIR to that folder."
+        let database = directory.appendingPathComponent(RecallDatabase.fileName).path
+        if FileManager.default.fileExists(atPath: database) {
+            return
+                "Recall had not recorded anything in \(quoted(folder)) when this server started, "
+                + "and this server does not check again. A history is there now, so start a new "
+                + "session to read it."
+        }
+        let missing = MissingHistory(in: directory)
+        if missing != .nothingRecorded {
+            let start =
+                missing == .unclear
+                ? "Recall found no main database in \(quoted(folder)). If Recall is restoring a "
+                    + "history there, let it finish, then start a new session. If not, quit Recall"
+                : "Recall found no main database in \(quoted(folder)), but copies of it remain. "
+                    + "Quit Recall"
+            return start
+                + " and make a copy of the whole folder before opening it again, because Recall can "
+                + "start an empty database there. This server does not check again: start a new "
+                + "session once the database is back. If Recall.app records to another folder, set "
+                + "RECALL_DATA_DIR to that folder."
         }
         return
             "Recall had not recorded anything in \(quoted(folder)) when this server started, and "

@@ -152,7 +152,7 @@ enum ServerSetup {
     static func queries(dataDirectory: URL) throws -> RecallQueries {
         let opened = try recordedQueries(dataDirectory: dataDirectory, hidingFromClaude: false)
         guard let queries = opened else {
-            let missing = MissingDatabase(in: dataDirectory)
+            let missing = MissingHistory(in: dataDirectory)
             throw ValidationError(
                 "\(missing.line) Folder: \(dataDirectory.path). \(missing.advice)"
             )

@@ -68,6 +68,34 @@ struct TruthfulScreenMessagesTests {
         #expect(RecentCapture(quitting, visualAllowed: true) == nil)
     }
 
+    @Test func replaySaysWhatTheMenuSaysAboutAQuietOrStuckScreen() {
+        let since = Date(timeIntervalSince1970: 1_800_000_000)
+        var state = recording("Screen text: recording, 2 moments")
+        state.quietStop = QuietStop(part: .looking, since: since)
+        for tick in [MenuState.TickResult.recording, nil] {
+            state.lastTick = tick
+            #expect(RecentCapture.shown(state, visualAllowed: true) == .screenFailed)
+            #expect(state.screenTextFails)
+        }
+        state.lastTick = .recording
+        state.quietStop?.part = .pictures
+        #expect(RecentCapture.shown(state, visualAllowed: true) == .screenFailed)
+        #expect(!state.screenTextFails)
+        #expect(RecentCapture.shown(state, visualAllowed: false) == .screenOff)
+        state.quietStop?.part = .answering
+        #expect(RecentCapture.shown(state, visualAllowed: true) == .recording)
+        state.quietStop?.part = .looking
+        state.control.paused = true
+        #expect(RecentCapture.shown(state, visualAllowed: true) == .paused)
+
+        var held = recording("Screen text: paused", "Visual record: not answering after 10 s")
+        held.control.visualRecordEnabled = false
+        #expect(!held.screenTextFails)
+        held.screenIsHeld = true
+        #expect(held.screenTextFails)
+        #expect(RecentCapture.shown(held, visualAllowed: true) == .screenFailed)
+    }
+
     @Test func anEmptyListDoesNotPromiseScreensThatCannotBeSaved() {
         let model = SearchPanelModel()
         var state = recording()
