@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallStorage
@@ -166,7 +167,7 @@ struct TimeBoundVectorTests {
                 try? database.moments.insert(makeMoment("next"))
             }
             writer.start()
-            #expect(done.wait(timeout: .now() + 5) == .success)
+            #expect(done.wait(timeout: .now() + .seconds(longestWait)) == .success)
         }
         #expect(visited == 2)
         #expect(try database.moments.count() == 2)

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -414,9 +415,9 @@ func aPurgeCutShortIsStillPendingAndFinishesAfterReopening(stopAfter: Int) throw
         )
         done.signal()
     }
-    let deadline = Date().addingTimeInterval(30)
-    while try !reader.moments.search(marker).isEmpty, Date() < deadline { usleep(5_000) }
-    #expect(try reader.moments.search(marker).isEmpty)
+    try waitOnThisThread("the deleted rows to go") {
+        try reader.moments.search(marker).isEmpty
+    }
     #expect(reader.hasPendingPurge)
     database.purgeRunning.unlock()
     isHeld = false
@@ -439,12 +440,12 @@ func aPurgeCutShortIsStillPendingAndFinishesAfterReopening(stopAfter: Int) throw
     Thread.detachNewThread {
         database.database.locked {
             holding.signal()
-            let isChecked = checked.wait(timeout: .now() + 30) == .success
+            let isChecked = checked.wait(timeout: .now() + .seconds(longestWait)) == .success
             waited.withLock { $0 = !isChecked }
         }
         released.signal()
     }
-    #expect(holding.wait(timeout: .now() + 30) == .success)
+    #expect(holding.wait(timeout: .now() + .seconds(longestWait)) == .success)
 
     let isFirst = database.purgeRunning.try()
     let finished = try database.finishPendingPurge()

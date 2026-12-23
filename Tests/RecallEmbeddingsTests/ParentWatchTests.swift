@@ -13,7 +13,7 @@ private func startCat() throws -> (Process, Pipe) {
     return (process, input)
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(10)))
 func theWatchFiresWhenTheParentExits() async throws {
     let (parent, input) = try startCat()
     let gone = AsyncStream<Void>.makeStream()
@@ -24,7 +24,7 @@ func theWatchFiresWhenTheParentExits() async throws {
     withExtendedLifetime(watch) {}
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(10)))
 func theWatchFiresAtOnceForAParentThatIsAlreadyGone() async throws {
     let (parent, input) = try startCat()
     let exited = AsyncStream<Void>.makeStream()

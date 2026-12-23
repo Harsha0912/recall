@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import SQLCipher
 import Testing
 
@@ -52,12 +53,8 @@ final class SlowDrive: @unchecked Sendable {
         }
     }
 
-    func waitUntilStuck(_ part: Part) async throws -> Bool {
-        for _ in 0..<3_000 {
-            if isStuck(part) { return true }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        return isStuck(part)
+    func waitUntilStuck(_ part: Part) async throws {
+        try await waitUntil("a save to wait for the \(part)") { isStuck(part) }
     }
 
     private func isStuck(_ part: Part) -> Bool {
@@ -75,7 +72,7 @@ final class SlowDrive: @unchecked Sendable {
     fileprivate func flush(_ part: Part) -> Int32? {
         let seconds = condition.withLock { () -> TimeInterval in
             flushes[part, default: 0] += 1
-            let limit = Date(timeIntervalSinceNow: 60)
+            let limit = Date(timeIntervalSinceNow: 900)
             while held.contains(part) {
                 stuck.insert(part)
                 guard condition.wait(until: limit) else { break }

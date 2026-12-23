@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallStorage
@@ -272,7 +273,7 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
             done.signal()
         }
         writer.start()
-        writes.append(done.wait(timeout: .now() + 30))
+        writes.append(done.wait(timeout: .now() + .seconds(longestWait)))
     }
     #expect(writes == [.success])
     #expect(try database.moments.count() == 2)

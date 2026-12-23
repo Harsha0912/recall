@@ -90,7 +90,7 @@ private func saveInBackground(
     history.drive.hold(.database)
 
     let merging = saveInBackground(0..<200, in: first)
-    #expect(try await history.drive.waitUntilStuck(.database))
+    try await history.drive.waitUntilStuck(.database)
     for number in 200..<220 { try save(number, in: second) }
     #expect(try second.moments.search("word210x1").count == 1)
 
@@ -111,7 +111,7 @@ private func saveInBackground(
     history.drive.hold(.journal)
 
     let saving = saveInBackground(3..<4, in: first)
-    #expect(try await history.drive.waitUntilStuck(.journal))
+    try await history.drive.waitUntilStuck(.journal)
     #expect(throws: StorageError.self) { try save(4, in: second) }
     #expect(try second.moments.count() == 3)
 

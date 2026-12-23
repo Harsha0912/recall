@@ -1229,9 +1229,10 @@ private let day = backupDay
         defer { recorder.stop() }
         for round in 0..<6 {
             let started = recorder.count
-            while recorder.count == started {
+            try await waitUntil("another saved moment") {
+                if recorder.count > started { return true }
                 try #require(!recorder.isStopped)
-                try await Task.sleep(for: .milliseconds(1))
+                return false
             }
             let before = try old.database.moments.count()
             _ = try await old.backup().run(now: day.addingTimeInterval(Double(round)))

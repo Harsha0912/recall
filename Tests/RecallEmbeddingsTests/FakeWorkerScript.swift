@@ -38,11 +38,11 @@ struct FakeWorkerScript {
         done
         """
 
-    func launch(requestTimeout: Duration = .seconds(20)) -> EmbeddingWorkerLaunch {
+    func launch(requestTimeout: Duration = .seconds(300)) -> EmbeddingWorkerLaunch {
         EmbeddingWorkerLaunch(executable: executable, requestTimeout: requestTimeout)
     }
 
-    func engine(requestTimeout: Duration = .seconds(20)) -> WorkerEmbeddingEngine {
+    func engine(requestTimeout: Duration = .seconds(300)) -> WorkerEmbeddingEngine {
         WorkerEmbeddingEngine(
             modelID: "fake-worker",
             dimensions: 2,

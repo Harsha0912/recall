@@ -278,8 +278,7 @@ extension ProcessRaceTests {
                 let process = try startAndWaitForTheFirstRows(deletion, in: history)
                 usleep(milliseconds * 1_000)
                 kill(process.processIdentifier, SIGKILL)
-                let isDead = waitUpTo(60) { !process.isRunning }
-                #expect(isDead)
+                try waitOnThisThread("the killed deletion to end") { !process.isRunning }
                 return try history.open().hasPendingPurge
             }
             try await checkNothingIsLeft(of: deletion, in: history)
@@ -305,8 +304,7 @@ extension ProcessRaceTests {
                 let note = history.folder.appendingPathComponent(RecallDatabase.fileName).path
                 wasMidway = FileManager.default.fileExists(atPath: note + "-purge-pending")
                 kill(process.processIdentifier, SIGCONT)
-                let hasEnded = waitUpTo(120) { !process.isRunning }
-                try #require(hasEnded)
+                try waitOnThisThread("the deletion to finish") { !process.isRunning }
                 #expect(process.terminationStatus == 0)
 
                 let database = try history.open()

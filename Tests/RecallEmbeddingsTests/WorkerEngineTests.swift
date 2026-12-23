@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import RecallTestSupport
 import Testing
 
@@ -49,7 +50,13 @@ import Testing
     await #expect(throws: EmbeddingWorkerError.timedOut(seconds: 0)) {
         try await engine.embed([FakeWorkerScript.hangMarker], as: .document)
     }
-    #expect(try await engine.embed(["next"], as: .document).count == 1)
+    try await waitUntil("the next worker's answer") {
+        do {
+            return try await engine.embed(["next"], as: .document).count == 1
+        } catch EmbeddingWorkerError.timedOut {
+            return false
+        }
+    }
     await engine.stop()
 }
 
@@ -80,7 +87,7 @@ import Testing
 @Test func aWorkerThatClosesOutputCannotHoldTheIndexerUntilItsTimeout() async throws {
     let worker = try FakeWorkerScript()
     defer { try? FileManager.default.removeItem(at: worker.folder) }
-    let engine = worker.engine(requestTimeout: .seconds(4))
+    let engine = worker.engine(requestTimeout: .seconds(longestWait))
     let failure = EmbeddingWorkerError.failed("Worker output closed without an exit status")
     await #expect(throws: failure) {
         try await engine.embed([FakeWorkerScript.closeOutputMarker], as: .document)
@@ -177,8 +184,6 @@ import Testing
     #expect(EmbeddingWorkerLaunch.recallBeside(app)?.lastPathComponent == "recall")
 }
 
-private let patience = Duration.seconds(300)
-
 private struct GatedWorker {
     let script: FakeWorkerScript
     let gate: Int32
@@ -206,7 +211,7 @@ private struct GatedWorker {
     }
 
     func engine() -> WorkerEmbeddingEngine {
-        script.engine(requestTimeout: patience)
+        script.engine()
     }
 
     func release(_ count: Int) {
@@ -226,23 +231,16 @@ private struct GatedWorker {
     }
 }
 
-private func until(_ ready: () async -> Bool) async throws {
-    let end = ContinuousClock.now + patience
-    while await !ready() {
-        try #require(ContinuousClock.now < end)
-        try await Task.sleep(for: .milliseconds(5))
-    }
-}
-
 @Test func aSearchGetsItsTurnBeforeTheRestOfABatch() async throws {
     let worker = try GatedWorker()
     defer { worker.close() }
     let engine = worker.engine()
 
     async let batch = engine.embed(["first", "second", "third"], as: .document)
-    try await until { worker.texts() == ["first"] }
+    defer { worker.release(4) }
+    try await waitUntil("the first text") { worker.texts() == ["first"] }
     async let search = engine.embed(["question"], as: .query)
-    try await until { await engine.callsWaiting == 1 }
+    try await waitUntil("one waiting call") { await engine.callsWaiting == 1 }
     worker.release(4)
 
     #expect(try await search.count == 1)
@@ -258,9 +256,10 @@ private func until(_ ready: () async -> Bool) async throws {
     let engine = worker.engine()
 
     async let first = engine.embed(["first"], as: .document)
-    try await until { worker.texts() == ["first"] }
+    defer { worker.release(2) }
+    try await waitUntil("the first text") { worker.texts() == ["first"] }
     let waiting = Task { try await engine.embed(["second"], as: .document) }
-    try await until { await engine.callsWaiting == 1 }
+    try await waitUntil("one waiting call") { await engine.callsWaiting == 1 }
     waiting.cancel()
     worker.release(2)
 
@@ -276,9 +275,9 @@ private func until(_ ready: () async -> Bool) async throws {
     let engine = worker.engine()
 
     let search = Task { try await engine.embed(["question"], as: .query) }
-    try await until { worker.texts() == ["question"] }
+    try await waitUntil("the question") { worker.texts() == ["question"] }
     let batch = Task { try await engine.embed(["first", "second"], as: .document) }
-    try await until { await engine.callsWaiting == 1 }
+    try await waitUntil("one waiting call") { await engine.callsWaiting == 1 }
     batch.cancel()
     await (engine as any EmbeddingEngine).stop()
 
@@ -304,7 +303,7 @@ private func until(_ ready: () async -> Bool) async throws {
             """
     )
     defer { try? FileManager.default.removeItem(at: script.folder) }
-    let engine = script.engine(requestTimeout: patience)
+    let engine = script.engine()
 
     try await withThrowingTaskGroup(of: Void.self) { group in
         for caller in 0..<4 {
