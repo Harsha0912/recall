@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -79,20 +80,25 @@ private func fill(_ database: RecallDatabase) throws {
         pageSize: 20
     ) {
         let done = DispatchSemaphore(value: 0)
+        let landed = VisualLocks(false)
         Thread.detachNewThread {
-            try? database.moments.insert(
-                Moment(
-                    timestamp: base.addingTimeInterval(7_200),
-                    appName: "Notes",
-                    bundleID: "com.apple.Notes",
-                    windowTitle: "saved meanwhile",
-                    text: "saved",
-                    source: .accessibility
+            defer { done.signal() }
+            do {
+                try database.moments.insert(
+                    Moment(
+                        timestamp: base.addingTimeInterval(7_200),
+                        appName: "Notes",
+                        bundleID: "com.apple.Notes",
+                        windowTitle: "saved meanwhile",
+                        text: "saved",
+                        source: .accessibility
+                    )
                 )
-            )
-            done.signal()
+                landed.update { $0 = true }
+            } catch {}
         }
-        if done.wait(timeout: .now() + 5) == .success { saved += 1 }
+        _ = done.wait(timeout: .now() + .seconds(longestWait))
+        if landed.value { saved += 1 }
     }
     #expect(saved == 3)
 }

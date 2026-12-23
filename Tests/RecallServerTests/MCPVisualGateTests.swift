@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallServer
@@ -582,8 +583,8 @@ struct MCPVisualGateTests {
         #expect(rig.settle(pending, .whole, on: connection, at: Date()) == .unconfirmed)
         #expect(rig.gate.revoke(submission: submission) == .unconfirmed)
         #expect(rig.gate.consume(pending.attempt, on: connection) == nil)
-        for _ in 0..<400 where !rig.statuses(of: pending.attempt).contains(.unconfirmed) {
-            try await Task.sleep(for: .milliseconds(5))
+        try await waitUntil("the missing report") {
+            rig.statuses(of: pending.attempt).contains(.unconfirmed)
         }
         let deadline = VisualEvent.changed(
             attempt: pending.attempt,
@@ -606,9 +607,7 @@ struct MCPVisualGateTests {
             rig.settle(pending, .nothing, on: connection, at: wall.addingTimeInterval(offset))
             settled.append(pending.attempt)
         }
-        for _ in 0..<400 where rig.events.value.count < 10 {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("10 events") { rig.events.value.count >= 10 }
         for attempt in settled {
             let kept = VisualEvent.changed(attempt: attempt, status: .failed, at: wall)
             #expect(rig.events.value.contains(kept))
@@ -624,8 +623,8 @@ struct MCPVisualGateTests {
         let claim = try #require(rig.gate.consume(pending.attempt, on: connection))
         #expect(rig.gate.commit(claim, on: connection, digests: claim.stills.map(\.sha256)))
 
-        for _ in 0..<400 where !rig.statuses(of: pending.attempt).contains(.unconfirmed) {
-            try await Task.sleep(for: .milliseconds(5))
+        try await waitUntil("the missing report") {
+            rig.statuses(of: pending.attempt).contains(.unconfirmed)
         }
 
         let path: [VisualAttemptStatus] = [.approved, .delivering, .sending, .unconfirmed]
@@ -648,9 +647,7 @@ struct MCPVisualGateTests {
         #expect(rig.gate.commit(claim, on: connection, digests: claim.stills.map(\.sha256)))
         let released = Date()
         rig.settle(second, .whole, on: connection, at: released)
-        for _ in 0..<400 where rig.events.value.count < 7 {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("7 events") { rig.events.value.count >= 7 }
         let shape = rig.events.value.map { event -> String in
             switch event {
             case .requested(let pending): "requested \(pending.attempt == first.attempt ? 1 : 2)"

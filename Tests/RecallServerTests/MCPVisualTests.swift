@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -159,7 +160,9 @@ struct MCPVisualTests {
         #expect(still["capturedAt"] as? String == fixture.at(2))
         #expect(still["offsetMs"] as? Int == 0)
         #expect(still["display"] as? Int == 1)
-        #expect(await fixture.user.eventually { $0.statuses.value[pending.attempt] == .delivered })
+        try await waitUntil("the delivery") {
+            fixture.user.statuses.value[pending.attempt] == .delivered
+        }
         #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
         #expect(!fixture.hasPlaintextMedia)
         for leak in [
@@ -216,6 +219,7 @@ struct MCPVisualTests {
         let fixture = try await VisualFixture.make(limits: limits)
         defer { fixture.remove() }
         let held = VisualLocks(true)
+        defer { held.update { $0 = false } }
         fixture.user.before.update {
             $0 = { _ in
                 while held.value { try? await Task.sleep(for: .milliseconds(5)) }
@@ -231,14 +235,13 @@ struct MCPVisualTests {
         #expect(waiting.note?["code"] == nil)
         #expect(request == fixture.user.requests.value.first?.attempt.uuidString)
         #expect(try await screenImage(stranger, ["request": request]).isUnavailable)
-        #expect(await fixture.user.eventually { $0.open.count == 1 })
+        try await waitUntil("one open review") { fixture.user.open.count == 1 }
 
         held.update { $0 = false }
         let attempt = try #require(UUID(uuidString: request))
-        for _ in 0..<2_000 where fixture.gate.status(attempt: attempt) != .approved {
-            try await Task.sleep(for: .milliseconds(5))
+        try await waitUntil("the approval") {
+            fixture.gate.status(attempt: attempt) == .approved
         }
-        try #require(fixture.gate.status(attempt: attempt) == .approved)
         #expect(try await screenImage(stranger, ["request": request]).isUnavailable)
         let fetches = await withTaskGroup(of: Int.self) { group in
             for _ in 0..<8 {
@@ -252,7 +255,7 @@ struct MCPVisualTests {
         }
         #expect(fetches.sorted() == [0, 0, 0, 0, 0, 0, 0, 1])
         #expect(try await screenImage(asking, ["request": request]).isUnavailable)
-        #expect(await fixture.user.eventually { $0.open.isEmpty })
+        try await waitUntil("every review to close") { fixture.user.open.isEmpty }
     }
 
     @Test func aConnectionThatAsksTooOftenReachesNoOne() async throws {
@@ -266,13 +269,15 @@ struct MCPVisualTests {
         for _ in 0..<allowed {
             #expect(try await screenImage(server, ["at": fixture.at(2)]).isUnavailable)
         }
-        #expect(await fixture.user.eventually { $0.requests.value.count == allowed })
+        try await waitUntil("every request") { fixture.user.requests.value.count == allowed }
         try fixture.approve(fixture.frames[1])
         let refused = try await screenImage(server, ["at": fixture.at(2)])
 
         #expect(refused.isUnavailable)
         #expect(refused.request == nil)
-        #expect(!(await fixture.user.eventually { $0.requests.value.count > allowed }))
+        #expect(
+            try await staysFalse(for: .seconds(2)) { fixture.user.requests.value.count > allowed }
+        )
         #expect(fixture.opens.value == 0)
         let other = try await completedScreenImage(try fixture.server(), ["at": fixture.at(2)])
         #expect(other.images.count == 1)
@@ -351,7 +356,10 @@ struct MCPVisualTests {
         async throws
     {
         let (fixture, held) = try await reviewFixture(delayed: delayed)
-        defer { fixture.remove() }
+        defer {
+            held?.update { $0 = false }
+            fixture.remove()
+        }
         let server = try fixture.server()
         try fixture.approve(fixture.frames[0], fixture.frames[1], fixture.frames[3])
         let span = ["since": fixture.at(0), "until": fixture.at(7)]
@@ -377,13 +385,16 @@ struct MCPVisualTests {
             ["since": fixture.at(0), "until": fixture.at(2)]
         )
         #expect(edge.stills.compactMap { $0["capturedAt"] as? String } == [fixture.at(0)])
-        #expect(await fixture.user.eventually { $0.open.isEmpty })
+        try await waitUntil("every review to close") { fixture.user.open.isEmpty }
     }
 
     @Test(arguments: [false, true])
     func aSequenceIsAllOrNothing(delayed: Bool) async throws {
         let (fixture, held) = try await reviewFixture(delayed: delayed)
-        defer { fixture.remove() }
+        defer {
+            held?.update { $0 = false }
+            fixture.remove()
+        }
         let server = try fixture.server()
         try fixture.approve(fixture.frames[0], fixture.frames[1])
         try fixture.approve(fixture.frames[3], as: .forge)
@@ -402,7 +413,10 @@ struct MCPVisualTests {
     @Test(arguments: [false, true])
     func onlyFramesThatPassEveryCheckTakeASampleSlot(delayed: Bool) async throws {
         let (fixture, held) = try await reviewFixture(delayed: delayed)
-        defer { fixture.remove() }
+        defer {
+            held?.update { $0 = false }
+            fixture.remove()
+        }
         let ids = fixture.frames.compactMap(\.id)
         try #require(ids.count == 4)
         let queries = fixture.queries()
@@ -539,7 +553,7 @@ struct MCPVisualTests {
             try fixture.approve(fixture.frames[1])
             let reply = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
             #expect(reply.isUnavailable, "\(rule)")
-            #expect(await fixture.user.eventually { $0.open.isEmpty }, "\(rule)")
+            try await waitUntil("every review to close: \(rule)") { fixture.user.open.isEmpty }
         }
         #expect(fixture.opens.value == 0)
 
@@ -649,7 +663,7 @@ struct MCPVisualTests {
                 )
             }.isUnavailable
         )
-        #expect(await user.eventually { $0.open.isEmpty })
+        try await waitUntil("every review to close") { user.open.isEmpty }
         #expect(!fixture.hasPlaintextMedia)
 
         let clean = try await VisualFixture.make()
@@ -738,7 +752,10 @@ struct MCPVisualTests {
     @Test(arguments: [false, true])
     func aSharedStillIsCountedByItsPictureSizeInTheActivityReceipt(delayed: Bool) async throws {
         let (fixture, held) = try await reviewFixture(delayed: delayed)
-        defer { fixture.remove() }
+        defer {
+            held?.update { $0 = false }
+            fixture.remove()
+        }
         try fixture.approve(fixture.frames[1])
         let channel = VisualChannel(gate: fixture.gate, connection: try fixture.connect())
         let server = MCPServer(
@@ -784,9 +801,7 @@ private func reviewFixture(
     fixture.user.held.update { $0 = held }
     fixture.user.before.update { hook in
         hook = { _ in
-            for _ in 0..<4_000 where held.value {
-                try? await Task.sleep(for: .milliseconds(5))
-            }
+            while held.value { try? await Task.sleep(for: .milliseconds(5)) }
         }
     }
     return (fixture, held)

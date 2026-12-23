@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -429,6 +430,6 @@ func theRemoteLinkSaysItsHistoryChanged(duringTheRequest: Bool) async throws {
     #expect(FileManager.default.fileExists(atPath: aside.path))
     #expect((reply.reply["error"] as? [String: Any])?["code"] as? Int == -32_603)
     #expect(MCPServer.releasedScreenAttempt(in: reply.raw) == nil)
-    #expect(await user.eventually { $0.statuses.value.values.contains(.failed) })
+    try await waitUntil("the failure") { user.statuses.value.values.contains(.failed) }
     #expect(!user.statuses.value.values.contains(.delivered))
 }

@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -305,7 +306,9 @@ extension RemoteMCPTests {
         let request = try #require(waiting.request)
         #expect(try await screenImage(other, ["request": request]).isUnavailable)
         held.update { $0 = false }
-        #expect(await fixture.user.eventually { $0.statuses.value.values.contains(.approved) })
+        try await waitUntil("the approval") {
+            fixture.user.statuses.value.values.contains(.approved)
+        }
         #expect(try await screenImage(other, ["request": request]).isUnavailable)
         #expect(try await screenImage(asking, ["request": request]).images.count == 1)
         #expect(try await screenImage(asking, ["request": request]).isUnavailable)

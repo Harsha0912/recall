@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -128,9 +129,8 @@ private final class RetryGate: @unchecked Sendable {
 
     await holder.stop()
     gate.open()
-    let deadline = Date().addingTimeInterval(30)
-    while await !server.statusLine().hasPrefix("listening"), Date() < deadline {
-        try await Task.sleep(for: .milliseconds(10))
+    try await waitUntil("the server to listen") {
+        await server.statusLine().hasPrefix("listening")
     }
 
     #expect(await server.statusLine() == "listening on 127.0.0.1:\(port)")
@@ -248,6 +248,7 @@ private func takenPort() async throws -> (holder: LocalServer, port: Int, folder
     binding.open()
     try await older.value
     try await newer.value
+    try await waitUntil("the retry") { retries.waits >= 1 }
     try await Task.sleep(for: .milliseconds(100))
 
     #expect(await server.statusLine().hasSuffix("trying again in 2 s"))
@@ -290,16 +291,15 @@ private func takenPort() async throws -> (holder: LocalServer, port: Int, folder
 }
 
 private func turnOnOnceThePortIsFree(_ server: LocalServer) async throws {
-    for _ in 0..<50 {
+    try await waitUntil("the port to be free") {
         do {
             try await server.setEnabled(true)
-            return
+            return true
         } catch is ServerStartError {
             try await server.setEnabled(false)
-            try await Task.sleep(for: .milliseconds(100))
+            return false
         }
     }
-    try await server.setEnabled(true)
 }
 
 @Test func discardingBuffersOrStoppingTheServerDeletesTheIdleDecryptedSegment() async throws {

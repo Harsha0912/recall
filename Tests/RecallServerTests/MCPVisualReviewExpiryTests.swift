@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallServer
@@ -26,12 +27,15 @@ private final class HeldSleeps: @unchecked Sendable {
         return waiting != nil
     }
 
-    func until(_ duration: Duration, count wanted: Int) async -> Bool {
-        for _ in 0..<500 {
-            if count(duration) >= wanted { return true }
-            try? await Task.sleep(for: .milliseconds(5))
+    func until(
+        _ duration: Duration,
+        count wanted: Int,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) async throws {
+        try await waitUntil("\(wanted) timers of \(duration)", file: file, line: line) {
+            count(duration) >= wanted
         }
-        return false
     }
 }
 
@@ -94,14 +98,6 @@ private struct ExpiryRig {
         }
     }
 
-    func eventually(_ wanted: () -> Bool) async -> Bool {
-        for _ in 0..<500 {
-            if wanted() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return false
-    }
-
     func quietly() async {
         try? await Task.sleep(for: .milliseconds(100))
     }
@@ -113,12 +109,14 @@ struct MCPVisualReviewExpiryTests {
         let start = rig.clock.value
         let connection = try rig.connect()
         let first = try rig.ask(on: connection)
-        #expect(await rig.sleeps.until(rig.reviewWake, count: 1))
+        try await rig.sleeps.until(rig.reviewWake, count: 1)
 
         rig.advance(to: .seconds(50), from: start)
         let second = try rig.ask(on: connection)
-        #expect(await rig.sleeps.until(rig.reviewWake, count: 2))
-        #expect(await rig.eventually { rig.statuses(first.attempt) == [.cancelled] })
+        try await rig.sleeps.until(rig.reviewWake, count: 2)
+        try await waitUntil("the review to end") {
+            rig.statuses(first.attempt) == [.cancelled]
+        }
 
         rig.advance(to: rig.reviewWake, from: start)
         #expect(rig.sleeps.release(rig.reviewWake))
@@ -128,7 +126,9 @@ struct MCPVisualReviewExpiryTests {
 
         rig.advance(to: .seconds(50) + rig.reviewWake, from: start)
         #expect(rig.sleeps.release(rig.reviewWake))
-        #expect(await rig.eventually { rig.statuses(second.attempt) == [.expired] })
+        try await waitUntil("the review to end") {
+            rig.statuses(second.attempt) == [.expired]
+        }
         #expect(rig.gate.awaitingReview.isEmpty)
         #expect(rig.gate.outcomes[connection.recipient.session]?.status == .expired)
     }
@@ -154,10 +154,12 @@ struct MCPVisualReviewExpiryTests {
             Issue.record("not recorded")
             return
         }
-        #expect(await rig.sleeps.until(rig.fetchWake, count: 1))
+        try await rig.sleeps.until(rig.fetchWake, count: 1)
         rig.advance(to: rig.fetchWake, from: start)
         #expect(rig.sleeps.release(rig.fetchWake))
-        #expect(await rig.eventually { rig.statuses(pending.attempt) == [.approved, .expired] })
+        try await waitUntil("the review to end") {
+            rig.statuses(pending.attempt) == [.approved, .expired]
+        }
         #expect(!rig.statuses(pending.attempt).contains(.sending))
         #expect(!rig.statuses(pending.attempt).contains(.delivered))
     }
@@ -170,7 +172,7 @@ struct MCPVisualReviewExpiryTests {
         let leaving = try rig.connect()
         let dropped = try rig.ask(on: leaving)
         rig.gate.disconnect(leaving)
-        #expect(await rig.sleeps.until(rig.reviewWake, count: 2))
+        try await rig.sleeps.until(rig.reviewWake, count: 2)
         await rig.quietly()
         let before = rig.events.value.count
         rig.advance(to: rig.reviewWake, from: start)
@@ -189,10 +191,10 @@ struct MCPVisualReviewExpiryTests {
         rig.trust.access.update { $0 = .full(UUID()) }
         #expect(rig.gate.issueCheck("123456", on: connection) == .issued)
         let cardWake = rig.limits.check + .milliseconds(500)
-        #expect(await rig.sleeps.until(cardWake, count: 1))
+        try await rig.sleeps.until(cardWake, count: 1)
         rig.trust.access.update { $0 = .review }
         let review = try rig.ask(on: connection)
-        #expect(await rig.sleeps.until(rig.reviewWake, count: 1))
+        try await rig.sleeps.until(rig.reviewWake, count: 1)
 
         rig.advance(to: cardWake, from: start)
         #expect(rig.sleeps.release(cardWake))
@@ -205,6 +207,8 @@ struct MCPVisualReviewExpiryTests {
 
         rig.advance(to: rig.reviewWake, from: start)
         #expect(rig.sleeps.release(rig.reviewWake))
-        #expect(await rig.eventually { rig.statuses(review.attempt) == [.expired] })
+        try await waitUntil("the review to end") {
+            rig.statuses(review.attempt) == [.expired]
+        }
     }
 }

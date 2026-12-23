@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -37,14 +38,6 @@ private final class Gate: @unchecked Sendable {
         }
         waiting?.resume()
     }
-}
-
-private func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<200 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
 }
 
 @Test func holdsCountUntilEachEndsOnce() {
@@ -106,16 +99,22 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
 @Test func aRequestIsBusyUntilItsReplyIsSent() async throws {
     let activity = RequestActivity()
     let gate = Gate()
-    let server = HTTPListener(activity: activity) { _ in
+    let server = HTTPListener(
+        timeouts: HTTPTimeouts(read: 300, handler: 300),
+        activity: activity
+    ) { _ in
         await gate.wait()
         return .json(["ok": true])
     }
     let port = try await server.start(port: 0)
-    defer { server.stop() }
+    defer {
+        gate.open()
+        server.stop()
+    }
     #expect(!server.hasActiveRequests)
 
     let reply = Task { try await RawHTTP.send(request, port: port) }
-    #expect(await eventually { gate.hasEntered })
+    try await waitUntil("the request to arrive") { gate.hasEntered }
     #expect(server.hasActiveRequests)
     try await Task.sleep(for: .milliseconds(50))
     #expect(server.hasActiveRequests)
@@ -124,14 +123,14 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
     let response = try await reply.value
 
     #expect(response.hasPrefix("HTTP/1.1 200"))
-    #expect(await eventually { !server.hasActiveRequests })
+    try await waitUntil("the server to be idle") { !server.hasActiveRequests }
 }
 
 @Test func aRequestCutOffByItsBudgetStopsCounting() async throws {
     let activity = RequestActivity()
     let gate = Gate()
     let server = HTTPListener(
-        timeouts: HTTPTimeouts(read: 5, handler: 0.2),
+        timeouts: HTTPTimeouts(read: 300, handler: 0.2),
         activity: activity
     ) { _ in
         await gate.wait()
@@ -146,19 +145,22 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
     let response = try await RawHTTP.send(request, port: port)
 
     #expect(response.hasPrefix("HTTP/1.1 503"))
-    #expect(await eventually { !activity.isBusy })
+    try await waitUntil("the server to be idle") { !activity.isBusy }
 }
 
 @Test func aBadRequestIsNeverBusy() async throws {
     let activity = RequestActivity()
-    let server = HTTPListener(activity: activity) { _ in .json(["ok": true]) }
+    let server = HTTPListener(
+        timeouts: HTTPTimeouts(read: 300, handler: 300),
+        activity: activity
+    ) { _ in .json(["ok": true]) }
     let port = try await server.start(port: 0)
     defer { server.stop() }
 
     let response = try await RawHTTP.send("NONSENSE\r\n\r\n", port: port)
 
     #expect(response.hasPrefix("HTTP/1.1 400"))
-    #expect(await eventually { !activity.isBusy })
+    try await waitUntil("the server to be idle") { !activity.isBusy }
 }
 
 @Test func aLocalServerWithNothingInFlightIsIdle() async throws {

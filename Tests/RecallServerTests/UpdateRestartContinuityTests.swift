@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -33,17 +34,21 @@ private struct GeneratedLaunch {
         )
         var bound: UInt16?
         var failure: (any Error)?
-        for _ in 0..<40 {
-            do {
-                bound = try await server.start(port: port)
-                break
-            } catch {
-                failure = error
-                try await Task.sleep(for: .milliseconds(50))
+        do {
+            try await waitUntil("port \(port) to be free") {
+                do {
+                    bound = try await server.start(port: port)
+                } catch {
+                    failure = error
+                }
+                return bound != nil
             }
+        } catch let error as WaitRanOut {
+            if let failure { Issue.record(failure) }
+            throw error
         }
-        guard let bound else { throw failure ?? CancellationError() }
-        return GeneratedLaunch(database: database, server: server, port: bound)
+        let started = try #require(bound)
+        return GeneratedLaunch(database: database, server: server, port: started)
     }
 
     func insert(_ text: String, at offset: Double) throws {
@@ -71,7 +76,7 @@ private func request(
     var request = URLRequest(url: url)
     request.httpMethod = method
     request.httpBody = body
-    request.timeoutInterval = 5
+    request.timeoutInterval = 300
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0

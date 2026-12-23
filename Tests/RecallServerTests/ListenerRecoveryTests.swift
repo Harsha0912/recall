@@ -2,6 +2,7 @@ import Foundation
 import Network
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -45,9 +46,7 @@ private actor Waits {
     }
 
     func releaseNext() async throws {
-        let deadline = Date().addingTimeInterval(30)
-        while held.isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(!held.isEmpty)
+        try await waitUntil("the next retry") { !held.isEmpty }
         release()
     }
 }
@@ -78,10 +77,7 @@ private struct Stage {
     }
 
     func status(startsWith start: String) async throws -> String {
-        let deadline = Date().addingTimeInterval(30)
-        while await !server.statusLine().hasPrefix(start), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil(start) { await server.statusLine().hasPrefix(start) }
         return await server.statusLine()
     }
 
@@ -96,12 +92,11 @@ private struct Stage {
     }
 
     func reopened() async throws {
-        let deadline = Date().addingTimeInterval(30)
-        while await !server.statusLine().hasPrefix("listening on "), Date() < deadline {
+        try await waitUntil("the server to listen again") {
+            if await server.statusLine().hasPrefix("listening on ") { return true }
             await waits.release()
-            try await Task.sleep(for: .milliseconds(10))
+            return false
         }
-        #expect(await server.statusLine().hasPrefix("listening on "))
     }
 
     func end() async {

@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -32,10 +33,7 @@ import Testing
     let report = try deleter.delete(from: start - 1, to: .distantFuture)
 
     #expect(report.records.videoSegments.count == 1)
-    let deadline = ContinuousClock.now + .seconds(10)
-    while !copies().isEmpty, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil("the copies to go") { copies().isEmpty }
     #expect(copies().isEmpty)
     #expect(try await test.fetch("/v1/frame?id=\(frame)", token: test.token).status == 404)
     #expect(copies().isEmpty)

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -150,7 +151,7 @@ struct MCPVisualCoverageTests {
         #expect(reply.images == [shown.image])
         let request = try #require(reply.request)
         #expect(try await screenImage(shared.server, ["request": request]).isUnavailable)
-        #expect(await shared.user.eventually { $0.open.isEmpty })
+        try await waitUntil("every review to close") { shared.user.open.isEmpty }
     }
 
     @Test func onlyAPageMarkedAsTheCaptureFilterProvesAStill() async throws {
@@ -178,7 +179,9 @@ struct MCPVisualCoverageTests {
                 #expect(reply.request == nil)
                 #expect(reply.isUnavailable, "\(attribution)")
             }
-            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(attribution)")
+            try await waitUntil("every review to close: \(attribution)") {
+                sharing.user.open.isEmpty
+            }
             #expect(!fixture.hasPlaintextMedia, "\(attribution)")
         }
     }
@@ -304,11 +307,10 @@ struct MCPVisualCoverageTests {
             limits.wait = .milliseconds(200)
             let sharing = try CoveredSharing(fixture, limits: limits)
             let go = VisualLocks(false)
+            defer { go.update { $0 = true } }
             sharing.user.before.update { hook in
                 hook = { _ in
-                    for _ in 0..<2_000 where !go.value {
-                        try? await Task.sleep(for: .milliseconds(5))
-                    }
+                    while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
                 }
             }
             let frame = fixture.frames[1]
@@ -319,7 +321,9 @@ struct MCPVisualCoverageTests {
             #expect(asked.isAwaiting, "\(label)")
             let request = try #require(asked.request)
             go.update { $0 = true }
-            #expect(await sharing.user.eventually { $0.statuses.value.values.contains(.approved) })
+            try await waitUntil("the approval") {
+                sharing.user.statuses.value.values.contains(.approved)
+            }
             let shown = try await fixture.queries()
                 .visualPreview(frameID: try #require(frame.id), origin: VisualCoverageOrigin())
                 .get()
@@ -332,7 +336,7 @@ struct MCPVisualCoverageTests {
             } else {
                 #expect(reply.isUnavailable, "\(label)")
             }
-            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(label)")
+            try await waitUntil("every review to close: \(label)") { sharing.user.open.isEmpty }
             #expect(!fixture.hasPlaintextMedia, "\(label)")
         }
     }
@@ -375,7 +379,7 @@ struct MCPVisualCoverageTests {
             } else {
                 #expect(reply.isUnavailable, "\(label)")
             }
-            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(label)")
+            try await waitUntil("every review to close: \(label)") { sharing.user.open.isEmpty }
             #expect(!fixture.hasPlaintextMedia, "\(label)")
         }
     }
@@ -407,7 +411,9 @@ struct MCPVisualCoverageTests {
                 "\(beforeReading)"
             )
             #expect(reply.isUnavailable, "\(beforeReading)")
-            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(beforeReading)")
+            try await waitUntil("every review to close: \(beforeReading)") {
+                sharing.user.open.isEmpty
+            }
             #expect(!fixture.hasPlaintextMedia, "\(beforeReading)")
         }
     }

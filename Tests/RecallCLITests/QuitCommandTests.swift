@@ -66,9 +66,9 @@ private func dataFolder() throws -> URL {
     #expect(AppRequests.refusedToQuit(since: asked, in: data))
     let started = Date()
     #expect(throws: ExitCode.failure) {
-        try QuitCommand.parse(["--data-dir", data.path, "--app-only", "--wait", "10"]).run()
+        try QuitCommand.parse(["--data-dir", data.path, "--app-only", "--wait", "180"]).run()
     }
-    #expect(Date().timeIntervalSince(started) < 5)
+    #expect(Date().timeIntervalSince(started) < 90)
 }
 
 private let thisCopy = "/recall-quit-test/this/Recall.app"

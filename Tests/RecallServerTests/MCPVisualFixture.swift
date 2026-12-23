@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -73,10 +74,8 @@ final class VisualUser: @unchecked Sendable {
     let held = VisualLocks<VisualLocks<Bool>?>(nil)
     let withheld = VisualLocks<[Int64: VisualWithheld]>([:])
     private let resting = VisualLocks<Set<UUID>>([])
-    private let previewing = VisualLocks(0)
     private let stalled = VisualLocks(Duration.zero)
-    private static let longestStall = Duration.seconds(60)
-    private static let glance = Duration.milliseconds(5)
+    private static let longestStall = Duration.seconds(longestWait)
 
     init(queries: RecallQueries, origin: any VisualOrigin) {
         self.queries = queries
@@ -122,16 +121,6 @@ final class VisualUser: @unchecked Sendable {
         return resting.value.contains { gate.status(attempt: $0) == .awaiting }
     }
 
-    func eventually(_ condition: (VisualUser) -> Bool) async -> Bool {
-        var idle = 0
-        let glances = Int(Self.longestStall / Self.glance)
-        for _ in 0..<glances where idle < 400 && !condition(self) {
-            if previewing.value == 0 { idle += 1 }
-            try? await Task.sleep(for: Self.glance)
-        }
-        return condition(self)
-    }
-
     var open: [UUID] {
         statuses.value.filter { [.awaiting, .approved, .delivering].contains($0.value) }.map(\.key)
     }
@@ -140,10 +129,8 @@ final class VisualUser: @unchecked Sendable {
         resting.update { _ = $0.insert(pending.attempt) }
         await before.value?(pending)
         resting.update { _ = $0.remove(pending.attempt) }
-        previewing.update { $0 += 1 }
         defer {
             resting.update { _ = $0.insert(pending.attempt) }
-            previewing.update { $0 -= 1 }
             stalled.update { $0 = .zero }
         }
         guard let gate = gate.value else { return }

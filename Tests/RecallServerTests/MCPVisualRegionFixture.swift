@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -325,9 +326,7 @@ struct RegionBoard {
         func found() -> VisualPending? {
             asked.value.last { $0.attempt.uuidString == request }
         }
-        for _ in 0..<400 where found() == nil {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("the reviewer to be asked") { found() != nil }
         let pending = found()
         return try #require(pending)
     }

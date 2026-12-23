@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -106,15 +107,18 @@ struct VisualEndpointsTests {
         in fixture: VisualFixture,
         at location: SourceLocation = #_sourceLocation
     ) async throws {
-        var seen = false
-        for _ in 0..<15 where !seen {
-            seen = await fixture.user.eventually { $0.statuses.value[attempt] == status }
+        do {
+            try await waitUntil("the review to reach \(status)") {
+                fixture.user.statuses.value[attempt] == status
+            }
+        } catch let error as WaitRanOut {
+            let last = String(describing: fixture.user.statuses.value[attempt])
+            Issue.record(
+                "The review never reached \(status); it is \(last).",
+                sourceLocation: location
+            )
+            throw error
         }
-        try #require(
-            seen,
-            "The review never reached \(status); it is \(String(describing: fixture.user.statuses.value[attempt])).",
-            sourceLocation: location
-        )
     }
 
     func notice(
@@ -127,11 +131,13 @@ struct VisualEndpointsTests {
             "The reply named no request.",
             sourceLocation: location
         )
-        var seen = false
-        for _ in 0..<15 where !seen {
-            seen = await fixture.user.eventually {
-                $0.requests.value.contains { $0.attempt == attempt }
+        do {
+            try await waitUntil("the reviewer to be asked") {
+                fixture.user.requests.value.contains { $0.attempt == attempt }
             }
+        } catch let error as WaitRanOut {
+            Issue.record("The reviewer was never asked.", sourceLocation: location)
+            throw error
         }
         let matching = fixture.user.requests.value.filter { $0.attempt == attempt }
         try #require(
@@ -147,9 +153,16 @@ struct VisualEndpointsTests {
         by fixture: VisualFixture,
         at location: SourceLocation = #_sourceLocation
     ) async throws -> VisualApproveOutcome {
-        var seen = false
-        for _ in 0..<15 where !seen {
-            seen = await fixture.user.eventually { $0.outcomes.value.count >= count }
+        do {
+            try await waitUntil("\(count) decisions") {
+                fixture.user.outcomes.value.count >= count
+            }
+        } catch let error as WaitRanOut {
+            Issue.record(
+                "The reviewer recorded \(fixture.user.outcomes.value.count) of \(count) decisions.",
+                sourceLocation: location
+            )
+            throw error
         }
         let outcomes = fixture.user.outcomes.value
         try #require(

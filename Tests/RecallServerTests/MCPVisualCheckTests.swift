@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallServer
@@ -430,20 +431,13 @@ struct MCPVisualCheckTests {
         let connection = try gate.attest(
             VisualFixture.evidence(registration: registration, observedAt: now.value)
         ).get()
-        func waitForChange(after count: Int) async -> Bool {
-            for _ in 0..<200 {
-                if changes.value > count { return true }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            return false
-        }
 
         var before = changes.value
         #expect(gate.issueCheck("111111", on: connection) == .issued)
         #expect(changes.value == before + 1)
         before = changes.value
         now.update { $0 += limits.check }
-        #expect(await waitForChange(after: before))
+        try await waitUntil("the card to expire") { changes.value > before }
         guard case .expired = gate.checkResults[connection.recipient.session] else {
             Issue.record("not expired")
             return

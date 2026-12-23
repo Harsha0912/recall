@@ -13,7 +13,7 @@ private func listener(handlerSeconds: Double, timeouts: HTTPTimeouts) -> HTTPLis
 }
 
 @Test func aSlowHandlerIsNotCutOffByTheReadDeadline() async throws {
-    let server = listener(handlerSeconds: 1, timeouts: HTTPTimeouts(read: 0.2, handler: 30))
+    let server = listener(handlerSeconds: 3, timeouts: HTTPTimeouts(read: 2, handler: 3_600))
     let port = try await server.start(port: 0)
     defer { server.stop() }
 
@@ -23,7 +23,7 @@ private func listener(handlerSeconds: Double, timeouts: HTTPTimeouts) -> HTTPLis
 }
 
 @Test func aHandlerThatRunsPastItsBudgetGetsServiceUnavailable() async throws {
-    let server = listener(handlerSeconds: 4, timeouts: HTTPTimeouts(read: 0.2, handler: 0.5))
+    let server = listener(handlerSeconds: 3_600, timeouts: HTTPTimeouts(read: 300, handler: 0.5))
     let port = try await server.start(port: 0)
     defer { server.stop() }
 

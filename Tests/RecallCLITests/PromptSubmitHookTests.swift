@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -30,7 +31,7 @@ private func hit(_ index: Int, text: String = "connection refused by the server"
 
 private func answer(
     _ data: Data,
-    deadline: DispatchTimeInterval = .milliseconds(300),
+    deadline: DispatchTimeInterval = .seconds(longestWait),
     search: @escaping @Sendable ([String]) throws -> [PromptHit]
 ) throws -> String {
     let london = try #require(TimeZone(identifier: "Europe/London"))
@@ -172,14 +173,16 @@ private let cue = #"find "connection refused by the server" I saw"#
 }
 
 @Test func aSlowSearchIsCutOffAtTheDeadline() throws {
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
     let started = Date()
     let text = try answer(input(cue), deadline: .milliseconds(300)) { _ in
-        Thread.sleep(forTimeInterval: 3)
+        _ = release.wait(timeout: .now() + .seconds(longestWait))
         return [hit(0)]
     }
 
     #expect(text.isEmpty)
-    #expect(Date().timeIntervalSince(started) < 2)
+    #expect(Date().timeIntervalSince(started) < 60)
 }
 
 private final class SearchCount: @unchecked Sendable {

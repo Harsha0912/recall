@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -148,7 +149,7 @@ struct MCPVisualEvidenceTests {
             let reply = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
             #expect(reply.isUnavailable, "\(test.name)")
             #expect(fixture.opens.value == 0, "\(test.name)")
-            #expect(await fixture.user.eventually { $0.open.isEmpty }, "\(test.name)")
+            try await waitUntil("every review to close: \(test.name)") { fixture.user.open.isEmpty }
             #expect(!fixture.hasPlaintextMedia, "\(test.name)")
         }
     }
