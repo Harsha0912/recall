@@ -674,22 +674,35 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
 
 private let videoOff = ["Video isn’t being saved.", "Text in pictures isn’t read either."]
 private let someVideoLost = "Some video wasn’t saved."
+private let tryingAgain = "Recall is trying again by itself."
 private let ifThisStays = "If this stays, reopen Recall."
 private let reopenRecall = "Reopen Recall to fix it."
 
 @Test(arguments: [
     (
-        "stopped (the video encoder stopped answering, text in pictures isn't read either)",
-        videoOff + [reopenRecall]
+        "stopped (the video encoder stopped answering, text in pictures isn't read either), trying again in 40 s",
+        videoOff + [tryingAgain, ifThisStays]
     ),
     (
         "stopped (the video encoder took no more pictures, text in pictures isn't read either)",
+        videoOff + [tryingAgain, ifThisStays]
+    ),
+    (
+        "stopped (the video encoder stopped answering too often, reopen Recall, text in pictures isn't read either)",
         videoOff + [reopenRecall]
     ),
     ("not answering after 10 s", ["Video may not be saved right now.", ifThisStays]),
     (
         "recording, 4 frames kept, 0 segments saved, last failure: could not save video: the video encoder stopped answering",
-        [someVideoLost, ifThisStays]
+        [someVideoLost, tryingAgain, ifThisStays]
+    ),
+    (
+        "recording, 4 frames kept, 0 segments saved, last failure: could not encode a frame: the video encoder stopped answering too often, reopen Recall",
+        [someVideoLost, reopenRecall]
+    ),
+    (
+        "recording, 4 frames kept, 0 segments saved, last failure: could not save video: the video encoder stopped answering, recording again",
+        [someVideoLost, "Recall is recording again."]
     ),
 ])
 func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {

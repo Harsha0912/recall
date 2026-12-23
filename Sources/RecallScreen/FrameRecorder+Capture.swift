@@ -114,6 +114,7 @@ extension FrameRecorder {
     }
 
     func stopCapture(keepOpenSegments: Bool, unanswered: Bool = false) async {
+        let stoppedAt = now()
         if let capturingSince,
             restartTiming.ranHealthy(since: capturingSince, unanswered: unanswered)
         {
@@ -130,7 +131,7 @@ extension FrameRecorder {
         refusedPictures = [:]
         recentFrames?.forgetAll()
         if keepOpenSegments && !state.paused {
-            await saveOpenSegments(endingAt: now())
+            await saveOpenSegments(endingAt: stoppedAt)
         } else {
             discardOpenSegments()
         }

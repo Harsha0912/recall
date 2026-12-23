@@ -330,21 +330,24 @@ extension MenuState {
             let line = sourceLines.first(where: { $0.hasPrefix("Visual record: ") })
         else { return [] }
         let state = line.dropFirst("Visual record: ".count)
+        let ifThisStays = "If this stays, reopen Recall."
+        let advice =
+            state.contains("\(EncoderTrouble.tooManyStuck)")
+            ? ["Reopen Recall to fix it."]
+            : ["Recall is trying again by itself.", ifThisStays]
         let troubles = [EncoderTrouble.notAnswering, .notReady].map { "\($0)" }
         if troubles.contains(where: { state.hasPrefix("stopped (" + $0) }) {
-            return [
-                "Video isn’t being saved.",
-                "Text in pictures isn’t read either.",
-                "Reopen Recall to fix it.",
-            ]
+            return ["Video isn’t being saved.", "Text in pictures isn’t read either."] + advice
         }
         if state.hasPrefix("not answering") {
-            return ["Video may not be saved right now.", "If this stays, reopen Recall."]
+            return ["Video may not be saved right now.", ifThisStays]
         }
         guard state.contains(", last failure:"), troubles.contains(where: state.contains) else {
             return []
         }
-        return ["Some video wasn’t saved.", "If this stays, reopen Recall."]
+        return ["Some video wasn’t saved."]
+            + (state.contains("\(EncoderTrouble.recovered)")
+                ? ["Recall is recording again."] : advice)
     }
 
     var menuStatus: String {

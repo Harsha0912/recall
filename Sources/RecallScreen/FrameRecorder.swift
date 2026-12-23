@@ -209,6 +209,7 @@ public actor FrameRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         let changedAt = now()
+        if state.paused != self.state.paused { discardedUntil = .now }
         if state.paused && !self.state.paused {
             if videoGap.hold != nil {
                 bufferDiscards += 1

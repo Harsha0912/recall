@@ -154,7 +154,9 @@ extension FrameRecorder {
     }
 
     private func settleAndSave(_ segments: [OpenSegment]) async {
-        while segments.contains(where: { appending.contains(ObjectIdentifier($0)) }) {
+        while segments.contains(where: {
+            appending.contains(ObjectIdentifier($0)) && !$0.isCancelled
+        }) {
             try? await Task.sleep(for: .milliseconds(2))
             await Task.yield()
         }

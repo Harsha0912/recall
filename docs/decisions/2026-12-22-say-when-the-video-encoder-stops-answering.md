@@ -14,7 +14,7 @@ Text in pictures is part of it because reading that text uses the recorder's own
 
 ## What it doesn't do
 
-Video stays off until the encoder answers or Recall is reopened. Up to 5 minutes of the unfinished video on each display are lost then.
+It only says so. [Give up a video the encoder never finishes](2026-12-22-give-up-a-video-the-encoder-never-finishes.md) lets Recall record on by itself.
 
 ## Where to look
 
