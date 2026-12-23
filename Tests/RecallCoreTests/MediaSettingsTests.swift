@@ -3,8 +3,12 @@ import Testing
 
 @testable import RecallCore
 
+private let madeUpFolder = URL(fileURLWithPath: "/made-up-recall-folder")
+
 private func config(from json: String) throws -> RecallConfig {
-    try UserSettings.decode(from: Data(json.utf8)).applied(to: RecallConfig())
+    try UserSettings.decode(from: Data(json.utf8)).applied(
+        to: RecallConfig(dataDirectory: madeUpFolder)
+    )
 }
 
 @Test func tierDefaultsMatchThePlan() {
@@ -20,7 +24,7 @@ private func config(from json: String) throws -> RecallConfig {
 }
 
 @Test func noSettingsGiveTheTierDefaultsAndTextFor90Days() {
-    let config = RecallConfig()
+    let config = RecallConfig(dataDirectory: madeUpFolder)
 
     let light = RetentionPolicy.resolve(config: config, hardware: .light)
     #expect(

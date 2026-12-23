@@ -15,7 +15,7 @@ The page says why the code is there, and not to save it in Notes or a document o
 
 ## It only copies
 
-The backup removes nothing from this Mac, and storage limits work as without it. What leaves this Mac, by a person or by a limit, leaves Drive at the next run. It never turns on the older setting that moves old recordings to Drive ("Keep old video and audio on Google Drive"). That one isn't offered any more. Someone who already has it on still sees it, to turn it off, and turning it off keeps the Google sign-in while the full backup needs it.
+The backup removes nothing from this Mac, and storage limits work as without it, except for recordings from before a restore. What leaves this Mac, by a person or by a limit, leaves Drive at the next run. It never turns on the older setting that moves old recordings to Drive ("Keep old video and audio on Google Drive"). That one isn't offered any more. Someone who already has it on still sees it, to turn it off, and turning it off keeps the Google sign-in while the full backup needs it.
 
 Each Mac touches only its own files. Turning the backup off removes this Mac's backup with its recordings, and first ends a Google sign-in that is still open in the browser. The question before that warns about another Mac that hasn't copied its recordings yet. If recordings are on Drive and not on this Mac, Recall asks once more with their number, before it changes anything.
 

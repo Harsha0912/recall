@@ -64,7 +64,7 @@ package enum RestoreText {
 
     package static let olderArchiveText =
         "This Google account also has video and audio from the older setting that kept old "
-        + "recordings there. That setting doesn’t come back. Your time and space limits apply on "
+        + "recordings there. That setting doesn’t come back. Your time limits apply on "
         + "this Mac, and Recall can’t delete those copies from here. Settings → Storage says how."
 
     package static func olderArchive(in dataDirectory: URL) -> String? {

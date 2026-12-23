@@ -10,7 +10,7 @@ public enum BudgetShortfall: Equatable, Sendable {
     var sentence: String {
         switch self {
         case .textIsKept(let media):
-            "Video and audio older than 24 hours add up to only \(Bytes.text(media)), and the rest "
+            "Video and audio that can go add up to only \(Bytes.text(media)), and the rest "
                 + "is text, which is kept because storage.deleteOldTextWhenFull is off"
         case .newestDayIsKept(let older):
             "Everything older than 24 hours adds up to only \(Bytes.text(older)), and the last 24 "
@@ -196,6 +196,7 @@ public struct StorageBudget: Sendable {
     let budget: Int64
     let deletesOldText: Bool
     var lowSpace: LowSpaceLimit?
+    private let keptBefore: Date
 
     public init(
         database: RecallDatabase,
@@ -207,6 +208,7 @@ public struct StorageBudget: Sendable {
         self.mediaFolder = mediaFolder
         self.budget = budget
         self.deletesOldText = deletesOldText
+        keptBefore = RestoredBackup.keptForSpace(in: mediaFolder.dataDirectory)
     }
 
     public func plan(now: Date, sizes measured: StoreSizes? = nil) throws -> BudgetPlan {
@@ -219,8 +221,8 @@ public struct StorageBudget: Sendable {
     func plan(now: Date, sizes measured: StoreSizes?, leaving gone: Leaving) throws -> BudgetPlan {
         var sizes = try measured ?? measure(now: now)
         let goneHere = (
-            video: gone.video.filter { isOnThisMac($0.file) },
-            audio: gone.audio.filter { isOnThisMac($0.file) }
+            video: gone.video.filter { mayGo($0.file, from: $0.startedAt) },
+            audio: gone.audio.filter { mayGo($0.file, from: $0.startedAt) }
         )
         let goneLocalBytes = gone.localOnly.reduce(0) { $0 + $1.bytes }
         sizes.video = max(
@@ -243,13 +245,13 @@ public struct StorageBudget: Sendable {
         let goneLocal = Set(gone.localOnly.flatMap(\.files))
         let video = try database.video.segments(from: .distantPast, to: keepAfter)
             .filter { $0.endedAt <= keepAfter && !goneVideo.contains($0.id ?? -1) }
-            .filter { isOnThisMac($0.file) }
+            .filter { mayGo($0.file, from: $0.startedAt) }
         let local = try coverage.localOnly(endedBefore: keepAfter)
             .filter { !$0.files.contains(where: goneLocal.contains) }
         let visual = (video.map(Visual.segment) + local.map(Visual.localOnly))
             .sorted { $0.endedAt < $1.endedAt }
         let audio = try database.audioSegments.transcribedSegments(endedBy: keepAfter)
-            .filter { !goneAudio.contains($0.id ?? -1) && isOnThisMac($0.file) }
+            .filter { !goneAudio.contains($0.id ?? -1) && mayGo($0.file, from: $0.startedAt) }
         let excess = sizes.total - limit
         let visualBytes = visual.reduce(0) { $0 + $1.bytes }
         let mediaBytes = visualBytes + Self.bytes(audio)
@@ -380,8 +382,12 @@ public struct StorageBudget: Sendable {
         CoverageRetention(database: database, folder: mediaFolder)
     }
 
-    private func isOnThisMac(_ file: String) -> Bool {
-        guard let url = try? mediaFolder.url(for: file) else { return false }
+    private func mayGo(_ file: String, from start: Date) -> Bool {
+        start >= keptBefore && Self.isOnThisMac(file, in: mediaFolder)
+    }
+
+    private static func isOnThisMac(_ file: String, in folder: MediaFolder) -> Bool {
+        guard let url = try? folder.url(for: file) else { return false }
         return FileManager.default.fileExists(atPath: url.path)
     }
 
@@ -396,6 +402,7 @@ public struct StorageBudget: Sendable {
         let files = try earlier.files()
         sizes.audio = files.audioBytes
         sizes.video = files.videoBytes
+        try Self.leaveOutRestored(in: database, mediaFolder, from: &sizes)
         Self.leaveOutCopies(of: earlier, from: &sizes, now: now)
         return sizes
     }
@@ -430,8 +437,24 @@ public struct StorageBudget: Sendable {
             case .video: sizes.video = max(0, sizes.video - recording.bytes)
             }
         }
+        try leaveOutRestored(in: database, mediaFolder, from: &sizes)
         leaveOutCopies(of: earlier, from: &sizes, now: now)
         return sizes
+    }
+
+    private static func leaveOutRestored(
+        in database: RecallDatabase,
+        _ folder: MediaFolder,
+        from sizes: inout StoreSizes
+    ) throws {
+        let end = RestoredBackup.keptForSpace(in: folder.dataDirectory)
+        guard end > .distantPast else { return }
+        let video = try database.video.segments(from: .distantPast, to: end)
+            .filter { $0.startedAt < end && isOnThisMac($0.file, in: folder) }
+        let audio = try database.audioSegments.segments(from: .distantPast, to: end)
+            .filter { $0.startedAt < end && isOnThisMac($0.file, in: folder) }
+        sizes.video = max(0, sizes.video - bytes(video))
+        sizes.audio = max(0, sizes.audio - bytes(audio))
     }
 
     private func textCutoff(keepAfter: Date, leaving gone: Leaving) throws -> Date {
@@ -448,9 +471,9 @@ public struct StorageBudget: Sendable {
         let skipped = try RestoredBackup.neverSent(in: database)
             .union(gone.video.map(\.file) + gone.audio.map(\.file))
         let video = try database.video.segments(from: .distantPast, to: end)
-            .filter { !skipped.contains($0.file) && !isOnThisMac($0.file) }
+            .filter { !skipped.contains($0.file) && !mayGo($0.file, from: $0.startedAt) }
         let audio = try database.audioSegments.segments(from: .distantPast, to: end)
-            .filter { !skipped.contains($0.file) && !isOnThisMac($0.file) }
+            .filter { !skipped.contains($0.file) && !mayGo($0.file, from: $0.startedAt) }
         return (video.map(\.startedAt) + audio.map(\.startedAt)).min()
     }
 
