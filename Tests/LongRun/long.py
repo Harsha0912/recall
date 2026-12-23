@@ -196,11 +196,14 @@ class Watch(threading.Thread):
         while not self.ended:
             time.sleep(5)
             now = time.time()
-            self.tick(now - last)
+            try:
+                self.tick(now - last)
+                recall = self.recall
+                if recall and now - self.ten.began >= 600:
+                    self.row(recall.pid)
+            except Exception as error:
+                problems[f"the test's own measuring failed: {type(error).__name__}"] += 1
             last = now
-            recall = self.recall
-            if recall and now - self.ten.began >= 600:
-                self.row(recall.pid)
 
     def fresh_block(self):
         self.tick(0)
@@ -275,7 +278,11 @@ def step(*parts):
 
 
 def question():
-    shown = subprocess.run([HANDS, "windows"], capture_output=True, text=True, timeout=60).stdout
+    try:
+        shown = subprocess.run([HANDS, "windows"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        problems["could not look for questions from macOS"] += 1
+        return False
     asking = re.findall("UserNotificationCenter|UniversalAccessAuthWarn|SecurityAgent|CoreServicesUIAgent", shown)
     if asking:
         problems["macOS asked something: " + asking[0]] += 1
@@ -345,6 +352,32 @@ def drive(kind, length):
     spans.append((began, time.time(), kind))
 
 
+def revive(back):
+    old = watch.recall
+    if old is None:
+        return
+    say("  STUCK", back, "at", time.strftime("%H:%M:%S"), "process", old.poll())
+    if old.poll() is None:
+        try:
+            out = subprocess.run(["/usr/bin/sample", str(old.pid), "2", "-mayDie"], capture_output=True, text=True, timeout=60).stdout
+            say("  SAMPLE", " | ".join(re.sub(r"\s+", " ", line).strip()[:110] for line in out[out.find("Call graph"):].splitlines()[:40])[:1800])
+        except (OSError, subprocess.TimeoutExpired):
+            say("  SAMPLE failed")
+        old.kill()
+        time.sleep(2)
+    say("  RESTARTED BY THE TEST at", time.strftime("%H:%M:%S"), "so the later hours still count")
+    watch.recall = None
+    watch.recall = start_recall(False)
+
+
+def safely(name, task, *parts):
+    try:
+        return task(*parts)
+    except Exception as error:
+        problems[f"NOT TESTED, {name}: {type(error).__name__}"] += 1
+        say("NOT TESTED,", name, "|", type(error).__name__, str(error)[:150])
+
+
 def rest(kind, length):
     watch.present = False
     if kind == "idle":
@@ -352,23 +385,31 @@ def rest(kind, length):
     else:
         go, back = {"display": ("display-sleep", "display-wake"), "lock": ("lock", "unlock"), "sleep": ("sleep", "wake")}[kind]
         began = time.time()
-        say("  AWAY", kind, command("debug", "simulate", go))
+        gone = command("debug", "simulate", go)
+        say("  AWAY", kind, gone)
         time.sleep(max(0, min(90, length - 30) - (time.time() - began)))
-        say("  STATE", watch.status().get("state"), "away", (watch.status().get("lifecycle") or {}).get("away"))
+        state = watch.status()
+        away = (state.get("lifecycle") or {}).get("away")
+        left = gone.startswith("handled") and (state.get("state") != "recording" or bool(away))
+        say("  STATE", state.get("state"), "away", away)
+        if not left:
+            problems[f"NOT TESTED, {go} did not take effect"] += 1
         back_at = time.time()
         told = command("debug", "simulate", back)
         say("  BACK", kind, told)
-        heard = told.startswith("handled")
-        if not heard:
-            problems[f"NOT TESTED, {back} never reached Recall"] += 1
-        watch.present = True
+        unheard = "is not running" in told or "refused" in told.lower()
+        watch.present = left and not unheard
         while time.time() - back_at < 90 and not watch.recording():
             time.sleep(0.5)
-        took = time.time() - back_at
-        say("  RECORDING AGAIN", watch.recording(), "after", round(took, 1), "s")
-        if heard and not watch.recording():
-            problems[f"not recording 90 s after {kind}"] += 1
+        good = watch.recording()
+        say("  RECORDING AGAIN" if left else "  NOT TESTED, recording", good, "after", round(time.time() - back_at, 1), "s")
         watch.present = False
+        if not good:
+            if unheard:
+                problems[f"NOT TESTED, {back} never reached Recall"] += 1
+            else:
+                problems[f"not recording 90 s after {back}, app or test, check"] += 1
+            revive(back)
         time.sleep(max(0, length - (time.time() - began)))
     watch.present = True
 
@@ -534,6 +575,11 @@ def block(kind, length, cycle):
         for part in (0.4, 0.8) if watch.recall else ():
             threading.Timer(length * part, sound_line, (with_safari,)).start()
         drive("call", length)
+        if watch.recall:
+            try:
+                mode = mode and json.loads((data / "control.json").read_text()).get("callMode") is True
+            except (OSError, ValueError):
+                mode = False
         calls.append({"from": began, "to": time.time(), "safari": with_safari, "mode": mode, "measured": bool(watch.recall)})
         if arm != "steady" and watch.recall:
             say("  CALL MODE", command("call-mode", "off"))
@@ -551,8 +597,14 @@ def block(kind, length, cycle):
 def ask(path, **parameters):
     request = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}?" + urllib.parse.urlencode(parameters))
     request.add_header("Authorization", "Bearer " + (data / "server-token").read_text().strip())
-    with urllib.request.urlopen(request, timeout=60) as reply:
-        return reply.read()
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as reply:
+                return reply.read()
+        except (OSError, urllib.error.URLError) as error:
+            if attempt == 2 or getattr(error, "code", 503) not in (429, 500, 503):
+                raise
+            time.sleep(3)
 
 
 def stamp(moment):
@@ -656,6 +708,8 @@ def gaps(times):
                 by_kind[kind] += extra
                 worst.append((round(after - before), kind, round((before - started) / 60, 1)))
     moving = sum(e - b for b, e, k in spans if k in MOVING and b >= started)
+    if arm == "steady":
+        say("NOTHING KEPT in calls is not a loss here: with something hidden, the list leaves out pictures of apps it can't be sure of. See ROWS in call.")
     say("NOTHING KEPT seconds", round(total), "of", round(moving), "by kind", {k: round(v) for k, v in by_kind.items()}, "longest", sorted(worst, reverse=True)[:8])
 
 
@@ -669,7 +723,7 @@ def hear(since):
         return say("SPEECH nothing was played")
     for number, one in enumerate(call for call in calls if call["measured"] and call["from"] >= since):
         if not one["mode"]:
-            say("SPEECH call", number, "NOT TESTED, Call Mode was off")
+            say("SPEECH call", number, "NOT TESTED, Call Mode was off before or during it")
             continue
         entries = speech_between(one["from"] - 30, one["to"] + 60)
         if entries is None:
@@ -799,7 +853,7 @@ try:
         if asked:
             break
         if arm != "default" and cycle % 2 == 1 and cycle + 1 < cycles:
-            interim(looked, time.time() - 90)
+            safely("interim check", interim, looked, time.time() - 90)
             looked = time.time() - 90
             watch.fresh_block()
     if arm == "calls":
@@ -830,17 +884,17 @@ try:
         except (OSError, urllib.error.URLError):
             time.sleep(1)
     step("checking what was kept")
-    find_marks(started, ended, True)
-    times = open_pictures(started, ended, 900)
-    gaps(sorted(times + found))
-    hear(started)
-    score_tries()
-    compare()
+    safely("added CPU", compare)
+    safely("marks", find_marks, started, ended, True)
+    times = safely("pictures", open_pictures, started, ended, 900)
+    if times is not None:
+        safely("gaps", gaps, sorted(times + found))
+    safely("speech", hear, started)
+    safely("call cases", score_tries)
     if arm == "steady":
         say("ROWS", command("debug", "rows", "--from", stamp(started), "--to", stamp(ended)))
-        for number, (began, done, kind) in enumerate(span for span in spans if span[0] >= started):
-            if kind == "call":
-                say("ROWS in call", number, round(done - began), "s", command("debug", "rows", "--from", stamp(began), "--to", stamp(done)))
+        for number, (began, done, kind) in enumerate(span for span in spans if span[0] >= started and span[2] == "call"):
+            say("ROWS in call", number, round(done - began), "s", command("debug", "rows", "--from", stamp(began), "--to", stamp(done)))
     for line in watch.status().get("sources") or []:
         say("  LAST", line.replace("\n", " ")[:260])
     command("quit")
