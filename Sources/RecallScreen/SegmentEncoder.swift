@@ -56,6 +56,7 @@ final class SegmentEncoder {
             assetWriterInput: input,
             sourcePixelBufferAttributes: nil
         )
+        guard writer.canAdd(input) else { throw SegmentEncoderError.couldNotStart }
         writer.add(input)
         guard writer.startWriting() else {
             throw writer.error ?? SegmentEncoderError.couldNotStart
@@ -84,6 +85,9 @@ final class SegmentEncoder {
     func finish(at offset: TimeInterval) async throws -> Data {
         let end = Self.presentationTime(offset)
         guard end.isValid else { throw SegmentEncoderError.finishFailed }
+        guard writer.status == .writing else {
+            throw writer.error ?? SegmentEncoderError.finishFailed
+        }
         input.markAsFinished()
         writer.endSession(atSourceTime: max(end, lastOffset ?? .zero))
         await writer.finishWriting()
