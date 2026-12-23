@@ -94,6 +94,7 @@ extension FrameRecorder {
                 if capturing && videoGap.hold == nil && !isAway() { recentFrames?.keep(frame) }
             }
             counts.kept += 1
+            pictureKept()
             if keeper.steady { counts.countSteady(frame, changed: changed, after: previous) }
         } catch {
             lastFailure = "could not encode a frame: \(error)"
@@ -115,6 +116,9 @@ extension FrameRecorder {
             settlingEnds(displayID: frame.displayID, at: frame.capturedAt)
         }
         guard videoGap.hold == nil else { return false }
+        guard openSegments[frame.displayID] != nil || !hasTooManyStuck else {
+            throw EncoderTrouble.tooManyStuck
+        }
         let segment =
             try openSegments[frame.displayID]
             ?? OpenSegment(
@@ -215,6 +219,15 @@ extension FrameRecorder {
         } catch is CancellationError {
             segment.releasePending()
             return
+        } catch EncoderTrouble.notAnswering {
+            guard closingDiscards == discardsBefore else {
+                segment.cancel()
+                return
+            }
+            giveUp(segment, endingAt: end)
+            let afterwards = hasTooManyStuck ? EncoderTrouble.tooManyStuck : .recovered
+            let trouble = holdsQueue ? EncoderTrouble.notAnswering : afterwards
+            lastFailure = "could not save video: \(trouble)"
         } catch {
             segment.releasePending()
             lastFailure = "could not save video: \(error)"
