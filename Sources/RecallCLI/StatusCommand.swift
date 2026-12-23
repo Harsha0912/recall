@@ -41,7 +41,7 @@ struct StatusCommand: ParsableCommand {
         var purgePending = false
         let database = try RecallDatabase.openExisting(in: directory, upgrade: .printing)
         if tables {
-            for line in try database?.tableLines() ?? ["No recordings yet."] {
+            for line in try database?.tableLines() ?? [MissingDatabase.line(in: directory)] {
                 print(line)
             }
             return
@@ -55,7 +55,8 @@ struct StatusCommand: ParsableCommand {
                 print("Resolve the old copy before updating Recall.")
             }
         } else {
-            print("Moments saved: none. No recordings yet.")
+            let missing = MissingDatabase(in: directory)
+            print("Moments saved: \(missing.moments). \(missing.line)")
         }
         let config = try ConfigFile.load(dataDirectory: directory)
         for line in BrowserDetection(config: config).statusLines() {

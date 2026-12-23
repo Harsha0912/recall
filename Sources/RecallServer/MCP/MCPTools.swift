@@ -8,7 +8,16 @@ struct MCPTools: Sendable {
     let dataFolder: String
 
     static func nothingRecorded(in folder: String) -> String {
-        "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
+        let directory = URL(fileURLWithPath: folder)
+        if (try? DatabaseUpgrade.hasBackupFiles(in: directory)) != false {
+            return "Recall found no main database in \(quoted(folder)), but copies of it may "
+                + "remain. Quit Recall and make a copy of the whole folder before opening it again, "
+                + "because Recall can start an empty database there. This server does not check "
+                + "again: start a new session once the database is back. If Recall.app records to "
+                + "another folder, set RECALL_DATA_DIR to that folder."
+        }
+        return
+            "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
             + "this server does not check again. Open Recall.app and let it record, then start a "
             + "new session so this server can read the history. If Recall.app records to another "
             + "folder, set RECALL_DATA_DIR to that folder."

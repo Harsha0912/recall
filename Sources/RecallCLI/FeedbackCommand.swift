@@ -59,7 +59,8 @@ struct FeedbackPreviewCommand: ParsableCommand {
         guard
             let database = try RecallDatabase.openExisting(in: directory)?.hiding(ShareFilter())
         else {
-            FileHandle.standardError.write(Data("No recordings yet. No preview made.\n".utf8))
+            let line = MissingDatabase.line(in: directory) + " No preview made.\n"
+            FileHandle.standardError.write(Data(line.utf8))
             throw ExitCode.failure
         }
         let store = RecordedFeedbackStore(database: database) {

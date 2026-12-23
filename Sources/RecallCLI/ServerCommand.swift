@@ -152,9 +152,9 @@ enum ServerSetup {
     static func queries(dataDirectory: URL) throws -> RecallQueries {
         let opened = try recordedQueries(dataDirectory: dataDirectory, hidingFromClaude: false)
         guard let queries = opened else {
+            let missing = MissingDatabase(in: dataDirectory)
             throw ValidationError(
-                "No recordings yet in \(dataDirectory.path). "
-                    + "Start Recall.app, or run `recall capture --once`, first."
+                "\(missing.line) Folder: \(dataDirectory.path). \(missing.advice)"
             )
         }
         return queries
