@@ -117,11 +117,11 @@ func aCallBesideAnUnreadableBrowserWindowWarnsFromStartToEnd() async throws {
         state.sourceLines = [line]
         #expect(
             words(MenuModel.entries(for: state))
-                == ["Recording", "App sound isn’t recorded", "Quit and reopen Safari"],
+                == ["Recording", "App sound isn’t recorded", "Quit Safari to record it"],
             "after \(second) seconds"
         )
         let settings = SettingsSection.diagnostics.entries(for: state)
-        #expect(words(settings).contains { $0.contains("quit the browser completely") })
+        #expect(words(settings).contains { $0.contains("browser completely and keep it closed") })
         #expect(
             !settings.contains {
                 if case .button(let button) = $0 { return button.action == .settings(.permissions) }

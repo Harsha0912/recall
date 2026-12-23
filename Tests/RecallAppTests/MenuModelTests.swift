@@ -544,23 +544,25 @@ func mutedSystemAudioKeepsTheBrowserAdvice(system: String, advises: Bool) {
     state.sourceLines = ["Audio: mic recording, system \(system)"]
     #expect(state.menuWarning?.title == "System Audio Limited…")
     let entries = SettingsSection.diagnostics.entries(for: state)
-    let advice = infoLines(entries).contains { $0.contains("quit the browser completely") }
+    let advice = infoLines(entries).contains {
+        $0.contains("browser completely and keep it closed")
+    }
     #expect(advice == advises)
     let sendsToPermissions = buttons(entries).contains { $0.action == .settings(.permissions) }
     #expect(sendsToPermissions == !advises)
 }
 
 @Test(arguments: [
-    ("a Safari window that could not be read", "Quit and reopen Safari"),
+    ("a Safari window that could not be read", "Quit Safari to record it"),
     (
         "a private window in Safari and a Safari window that could not be read",
-        "Quit and reopen Safari"
+        "Quit Safari to record it"
     ),
     ("a private window in Firefox", "Firefox has a private window"),
     ("a blocked site in Safari", "Safari has a blocked site open"),
     (
         "Google Chrome is playing and has a window that could not be read",
-        "Quit and reopen Google Chrome"
+        "Quit Google Chrome to record it"
     ),
     (
         "Google Chrome is playing and has a private window and a blocked site open",
@@ -568,7 +570,7 @@ func mutedSystemAudioKeepsTheBrowserAdvice(system: String, advises: Bool) {
     ),
     (
         "Google Chrome has a window that could not be read, and its sound process has not been seen",
-        "Quit and reopen Google Chrome"
+        "Quit Google Chrome to record it"
     ),
     (
         "Google Chrome has a private window and a blocked site open, and its sound process has not been seen",
