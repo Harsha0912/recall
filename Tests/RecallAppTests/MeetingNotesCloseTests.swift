@@ -26,8 +26,10 @@ private final class NotesStage {
     var allowed = true
     var finished = 0
 
-    init() throws {
+    init() async throws {
         _ = recordsExit
+        KeptMainLoop.keep()
+        while !KeptMainLoop.isKept { try await Task.sleep(for: .milliseconds(5)) }
         _ = NSApplication.shared
         fixture = try PanelSearchFixture()
         notes = MeetingNotesWindow(board: board, present: { $0.orderBack(nil) })
@@ -111,7 +113,7 @@ private let isVirtualMac: Bool = {
 )
 struct MeetingNotesCloseTests {
     @Test func anUntouchedDraftClosesWithoutAQuestion() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         try stage.fixture.audio(2)
         let (window, model) = try stage.open()
@@ -125,7 +127,7 @@ struct MeetingNotesCloseTests {
 
     @Test(arguments: ["title", "names", "notes"])
     func closingAsksBeforeLosingTypedText(field: String) async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         switch field {
@@ -147,7 +149,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func commandWClosesAndAsksLikeTheRedButton() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         model.draft.title = "Lantern review"
@@ -165,7 +167,7 @@ struct MeetingNotesCloseTests {
             if let field = view as? NSTextField, field.stringValue == text { return field }
             return view.subviews.lazy.compactMap { field($0, text) }.first
         }
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         model.draft.title = "Lantern review"
@@ -181,7 +183,7 @@ struct MeetingNotesCloseTests {
             if let text = view as? NSTextView, text.isEditable, !text.isFieldEditor { return text }
             return view.subviews.lazy.compactMap { notes($0) }.first
         }
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         let page = try #require(window.contentView)
@@ -203,7 +205,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func copyNotesKeepsTheTextThenCloses() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         model.draft.title = "Lantern review"
@@ -218,7 +220,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func discardClosesAndLeavesTheClipboardAlone() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         stage.board.clearContents()
         stage.board.setString("Something else", forType: .string)
@@ -235,7 +237,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func aCopiedDraftClosesOnlyWhileTheClipboardStillHoldsIt() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         model.editNotes("Order the ninety")
@@ -254,7 +256,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func lockingClearsTheDraftAndTheOpenQuestionAtOnce() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         model.draft.title = "Lantern review"
@@ -274,7 +276,7 @@ struct MeetingNotesCloseTests {
 
     @Test(arguments: [false, true])
     func lostAccessClearsTheDraftWithoutAnAnswer(asking: Bool) async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         model.editNotes("Order the ninety")
@@ -293,7 +295,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func anAnswerAfterAccessIsLostCopiesNothing() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         let (window, model) = try stage.open()
         model.editNotes("Order the ninety")
@@ -308,7 +310,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func updatesWaitOnlyForUncopiedEdits() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         #expect(!stage.notes.blocksUpdates)
         let (_, model) = try stage.open()
@@ -327,7 +329,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func aQuitFromOutsideIsRefusedAndNeverHappensLater() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         #expect(!stage.notes.refusesToQuit())
         let (window, model) = try stage.open()
@@ -354,7 +356,7 @@ struct MeetingNotesCloseTests {
     }
 
     @Test func quittingWaitsForAnAnswerAndCancelKeepsTheDraft() async throws {
-        let stage = try NotesStage()
+        let stage = try await NotesStage()
         defer { stage.clean() }
         stage.notes.askBeforeDiscarding { stage.finished += 1 }
         #expect(stage.finished == 1)
