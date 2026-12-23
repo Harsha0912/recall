@@ -15,6 +15,10 @@ private struct BudgetFixture {
 
     init() throws {
         database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        try FileManager.default.setAttributes(
+            [.creationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+            ofItemAtPath: folder.appendingPathComponent(RecallDatabase.fileName).path
+        )
     }
 
     func write(_ kind: MediaKind, at date: Date, fileExtension: String) throws -> String {

@@ -1,3 +1,5 @@
+import Foundation
+import RecallStorage
 import Testing
 
 @testable import RecallCLI
@@ -11,4 +13,25 @@ import Testing
             It cannot be undone. Run again with --yes to delete.
             """
     )
+}
+
+@Test func deletingFromAnEmptiedHistoryLeavesItsLastCopies() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-delete-emptied-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let keys = InMemoryKeyStore()
+    let file = folder.appendingPathComponent(RecallDatabase.fileName)
+    let copy = folder.appendingPathComponent("recall.db-backup-20270115-080000")
+    _ = try RecallDatabase.open(in: folder, keyStore: keys)
+    #expect(try DeleteCommand.open(in: folder, keyStore: keys) != nil)
+    try Data("the last good history".utf8).write(to: copy)
+    try FileHandle(forWritingTo: file).truncate(atOffset: 0)
+
+    #expect(throws: StorageError.historyMissing(path: file.path)) {
+        try DeleteCommand.open(in: folder, keyStore: keys)
+    }
+
+    #expect(try Data(contentsOf: file).isEmpty)
+    #expect(FileManager.default.fileExists(atPath: copy.path))
 }

@@ -15,6 +15,7 @@ private struct SweepFixture {
     init() throws {
         folder = try makeTemporaryFolder("media-sweep")
         database = try RecallDatabase.open(in: folder, keyStore: keyStore)
+        try HistoryStart.mark(database.fileURL, at: Date(timeIntervalSince1970: 1_600_000_000))
         files = try EncryptedFileStore(
             dataDirectory: folder,
             key: DatabaseKey.random(),

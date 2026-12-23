@@ -127,7 +127,7 @@ struct TimelineEvidence: Sendable {
         return present.has(source)
     }
 
-    private static func isSame(_ found: SearchItem.Source, as item: SearchItem.Source) -> Bool {
+    static func isSame(_ found: SearchItem.Source, as item: SearchItem.Source) -> Bool {
         switch (found, item) {
         case (.screen(let new), .screen(let old)): new.id == old.id
         case (.audio(let new), .audio(let old)): new.isSameSpeech(as: old)

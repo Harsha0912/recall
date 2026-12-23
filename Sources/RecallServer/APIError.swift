@@ -33,6 +33,12 @@ public struct APIError: Error, Equatable, Encodable, Sendable {
             + "Use the server token from `recall server token` to change anything."
     )
 
+    static let busy = APIError(
+        status: 503,
+        code: "busy",
+        message: "Recall took too long to answer. Try again shortly."
+    )
+
     private enum CodingKeys: String, CodingKey {
         case code, message
     }
