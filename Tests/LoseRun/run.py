@@ -39,6 +39,8 @@ class Home:
         self.name = name
         self.data = data or work / f"home{Home.count}-{name}" / "data"
         self.data.mkdir(parents=True, exist_ok=True)
+        self.side = work / f"side{Home.count}-{name}"
+        self.side.mkdir()
         self.service = like.service if like else f"losetest.{os.getpid()}.{Home.count}"
         self.process = None
         self.began = False if like is None else like.began
@@ -59,7 +61,7 @@ class Home:
         return found
 
     def start(self, app=NEW, fast=True, wait=45, wants="recording"):
-        log = open(self.data.parent / f"app-{int(time.time() * 10)}.log", "w")
+        log = open(self.side / f"app-{int(time.time() * 10)}.log", "w")
         self.process = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=self.env(fast), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         threading.Thread(target=self.process.wait, daemon=True).start()
         if not self.began:
@@ -98,7 +100,7 @@ class Home:
         return run(app / "Contents/MacOS/recall", *parts, env=self.env(), seconds=60)[1][:900]
 
     def list(self, files=False):
-        out = self.data.parent / f"list-{time.time()}.json"
+        out = self.side / f"list-{time.time()}.json"
         run(CHECK, "list", self.data, out, *(["files"] if files else []), env=self.env(), seconds=240)
         try:
             return json.loads(out.read_text())
@@ -573,10 +575,11 @@ def quits(times=10):
         home.start()
 
 
+extra = [full] if arm == "owner" else []
 PLANS = {
     "smoke": [quits],
     "a": [forced, quits, full],
-    "b": [power, restore, two],
+    "b": [power, restore, two] + extra,
     "c": [damage, update, long_video],
 }
 
@@ -584,6 +587,8 @@ say("PLAN", plan, "ARM", arm, run(HOUR, "access")[1])
 for part in PLANS[plan]:
     say(f"PART {part.__name__} at {int(time.time())}")
     began = time.time()
+    if part is full and arm == "owner" and plan == "a":
+        continue
     try:
         with Busy():
             part() if plan != "smoke" else part(2)
