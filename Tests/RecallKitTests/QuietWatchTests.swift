@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -176,9 +177,9 @@ func anHourOfOrdinaryQuietIsNotAStop(report: ScreenTextSource.Report) {
             #expect(lines == ["fine"])
             done.resume()
         }
-        let limit = ContinuousClock.now + .seconds(300)
-        while bench.watch.isWaiting, ContinuousClock.now < limit { usleep(5_000) }
-        #expect(!bench.watch.isWaiting, "the answer waited for the main thread")
+        #expect(throws: Never.self) {
+            try waitOnThisThread("the answer, without the main thread") { !bench.watch.isWaiting }
+        }
     }
 }
 
