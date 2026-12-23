@@ -5,8 +5,9 @@ final class AudioResampler: @unchecked Sendable {
     private let outputFormat: AVAudioFormat
     private let summedFormat: AVAudioFormat?
     private let converter: AVAudioConverter
+    let gain: Float
 
-    init(from inputFormat: AVAudioFormat) throws {
+    init(from inputFormat: AVAudioFormat, gain: Float = 1) throws {
         let summedFormat =
             Self.hasNumberedChannels(inputFormat)
             ? AVAudioFormat(standardFormatWithSampleRate: inputFormat.sampleRate, channels: 1) : nil
@@ -27,6 +28,7 @@ final class AudioResampler: @unchecked Sendable {
         self.outputFormat = outputFormat
         self.summedFormat = summedFormat
         self.converter = converter
+        self.gain = summedFormat == nil ? 1 : gain
     }
 
     private static func hasNumberedChannels(_ format: AVAudioFormat) -> Bool {
@@ -61,7 +63,8 @@ final class AudioResampler: @unchecked Sendable {
 
     private static func sum(
         _ buffer: AVAudioPCMBuffer,
-        as format: AVAudioFormat
+        as format: AVAudioFormat,
+        gain: Float
     ) -> AVAudioPCMBuffer? {
         guard let channels = buffer.floatChannelData,
             let summed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
@@ -73,7 +76,7 @@ final class AudioResampler: @unchecked Sendable {
             for channel in 0..<Int(buffer.format.channelCount) {
                 total += channels[channel][frame * buffer.stride]
             }
-            samples[frame] = max(-1, min(1, total))
+            samples[frame] = max(-1, min(1, total * gain))
         }
         return summed
     }
@@ -87,7 +90,7 @@ final class AudioResampler: @unchecked Sendable {
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
         guard buffer.frameLength > 0,
             let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity),
-            let input = summedFormat.map({ Self.sum(buffer, as: $0) }) ?? buffer
+            let input = summedFormat.map({ Self.sum(buffer, as: $0, gain: gain) }) ?? buffer
         else {
             return nil
         }
