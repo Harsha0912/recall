@@ -402,7 +402,7 @@ extension MenuState {
             return problem
         }
         if let quiet = shownQuietStop { return quiet.menuTitle }
-        if sourceFailure { return "Recording Limited" }
+        if sourceFailure || callSoundIsNotSaved { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
         case .upgrading(let progress): "Upgrading Database (\(progress.percent)%)"
