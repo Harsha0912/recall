@@ -55,7 +55,8 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
     }
 
     private func hold(_ notes: HeldMeetingNotes?) {
-        guard let notes, let opened, let window else { return }
+        let keepsNotes = false
+        guard keepsNotes, let notes, let opened, let window else { return }
         forgetFirstLook()
         held = Held(
             notes: notes,
