@@ -15,7 +15,7 @@ permissions:
 jobs:
   main-and-app:
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 45
     outputs:
       tree: ${{ steps.files.outputs.tree }}
       reused: ${{ steps.tested.outputs.run }}
@@ -57,7 +57,7 @@ jobs:
 
       - name: App tests
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: scripts/ci.sh app
 
       - name: Test MCP over stdio
@@ -67,7 +67,7 @@ jobs:
 
   quick-and-serial:
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 45
     outputs:
       tree: ${{ steps.files.outputs.tree }}
       reused: ${{ steps.tested.outputs.run }}
@@ -115,7 +115,7 @@ jobs:
 
       - name: One-at-a-time tests
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: scripts/ci.sh serial
 
       - name: Legacy frame tests

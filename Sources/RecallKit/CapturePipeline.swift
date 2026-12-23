@@ -6,7 +6,7 @@ import RecallStorage
 public final class CapturePipeline {
     private let store: MomentStore
     private let provider: any ScreenSnapshotProvider
-    private let exclusions: ExclusionList
+    private let list: LiveExclusions
     private let redactor: Redactor
     public let ocr: OCRFallback?
     public var readsPixels = true
@@ -16,6 +16,9 @@ public final class CapturePipeline {
     private var stampAtRead: SwitchStamp?
     private var answeredDiscards = 0
     private let shortestUpdateGap: TimeInterval
+    private let clock: () -> Date
+    private var lastReadAt: Date?
+    private var isRecallInFront = false
     private var heldBase: Moment?
     private var changeDetector = ChangeDetector()
     private var lastSaved: LastSaved?
@@ -33,23 +36,46 @@ public final class CapturePipeline {
     private typealias WindowSecrets = (window: Window, secrets: [Redactor.Secret])
 
     private typealias LastSaved = (
-        moment: Moment, snapshot: ScreenSnapshot, screen: String, onlyNewLines: Bool
+        moment: Moment, snapshot: ScreenSnapshot, screen: String, onlyNewLines: Bool,
+        earlierParts: [Moment]
     )
 
     public init(
         provider: any ScreenSnapshotProvider,
         store: MomentStore,
-        exclusions: ExclusionList,
+        live: LiveExclusions,
         redactor: Redactor = Redactor(),
         ocr: OCRFallback? = nil,
-        shortestUpdateGap: TimeInterval = 0
+        shortestUpdateGap: TimeInterval = 0,
+        clock: @escaping () -> Date = Date.init
     ) {
+        self.clock = clock
         self.provider = provider
         self.store = store
-        self.exclusions = exclusions
+        list = live
         self.redactor = redactor
         self.ocr = ocr
         self.shortestUpdateGap = shortestUpdateGap
+    }
+
+    public convenience init(
+        provider: any ScreenSnapshotProvider,
+        store: MomentStore,
+        exclusions: ExclusionList,
+        redactor: Redactor = Redactor(),
+        ocr: OCRFallback? = nil,
+        shortestUpdateGap: TimeInterval = 0,
+        clock: @escaping () -> Date = Date.init
+    ) {
+        self.init(
+            provider: provider,
+            store: store,
+            live: LiveExclusions(exclusions),
+            redactor: redactor,
+            ocr: ocr,
+            shortestUpdateGap: shortestUpdateGap,
+            clock: clock
+        )
     }
 
     private var mayKeepRead: Bool { maySave() && changes.stamp() == stampAtRead }
@@ -59,20 +85,57 @@ public final class CapturePipeline {
     @discardableResult
     public func captureOnce() throws -> CaptureOutcome {
         if isDiscarded { forgetLastSaved() }
+        if let last = lastSaved, (try? store.contains(id: last.moment.id)) == false {
+            resetMerge()
+        }
         stampAtRead = changes.stamp()
-        guard maySave() else { return .nothingOnScreen }
+        guard maySave() else {
+            stopLooking()
+            return .nothingOnScreen
+        }
+        lastReadAt = nil
+        isRecallInFront = false
+        let outcome: CaptureOutcome
         do {
-            return try readOnce()
+            outcome = try readOnce()
         } catch is CancellationError {
             pendingSecrets = nil
             ocr?.leaveWindow()
             provider.forgetLastRead()
+            if maySave() { couldNotSee() } else { stopLooking() }
             return .nothingOnScreen
+        } catch {
+            couldNotSee()
+            throw error
         }
+        let time = lastReadAt ?? clock()
+        switch outcome {
+        case .saved, .updated, .held, .unchanged:
+            if let last = lastSaved { store.frontPages.saw(last.moment.id, at: time) }
+        case .nothingOnScreen where !maySave():
+            stopLooking()
+        case .nothingOnScreen where !isRecallInFront:
+            store.frontPages.couldNotSee(at: time)
+        case .nothingOnScreen, .excluded:
+            store.frontPages.saw(nil, at: time)
+        }
+        return outcome
     }
 
     private func save(_ moment: Moment) throws {
         try store.saving(if: { mayKeepRead && !isDiscarded }) { try store.insert(moment) }
+    }
+
+    func stopLooking() {
+        store.frontPages.stoppedLooking(at: clock())
+    }
+
+    func couldNotSee() {
+        store.frontPages.couldNotSee(at: clock())
+    }
+
+    func expectReads(every interval: TimeInterval) {
+        store.frontPages.expectReads(every: interval)
     }
 
     private func readOnce() throws -> CaptureOutcome {
@@ -83,6 +146,10 @@ public final class CapturePipeline {
             try finishHeld()
             throw error
         }
+        lastReadAt = next?.capturedAt
+        isRecallInFront =
+            next.map { AccessibilityReader.isRecall(bundleID: $0.bundleID) }
+            ?? provider.isRecallInFront
         guard var snapshot = next, !AccessibilityReader.isRecall(bundleID: snapshot.bundleID) else {
             ocr?.leaveWindow()
             try finishHeld()
@@ -92,7 +159,7 @@ public final class CapturePipeline {
             bundleID: snapshot.bundleID,
             windowTitle: snapshot.windowTitle,
             url: snapshot.url,
-            exclusions: exclusions,
+            exclusions: list.current,
             isBrowser: snapshot.isBrowser
         ) {
             ocr?.leaveWindow()
@@ -183,7 +250,8 @@ public final class CapturePipeline {
                 from: snapshot,
                 fingerprint: fingerprint,
                 screen: moment.text,
-                onlyNewLines: last.onlyNewLines
+                onlyNewLines: last.onlyNewLines,
+                earlierParts: last.earlierParts
             )
             return hold ? .held : .updated(grown)
         }
@@ -197,7 +265,8 @@ public final class CapturePipeline {
             from: snapshot,
             fingerprint: fingerprint,
             screen: moment.text,
-            onlyNewLines: true
+            onlyNewLines: true,
+            earlierParts: notePart(rest, after: last, on: moment.text)
         )
         return .saved(rest)
     }
@@ -223,9 +292,21 @@ public final class CapturePipeline {
             from: snapshot,
             fingerprint: fingerprint,
             screen: moment.text,
-            onlyNewLines: !added.isEmpty || last.onlyNewLines
+            onlyNewLines: !added.isEmpty || last.onlyNewLines,
+            earlierParts: added.isEmpty
+                ? last.earlierParts : notePart(rest, after: last, on: moment.text)
         )
         return added.isEmpty ? .unchanged : .saved(rest)
+    }
+
+    private func notePart(_ part: Moment, after last: LastSaved, on screen: String) -> [Moment] {
+        let shown = MomentMerge.mostlyShown(last.earlierParts + [last.moment], on: screen)
+        store.frontPages.note(
+            part: part.id,
+            after: last.moment.id,
+            stillShown: shown.map(\.id)
+        )
+        return shown
     }
 
     private func withinGap(_ snapshot: ScreenSnapshot, since base: Moment) -> Bool {
@@ -295,12 +376,13 @@ public final class CapturePipeline {
         from snapshot: ScreenSnapshot,
         fingerprint: String,
         screen: String? = nil,
-        onlyNewLines: Bool
+        onlyNewLines: Bool,
+        earlierParts: [Moment] = []
     ) {
         lastSecrets = pendingSecrets
         pendingSecrets = nil
         changeDetector = ChangeDetector(lastFingerprint: fingerprint)
-        lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines)
+        lastSaved = (moment, snapshot, screen ?? moment.text, onlyNewLines, earlierParts)
     }
 
     private func carriedSecrets(in snapshot: ScreenSnapshot) -> [Redactor.Secret] {

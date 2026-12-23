@@ -30,6 +30,8 @@ final class ModelRetry: Sendable {
         state.withLock { $0.cancel() }
     }
 
+    var isWaitingForTheModel: Bool { state.withLock { $0.held } }
+
     func onReady(_ catchUp: @escaping @Sendable () -> Void) {
         state.withLock { $0.catchUp = catchUp }
     }

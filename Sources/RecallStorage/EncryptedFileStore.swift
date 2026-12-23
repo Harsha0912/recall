@@ -151,10 +151,10 @@ public struct EncryptedFileStore: Sendable {
             try output.synchronize()
             lock = fcntl(output.fileDescriptor, F_DUPFD_CLOEXEC, 0)
             try output.close()
-            guard renamex_np(partialURL.path, finalURL.path, UInt32(RENAME_EXCL)) == 0 else {
-                let code = errno
-                if code == EEXIST { throw CocoaError(.fileWriteFileExists) }
-                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            do {
+                try NewFile.place(partialURL, at: finalURL, in: folder.dataDirectory)
+            } catch let error as POSIXError where error.code == .EEXIST {
+                throw CocoaError(.fileWriteFileExists)
             }
             if let row, lock >= 0 {
                 UnsavedMedia.hold(row, descriptor: lock)

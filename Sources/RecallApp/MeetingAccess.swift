@@ -32,7 +32,13 @@ nonisolated struct MeetingAccess: Sendable {
 extension MeetingAccess {
     nonisolated init?(_ context: CaptureContext) {
         guard let hidden = try? TimelineLocalScreen.hidden(in: context) else { return nil }
-        self.init(exclusions: context.config.exclusions, hidden: hidden)
+        self.init(exclusions: context.exclusions.current, hidden: hidden)
+    }
+
+    nonisolated static func leavesOutSound(of app: MeetingApp, in exclusions: ExclusionList)
+        -> Bool
+    {
+        app == .meet && !exclusions.recordsPrivateWindows
     }
 
     nonisolated static func soundSource(of endpoint: MeetingEndpoint, in context: CaptureContext)
@@ -46,10 +52,10 @@ extension MeetingAccess {
         bundleID: String?,
         in context: CaptureContext
     ) -> String? {
-        guard let bundleID,
+        guard let bundleID, !leavesOutSound(of: endpoint.app, in: context.exclusions.current),
             SystemAudioExclusions.processIDs(
                 running: [(processID: endpoint.pid, bundleID: bundleID)],
-                silenced: context.config.exclusions.effectiveBundleIDs
+                silenced: context.exclusions.current.effectiveBundleIDs
             ).isEmpty
         else { return nil }
         if endpoint.app == .zoom, MeetingAccess(context)?.hearsZoom() != true { return nil }

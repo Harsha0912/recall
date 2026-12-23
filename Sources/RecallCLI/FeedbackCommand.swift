@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallCore
 import RecallKeychain
 import RecallKit
 import RecallStorage
@@ -55,7 +56,9 @@ struct FeedbackPreviewCommand: ParsableCommand {
 
     func run() throws {
         let directory = data.directory
-        guard let database = try RecallDatabase.openExisting(in: directory) else {
+        guard
+            let database = try RecallDatabase.openExisting(in: directory)?.hiding(ShareFilter())
+        else {
             FileHandle.standardError.write(Data("No recordings yet. No preview made.\n".utf8))
             throw ExitCode.failure
         }

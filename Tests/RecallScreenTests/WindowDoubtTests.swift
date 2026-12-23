@@ -22,7 +22,9 @@ private func lines(
     candidates: [FakeCandidate] = [],
     inTime: @escaping () -> Bool = { true }
 ) -> [String] {
-    survey(windows, candidates: candidates, inTime: inTime).unreadWindows.map(\.line)
+    survey(windows, candidates: candidates, inTime: inTime).unreadWindows.map {
+        $0.line(silencesEverything: false)
+    }
 }
 
 private func survey(
@@ -214,7 +216,7 @@ private func survey(
         let result = survey([window], candidates: [candidate])
         #expect(result.doubts == [.unreadWindow(app: "Google Chrome")])
         #expect(
-            result.unreadWindows.map(\.line) == [
+            result.unreadWindows.map { $0.line(silencesEverything: false) } == [
                 "Google Chrome: 1 window in doubt (on screen, minimized unknown, layer 0, "
                     + "normal size, Accessibility listed it but no single match was walked, "
                     + "\(reason))"

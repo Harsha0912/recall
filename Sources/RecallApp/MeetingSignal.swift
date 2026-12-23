@@ -44,7 +44,7 @@ nonisolated struct MeetingEndpoint: Equatable, Sendable {
 
     var bundleID: String? {
         if let known = app.bundleID { return known }
-        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.flatMap {
+        return CallApp.running(pid)?.bundleIdentifier.flatMap {
             MeetBrowser(rawValue: $0)?.rawValue
         }
     }

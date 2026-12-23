@@ -1,3 +1,5 @@
+import RecallCore
+
 struct StatusIconModel: Equatable {
     enum Glyph: String, CaseIterable {
         case starting
@@ -22,19 +24,22 @@ struct StatusIconModel: Equatable {
 
     init(state: MenuState) {
         let (shape, picture) = Self.picture(for: state)
-        let videoIsLost = state.control.videoIsUnknown
-        let glyph = shape == .recording && videoIsLost ? .needsPermission : shape
+        let lost = Self.lostChoices(state.control)
+        let choice =
+            state.control.videoIsUnknown && state.control.microphoneIsUnknown
+            ? "choices were" : "choice was"
+        let glyph = shape == .recording && lost != nil ? .needsPermission : shape
         let words =
             switch shape {
             case .paused where state.control.pauseIsUnsaved:
                 String(picture.dropLast())
                     + ", but the pause isn’t saved. A restart may not keep it."
-            case .paused where state.control.pauseIsUnknown && videoIsLost:
-                "Recall is paused and screen video is off because your saved choices were lost."
+            case .paused where state.control.pauseIsUnknown && lost != nil:
+                "Recall is paused and \(lost ?? "") because your saved choices were lost."
             case .paused where state.control.pauseIsUnknown:
                 "Recall is paused because your saved choice was lost."
-            case .recording where videoIsLost, .paused where videoIsLost:
-                picture + " Screen video is off because your saved choice was lost."
+            case .recording where lost != nil, .paused where lost != nil:
+                picture + " \((lost ?? "").capitalizedFirst) because your saved \(choice) lost."
             default: picture
             }
         let callMode = state.control.callMode && !state.isAsleep
@@ -44,6 +49,15 @@ struct StatusIconModel: Equatable {
             tooltip: callMode
                 ? words + " " + (state.systemAudioWarning ?? "Call mode is on.") : words
         )
+    }
+
+    private static func lostChoices(_ control: RecordingState) -> String? {
+        switch (control.videoIsUnknown, control.microphoneIsUnknown) {
+        case (false, false): nil
+        case (true, false): "screen video is off"
+        case (false, true): "the microphone is off"
+        case (true, true): "screen video and the microphone are off"
+        }
     }
 
     private static func picture(for state: MenuState) -> (Glyph, String) {
@@ -73,7 +87,7 @@ struct StatusIconModel: Equatable {
         case .upgrading(let progress):
             (.starting, "Recall is upgrading its database, \(progress.percent)% done.")
         case .error(let message):
-            (.error, "Recall stopped: \(message)")
+            (.error, "Recall stopped: \(state.plainError(message))")
         }
     }
 }

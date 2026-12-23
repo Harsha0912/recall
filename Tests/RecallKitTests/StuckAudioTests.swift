@@ -110,14 +110,14 @@ struct QuietHandler: AudioChunkHandler {
 }
 
 private actor WaitingHandler: AudioChunkHandler {
-    private var waiting: Set<AudioSegment.Identity> = []
+    private var waiting: [AudioSegment] = []
     var count: Int { waiting.count }
 
     func handle(_ chunk: AudioChunk) async throws {
-        if let identity = chunk.audioSegment?.identity { waiting.insert(identity) }
+        if let clip = chunk.audioSegment { waiting.append(clip) }
     }
 
-    func discardWaiting() async -> Set<AudioSegment.Identity> {
+    func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment] {
         defer { waiting = [] }
         return waiting
     }
@@ -129,6 +129,60 @@ private final class SteppedClock: Sendable {
     func advance(_ step: Duration) { offset.withLock { $0 += step } }
 }
 
+private actor PauseCount: CaptureSource {
+    nonisolated let name: String
+    private nonisolated let wrapped: AwayAwareSource
+    private nonisolated let pauses = OSAllocatedUnfairLock(initialState: 0)
+    private var holdsNext = false
+    private var held: CheckedContinuation<Void, Never>?
+
+    init(_ wrapped: AwayAwareSource) {
+        name = wrapped.name
+        self.wrapped = wrapped
+    }
+
+    nonisolated var handedOver: Int { pauses.withLock { $0 } }
+    var isHolding: Bool { held != nil }
+
+    func holdNextPause() { holdsNext = true }
+
+    func handOverThePause() {
+        held?.resume()
+        held = nil
+    }
+
+    func start() async throws { try await wrapped.start() }
+    func stop() async { await wrapped.stop() }
+    func apply(_ state: RecordingState) async { await wrapped.apply(state) }
+    func statusLine() async -> String { await wrapped.statusLine() }
+    func statusDetails() async -> [String] { await wrapped.statusDetails() }
+    func discardBuffered() async { await wrapped.discardBuffered() }
+    func mayStartAgain(_ state: RecordingState) async -> Bool { await wrapped.mayStartAgain(state) }
+
+    func saveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> Task<Void, Never>? {
+        await wrapped.saveBuffered(capturedIn: ranges)
+    }
+
+    func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool {
+        await wrapped.saveSpeechAtNextPause(heardBy: cutoff)
+    }
+
+    func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
+        await wrapped.askToSaveBuffered(capturedIn: ranges)
+    }
+
+    func apply(_ state: RecordingState, order: Int) async {
+        if state.paused {
+            if holdsNext {
+                holdsNext = false
+                await withCheckedContinuation { held = $0 }
+            }
+            pauses.withLock { $0 += 1 }
+        }
+        await wrapped.apply(state, order: order)
+    }
+}
+
 struct AudioRig {
     let control: RecordingControl
     let gate = AwayGate()
@@ -136,6 +190,7 @@ struct AudioRig {
     let recorder: AudioRecorder
     let database: RecallDatabase
     let source: AwayAwareSource
+    fileprivate let counted: PauseCount
 
     let other: GeneratedInput?
 
@@ -179,7 +234,10 @@ struct AudioRig {
             now: now
         )
         source = AwayAwareSource(wrapping: recorder, gate: gate)
+        counted = PauseCount(source)
     }
+
+    var pausesHandedOver: Int { counted.handedOver }
 
     func saved() throws -> Int {
         try database.audioSegments.segments(from: .distantPast, to: .distantFuture).count
@@ -190,7 +248,7 @@ struct AudioRig {
         limit: Duration = .seconds(1)
     ) -> LiveSources {
         LiveSources(
-            sources: [source] + others,
+            sources: [counted] + others,
             stopWait: { _ in try await Task.sleep(for: .milliseconds(500)) },
             answerWait: { _ in try await Task.sleep(for: limit) }
         )
@@ -255,7 +313,63 @@ struct AudioRig {
             #expect(try rig.saved() == 0)
         }
         #expect(rig.input.mostOpenAtOnce == 1)
-        #expect(rig.input.startCount <= (ending == .resumed ? 2 : 1))
+        let restarts = ending == .resumed ? rig.pausesHandedOver : 0
+        #expect(rig.input.startCount <= 1 + restarts)
+        #expect(rig.pausesHandedOver <= 20)
+        await live.stop()
+        await live.lateStopsFinished()
+        #expect(!rig.input.isOn)
+    }
+
+    @Test(arguments: [AudioStream.mic, .system])
+    func aPauseHandedOverAfterResumeRestartsTheRecorderAndLeavesItOn(
+        stream: AudioStream
+    ) async throws {
+        let rig = try AudioRig(stream, holdsStart: true)
+        let live = rig.live()
+        await live.start(control: rig.control)
+        try rig.control.update { $0.paused = true }
+        await live.follow(rig.control)
+        rig.input.release()
+        try await waitFor { rig.input.stopCount == 1 && !rig.input.isOn }
+        #expect(rig.input.stopCount == 1)
+
+        try rig.control.update { $0.paused = false }
+        await live.follow(rig.control)
+        try await waitFor { rig.input.isOn }
+        #expect(rig.input.startCount >= 2)
+
+        await rig.counted.holdNextPause()
+        let pausedFrom = Date(timeIntervalSince1970: 1_800_000_100)
+        try rig.control.update { $0.paused = true }
+        let paused = try rig.control.read()
+        rig.input.speak(seconds: 40, from: pausedFrom)
+        try rig.control.update { $0.paused = false }
+        await live.controlChanged(rig.control, seen: paused)
+        try await waitFor { await rig.counted.isHolding && rig.input.isOn }
+        try #require(await rig.counted.isHolding)
+        #expect(rig.input.isOn)
+        try await Task.sleep(for: .seconds(1))
+        let before = rig.input.startCount
+        await rig.counted.handOverThePause()
+        try await waitFor { rig.input.startCount > before && rig.input.isOn }
+        #expect(rig.input.startCount > before)
+        #expect(rig.input.isOn)
+
+        var from = Date(timeIntervalSince1970: 1_800_000_200)
+        try await waitFor {
+            rig.input.speak(seconds: 40, from: from)
+            from += 100
+            try await Task.sleep(for: .milliseconds(500))
+            return try rig.saved() > 0
+        }
+        #expect(rig.input.isOn)
+        let saved = try rig.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+        #expect(!saved.isEmpty)
+        #expect(saved.allSatisfy { $0.startedAt >= pausedFrom.addingTimeInterval(40) })
+        #expect(rig.input.mostOpenAtOnce == 1)
+        #expect(rig.input.startCount <= 1 + rig.pausesHandedOver)
+        #expect(rig.pausesHandedOver <= 20)
         await live.stop()
         await live.lateStopsFinished()
         #expect(!rig.input.isOn)

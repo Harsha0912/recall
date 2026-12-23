@@ -23,7 +23,9 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
     #expect(Set(icons.map(\.glyph)).count == icons.count)
     #expect(icons[1].glyph == .recording)
     #expect(icons[2].glyph == .paused)
-    #expect(icons[5].tooltip == "Recall stopped: disk full")
+    #expect(
+        icons[5].tooltip == "Recall stopped: something went wrong. Check Settings → Status."
+    )
 }
 
 @Test(arguments: [
@@ -75,12 +77,19 @@ func recordingIconAnnouncesLimitedCaptureUntilRecovery(line: String) {
         state.control = try JSONDecoder().decode(RecordingState.self, from: Data(saved.utf8))
         return state
     }
-    let off = "creen video is off because your saved choice"
+    let off = "creen video and the microphone are off because your saved choices were lost."
     var recording = try lost(#"{"paused": false}"#)
     #expect(recording.lostChoiceNotice != nil)
     #expect(StatusIconModel(state: recording).glyph == .needsPermission)
     #expect(StatusIconModel(state: recording).tooltip.hasPrefix("Recall is recording. S" + off))
     recording.control.visualRecordEnabled = false
+    #expect(recording.lostChoiceNotice != nil)
+    #expect(StatusIconModel(state: recording).glyph == .needsPermission)
+    #expect(
+        StatusIconModel(state: recording).tooltip
+            == "Recall is recording. The microphone is off because your saved choice was lost."
+    )
+    recording.control.microphoneEnabled = false
     #expect(recording.lostChoiceNotice == nil)
     #expect(StatusIconModel(state: recording).glyph == .recording)
     #expect(StatusIconModel(state: recording).tooltip == "Recall is recording.")
@@ -112,8 +121,11 @@ func recordingIconAnnouncesLimitedCaptureUntilRecovery(line: String) {
         from: Data(contentsOf: control.fileURL)
     )
     #expect(!saved.visualRecordEnabled && !saved.videoIsUnknown && !saved.paused)
-    #expect(controller.state.lostChoiceNotice == nil)
+    #expect(saved.microphoneIsUnknown && controller.state.lostChoiceNotice != nil)
     #expect(!offersIt())
+    try controller.perform(.keepMicrophoneOff)
+    #expect(controller.state.lostChoiceNotice == nil)
+    #expect(try !control.read().microphoneEnabled && !control.read().visualRecordEnabled)
 }
 
 @Test func callModeAddsAMarkAndSaysSo() {

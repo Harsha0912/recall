@@ -13,7 +13,7 @@ enum OnboardingChoice {
             .save(in: dataDirectory)
         do {
             try RecordingControl(dataDirectory: dataDirectory).update {
-                if before == nil, $0.videoIsUnknown { $0.visualRecordEnabled = true }
+                if before == nil, $0.isIncomplete { $0.useNewInstallDefaults() }
                 $0.paused = false
             }
         } catch {
@@ -48,8 +48,8 @@ enum OnboardingChoice {
             let state = try control.read()
             if !firstPauseSaved || state.pauseIsUnknown || state.pauseIsUnsaved {
                 let saved = try control.update { $0.paused = true }
-                if saved.videoIsUnknown {
-                    _ = try? control.update { $0.visualRecordEnabled = true }
+                if saved.isIncomplete {
+                    _ = try? control.update { $0.useNewInstallDefaults() }
                 }
             }
         }

@@ -86,6 +86,17 @@ import Testing
 }
 
 @MainActor @Test(arguments: MenuModel.deleteChoices)
+func theDeleteQuestionSaysEarlierPartsOfALongWindowGoToo(minutes: Int) throws {
+    let text = DeleteDialogs.confirmationAlert(minutes: minutes).informativeText
+    let page = try #require(text.range(of: "tell whether it was open, it keeps the page"))
+    let parts = try #require(text.range(of: "A long chat or Terminal window is saved in parts."))
+    #expect(page.upperBound < parts.lowerBound)
+    #expect(text.contains("its last part from before that time and the part before it go too"))
+    #expect(text.contains("still mostly in the window, even if they were saved long before."))
+    #expect(text.contains("Recall knows this only for parts saved since it last started."))
+}
+
+@MainActor @Test(arguments: MenuModel.deleteChoices)
 func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     let alert = DeleteDialogs.confirmationAlert(minutes: minutes)
     let text = alert.informativeText
@@ -94,4 +105,30 @@ func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     #expect(note.upperBound < end.lowerBound)
     #expect(text.contains("copies of your history it made on this Mac before an upgrade"))
     #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
+}
+
+@MainActor private final class Answers {
+    var takes: [Bool] = []
+}
+
+@MainActor @Test func onlyACleanDeletionTakesTheKeyboard() async {
+    let place = AskedWindow.Place(app: .current, windows: [])
+    func takesKeyboard(_ report: DeletionReport) async -> [Bool] {
+        let answers = Answers()
+        await DeleteDialogs.showResult(report, askedFrom: place) { asked, takes, _ in
+            #expect(asked.app == place.app)
+            answers.takes.append(takes)
+        }
+        return answers.takes
+    }
+    let clean = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
+    var leftFile = clean
+    leftFile.fileErrors = ["a file"]
+    var leftCopy = clean
+    leftCopy.records.backupErrors = ["a copy"]
+    let unfinished = DeletionReport(records: DeletedRecords(moments: 3, purged: false))
+    #expect(await takesKeyboard(clean) == [true])
+    #expect(await takesKeyboard(unfinished) == [false])
+    #expect(await takesKeyboard(leftFile) == [false])
+    #expect(await takesKeyboard(leftCopy) == [false])
 }

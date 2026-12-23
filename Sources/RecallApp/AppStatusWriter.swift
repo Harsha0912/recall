@@ -14,6 +14,7 @@ final class AppStatusWriter {
     var retention: String?
     var hotKeys: [String]?
     var buffersDiscardedAt: Date?
+    var quitRefusedAt: Date?
     var lifecycle: LifecycleStatus?
     var loginItem: LoginItemStatus?
     var updateReady: (() -> Bool)?
@@ -21,6 +22,7 @@ final class AppStatusWriter {
     var willReplaceStatus: (() -> Void)?
     private var lastSavedAt: Date?
     private var loginItemReadAt = Date.distantPast
+    private let unsavedPause: UnsavedPauseSignal
     private let readPermissions: () -> PermissionReport
     private let readLoginItem: () -> LoginItemStatus
     private let appPath = LoginItemReport.appBundlePath()
@@ -35,6 +37,7 @@ final class AppStatusWriter {
         self.dataDirectory = dataDirectory
         self.logger = logger
         self.omitsMicrophone = omitsMicrophone
+        unsavedPause = UnsavedPauseSignal(dataDirectory: dataDirectory)
         self.readPermissions = readPermissions
         self.readLoginItem = readLoginItem
     }
@@ -59,6 +62,10 @@ final class AppStatusWriter {
     }
 
     func write(_ state: MenuState, now: Date = Date(), evenIfUnchanged: Bool = false) {
+        let holdsUnsavedChoice =
+            state.initialPauseUnconfirmed
+            || RecordingControl(dataDirectory: dataDirectory).holdsUnsavedPause
+        unsavedPause.isOn = holdsUnsavedChoice
         let permissions = readPermissions()
         let (appState, message) = state.appStatus
         if loginItem == nil || now.timeIntervalSince(loginItemReadAt) > 60 {
@@ -92,6 +99,10 @@ final class AppStatusWriter {
         )
         status.buildStamp = state.buildStamp
         status.launchID = UpdateLaunchID.current
+        status.databaseOpen = state.isDatabaseOpen
+        status.keychainBlocked = state.keychainBlocked ? true : nil
+        status.holdsUnsavedChoice = holdsUnsavedChoice ? true : nil
+        status.quitRefusedAt = quitRefusedAt
         status.updateReady = updateReady?()
         status.appUpdate = state.updateView?.report(at: now)
         status.databaseSchema = databaseSchema?() ?? nil

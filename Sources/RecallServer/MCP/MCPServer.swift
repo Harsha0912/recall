@@ -309,7 +309,7 @@ public struct MCPServer: Sendable {
         time. A date like 2026-11-28, today or yesterday starts at midnight in \
         \(timeZone.identifier). For since and until use ISO 8601, dates, durations like 30m, 2h \
         or 3d ago, or 14:05 (latest occurrence in the user's time zone). Matching words use **. \
-        To open a moment, tell the user to run `recall ui --at <time>` with startedAt. \
+        To see a moment, the user can search its words via Search Recall in its menu. \
         \(MCPTools.messageEvidence)
         """
     }

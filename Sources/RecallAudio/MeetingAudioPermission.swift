@@ -41,13 +41,22 @@ final class MeetingAudioPermission: @unchecked Sendable {
         }
     }
 
-    func end(generation: Int? = nil) {
+    @discardableResult
+    func end(generation: Int? = nil) -> Bool {
         lock.withLock {
-            if generation == nil || ending?.generation == generation { ending = nil }
-            if let generation, manual || revision != generation { return }
-            if !manual, app != nil { revision += 1 }
+            var ended = false
+            if generation == nil || ending?.generation == generation {
+                ended = ending != nil
+                ending = nil
+            }
+            if let generation, manual || revision != generation { return ended }
+            if !manual, app != nil {
+                revision += 1
+                ended = true
+            }
             app = nil
             until = nil
+            return ended
         }
     }
 

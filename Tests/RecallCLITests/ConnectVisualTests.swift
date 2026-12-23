@@ -169,6 +169,8 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
 
 @Test func connectVisualNotesStayTruthful() {
     let note = ConnectCommand.visualNote(.t3)
+    #expect(note.contains("Images don’t work yet: AI apps only get text from Recall."))
+    #expect(note.contains("Recall keeps your choice, and it takes effect with a later update."))
     #expect(note.contains("T3 Code"))
     #expect(!note.contains("pair"))
     #expect(note.contains("Allow Full Access in its row"))

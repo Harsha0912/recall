@@ -21,6 +21,7 @@ struct MissedOfferTests {
         var time = Duration.zero
         var microphone = true
         var granted = true
+        var messageIsOpen = false
         var events = [String]()
         var offers = [UUID]()
         var reports = [@Sendable (Bool) -> Void]()
@@ -46,6 +47,7 @@ struct MissedOfferTests {
                 start.addingTimeInterval(Double(time.components.seconds))
             },
             clock: { [unowned self] in origin + time },
+            isMessageOpen: { [unowned self] in messageIsOpen },
             schedulesChecks: false
         )
 
@@ -154,6 +156,31 @@ struct MissedOfferTests {
         #expect(fixture.controller.status.offer == nil)
         #expect(fixture.offers.count == 1)
         #expect(fixture.events.isEmpty)
+    }
+
+    @Test(arguments: [MeetingApp.teams, .webex, .zoom])
+    func anOfferBehindAMessageKeepsItsTimeUntilTheMessageIsClosed(_ app: MeetingApp) throws {
+        let fixture = Fixture([app: .ask])
+        let call = MeetingSignal.confirmed(endpoint(app))
+        fixture.messageIsOpen = true
+        try fixture.see(call, times: 600)
+        #expect(fixture.offers.count == 1)
+        #expect(fixture.controller.status.offer != nil)
+        #expect(fixture.events.isEmpty)
+        fixture.messageIsOpen = false
+        try fixture.see(call, times: 24)
+        try fixture.answer(true)
+        try fixture.see(call)
+        #expect(fixture.events == ["start"])
+        fixture.controller.stop(try #require(fixture.controller.status.episode))
+
+        let ignored = Fixture([app: .ask])
+        ignored.messageIsOpen = true
+        try ignored.see(call, times: 60)
+        ignored.messageIsOpen = false
+        try ignored.see(call, times: 26)
+        #expect(ignored.controller.status.offer == nil)
+        #expect(ignored.events.isEmpty)
     }
 
     @Test(arguments: [MeetingSignal.uncertain, .none])

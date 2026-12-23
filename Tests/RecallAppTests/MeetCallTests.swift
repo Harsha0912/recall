@@ -412,8 +412,9 @@ struct MeetCallTests {
         defer { fixture.clean() }
         let settings = fixture.context.dataDirectory.appendingPathComponent("config.json")
         let meet = MeetingEndpoint(app: .meet, pid: 10)
+        let allowed = fixture.context.recordingPrivateWindows(true)
         func source(_ bundleID: String? = "com.google.Chrome") -> String? {
-            MeetingAccess.soundSource(of: meet, bundleID: bundleID, in: fixture.context)
+            MeetingAccess.soundSource(of: meet, bundleID: bundleID, in: allowed)
         }
         func write(_ text: String) throws { try Data(text.utf8).write(to: settings) }
         try write(#"{"claudeHiddenHosts":["example.com"]}"#)
@@ -430,16 +431,17 @@ struct MeetCallTests {
             try write("{}")
             #expect(source() == "com.google.Chrome")
         }
-        var app = fixture.context
-        app.config.exclusions.bundleIDs.insert("com.google.Chrome")
-        var site = fixture.context
-        site.config.exclusions.hosts.append("meet.google.com")
-        for context in [app, site] {
-            #expect(
-                MeetingAccess.soundSource(of: meet, bundleID: "com.google.Chrome", in: context)
-                    == nil
-            )
-        }
+        let defaults = ExclusionList.defaults
+        allowed.exclusions.replace(
+            bundleIDs: defaults.bundleIDs.union(["com.google.Chrome"]),
+            hosts: defaults.hosts
+        )
+        #expect(source() == nil)
+        allowed.exclusions.replace(
+            bundleIDs: defaults.bundleIDs,
+            hosts: defaults.hosts + ["meet.google.com"]
+        )
+        #expect(source() == nil)
     }
 
     private final class Turns: @unchecked Sendable {
@@ -460,6 +462,7 @@ struct MeetNotesTests {
         let start = Date(timeIntervalSince1970: 10_000)
         var second = 0
         var microphone = true
+        var turnedOff = false
         var granted = true
         var hears = true
         var starts = [Date]()
@@ -472,6 +475,7 @@ struct MeetNotesTests {
             preferences: preferences,
             eligible: { true },
             micAvailable: { [unowned self] in microphone },
+            micTurnedOff: { [unowned self] in turnedOff },
             save: { _, _ in },
             addsSound: { [unowned self] _ in hears },
             renew: { [unowned self] _, continuing in
@@ -619,11 +623,13 @@ struct MeetNotesTests {
         fixture.granted = false
         try fixture.see(.confirmed(meet))
         #expect(fixture.events == ["keep", "discard"])
-        #expect(controller.status.caption == "Google Meet · Microphone notes")
+        #expect(controller.status.caption == "Google Meet · Call sound stopped")
         fixture.granted = true
-        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        for _ in 0..<60 { try fixture.see(.confirmed(meet)) }
         #expect(fixture.events == ["keep", "discard"])
+        #expect(controller.status.caption == "Google Meet · Call sound stopped")
         try fixture.see(.none)
+        #expect(!controller.status.soundStopped)
         let review = try #require(controller.status.previous)
         #expect(review.soundLost)
         #expect(controller.incompleteReviews == [review.id])
@@ -787,7 +793,7 @@ struct MeetNotesTests {
         #expect(fixture.events == ["discard"])
         #expect(controller.status.active == meet)
         #expect(controller.status.episode == episode)
-        #expect(controller.status.caption == "Google Meet · Microphone notes")
+        #expect(controller.status.caption == "Google Meet · Call sound stopped")
         for _ in 0..<10 { try fixture.see(.possible(meet)) }
         fixture.hears = true
         for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
@@ -844,6 +850,36 @@ struct MeetNotesTests {
         for _ in 0..<2 { try fixture.see(.confirmed(meet)) }
         #expect(!fixture.events.contains("start"))
         #expect(fixture.controller.status.microphoneOnly)
+    }
+
+    @Test func withTheMicrophoneOffOnlyBrowserSoundIsOffered() throws {
+        let silent = Fixture()
+        silent.microphone = false
+        silent.turnedOff = true
+        silent.hears = false
+        try silent.see(.confirmed(meet))
+        #expect(silent.controller.status.offer == nil)
+        silent.microphone = true
+        silent.turnedOff = false
+        try silent.see(.confirmed(meet))
+        #expect(silent.controller.status.offer?.addsSound == false)
+        silent.microphone = false
+        silent.turnedOff = true
+        try silent.see(.confirmed(meet))
+        #expect(silent.controller.status.offer == nil)
+
+        let heard = Fixture()
+        heard.microphone = false
+        heard.turnedOff = true
+        try heard.see(.confirmed(meet))
+        let offer = try #require(heard.controller.status.offer)
+        #expect(offer.addsSound && offer.explanation.contains("unless the microphone is off"))
+        try heard.see(.confirmed(meet))
+        #expect(heard.controller.status.offer == offer)
+        heard.controller.respond(to: offer, accept: true)
+        for _ in 0..<2 { try heard.see(.confirmed(meet)) }
+        #expect(heard.events == ["start", "keep"])
+        #expect(!heard.controller.status.microphoneOnly)
     }
 
     @Test func theOfferSaysWhatIsRecordedBeforeTheYes() {

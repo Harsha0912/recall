@@ -71,6 +71,7 @@ package struct CoverageFiles: Equatable, Sendable {
     func reap(
         keeping known: Set<String>,
         olderThan cutoff: Date,
+        sparing spared: DateInterval? = nil,
         isEarlier: (URL, String) -> Bool,
         isSaved: (String) throws -> Bool
     ) -> (removed: Int, errors: [String]) {
@@ -83,9 +84,9 @@ package struct CoverageFiles: Equatable, Sendable {
             let url = root.appendingPathComponent(path)
             guard !isEarlier(url, path) else { continue }
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-            guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff else {
-                continue
-            }
+            guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff,
+                spared?.contains(changed) != true
+            else { continue }
             do {
                 let gone = try UnsavedMedia.removeIfLoose(url) {
                     try witness.map { try !isSaved($0) } ?? true

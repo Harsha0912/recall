@@ -418,6 +418,167 @@ func aSlowDrawingIsThrownAwayEvenWhenWhatEndedItIsOverAgain(_ ended: String) asy
     await rig.recorder.stop()
 }
 
+private func always(paused: Bool) -> RecordingState {
+    var state = RecordingState(paused: paused)
+    state.ownWindows = .always
+    return state
+}
+
+@Test func anAppThatHasNotSeenTheResumeYetNeverKeepsRecallWindowsOff() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    rig.recorder.follow(always(paused: false))
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    try rig.control.update { $0.paused = true }
+    await rig.recorder.apply(always(paused: true))
+    rig.recorder.follow(always(paused: true))
+    #expect(!rig.isRecording)
+
+    try rig.control.update { $0.paused = false }
+    await rig.recorder.apply(always(paused: false))
+    #expect(try await rig.becomes(true))
+    rig.recorder.follow(always(paused: true))
+    #expect(rig.isRecording)
+    rig.recorder.follow(always(paused: false))
+    #expect(rig.isRecording)
+    await rig.recorder.stop()
+}
+
+@Test func aQuickPauseAndResumeInTheAppRecordsRecallWindowsAgain() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    try rig.control.update { $0.paused = true }
+    rig.recorder.follow(always(paused: true))
+    #expect(!rig.isRecording)
+    #expect(await rig.recorder.statusLine() == "paused")
+    try rig.control.update { $0.paused = false }
+    rig.recorder.follow(always(paused: false))
+    #expect(try await rig.becomes(true))
+    #expect(try rig.copies().count == 2)
+    await rig.recorder.stop()
+}
+
+@Test func aPauseDuringAResumeAlwaysWins() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    try rig.control.update { $0.paused = true }
+    rig.recorder.follow(always(paused: true))
+    try rig.control.update { $0.paused = false }
+    rig.recorder.follow(always(paused: false))
+    #expect(try await rig.becomes(true))
+    try rig.control.update { $0.paused = true }
+    rig.recorder.follow(always(paused: true))
+    let count = try rig.copies().count
+
+    await rig.recorder.apply(always(paused: false))
+    #expect(await rig.recorder.statusLine() == "paused")
+    try rig.recorder.show(rig.view(title: "Timeline"))
+    try await staysPaused(rig)
+    await rig.recorder.apply(always(paused: true))
+    rig.recorder.follow(always(paused: false))
+    try await staysPaused(rig)
+    #expect(try rig.copies().count == count)
+    await rig.recorder.stop()
+}
+
+private func staysPaused(_ rig: Rig) async throws {
+    for _ in 0..<40 {
+        #expect(!rig.isRecording)
+        #expect(await rig.recorder.statusLine() == "paused")
+        try await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+@Test(arguments: ["unsaved", "unreadable"])
+func aPauseTheFileDoesNotShowStopsRecallWindows(_ reason: String) async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    func allowSaving(_ allowed: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: allowed ? 0o700 : 0o500],
+            ofItemAtPath: rig.folder.path
+        )
+    }
+    defer { try? allowSaving(true) }
+    let observation = rig.control.observe { _ in }
+    defer { observation.cancel() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    if reason == "unsaved" {
+        try allowSaving(false)
+        #expect(throws: RecordingControlError.self) {
+            try rig.control.update { $0.paused = true }
+        }
+    } else {
+        try Data("not switches".utf8).write(to: rig.control.fileURL)
+    }
+    rig.recorder.follow(always(paused: true))
+    let count = try rig.copies().count
+    await rig.recorder.apply(always(paused: false))
+    try rig.recorder.show(rig.view(title: "Timeline"))
+    try await staysPaused(rig)
+    #expect(try rig.copies().count == count)
+    await rig.recorder.stop()
+}
+
+private final class LatePause: @unchecked Sendable {
+    private let lock = NSLock()
+    private var arrives: (@Sendable () -> Void)?
+
+    func arriveAtNextRead(_ pause: @escaping @Sendable () -> Void) {
+        lock.withLock { arrives = pause }
+    }
+
+    func read() -> Bool {
+        let pause = lock.withLock {
+            defer { arrives = nil }
+            return arrives
+        }
+        pause?()
+        return pause == nil
+    }
+}
+
+@Test func aPauseThatComesWhileAResumeIsReadStays() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let late = LatePause()
+    let recorder = OwnWindowRecorder(
+        context: rig.context,
+        windows: OwnWindows(),
+        isPaused: { late.read() }
+    )
+    try await recorder.start()
+    await recorder.apply(always(paused: false))
+    #expect(await recorder.statusLine() != "paused")
+    late.arriveAtNextRead { recorder.follow(always(paused: true)) }
+    await recorder.apply(always(paused: false))
+    #expect(await recorder.statusLine() == "paused")
+    await recorder.stop()
+}
+
+@Test func aRecorderThatCannotReadThePauseObeysTheApp() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let windows = OwnWindows()
+    let recorder = OwnWindowRecorder(context: rig.context, windows: windows)
+    try await recorder.start()
+    await recorder.apply(always(paused: false))
+    #expect(await recorder.statusLine() != "paused")
+    recorder.follow(always(paused: true))
+    #expect(await recorder.statusLine() == "paused")
+    await recorder.stop()
+}
+
 @Test func contentThatChangesWaitsForItsOwnCheck() async throws {
     let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
     defer { rig.remove() }
@@ -637,6 +798,33 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
     #expect(try rig.review.allows(rig.view([shown])))
     _ = try rig.database.deleteRecords(from: rig.old, to: rig.old.addingTimeInterval(1))
     #expect(try !rig.review.allows(rig.view([shown])))
+}
+
+@Test(arguments: [false, true])
+func aPageEmptiedByADeleteKeepsAWindowOut(listsApps: Bool) throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let page = try rig.original()
+    try rig.picture(apps: listsApps ? ["com.apple.Notes"] : nil)
+    let timeline = try rig.view(spans: true)
+    var picture = timeline
+    picture.spans = []
+    var span = timeline
+    span.frames = []
+    let views = [try rig.view([page]), timeline, picture, span]
+    for view in views { #expect(try rig.review.allows(view, more: !listsApps)) }
+
+    _ = try rig.database.deleteRecords(
+        from: rig.old.addingTimeInterval(4.5),
+        to: rig.old.addingTimeInterval(60)
+    )
+
+    #expect(try rig.database.video.frameCount() == 1)
+    #expect(try rig.database.moments.count() == 1)
+    for view in views {
+        #expect(try !rig.review.allows(view))
+        #expect(try !rig.review.allows(view, more: true))
+    }
 }
 
 @Test func aWindowShowingAnEarlierCopyIsLeftOutSoReplayCannotLoop() throws {

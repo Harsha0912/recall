@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallCore
 import RecallKit
 import RecallScreen
 import RecallServer
@@ -81,6 +82,7 @@ struct FrameCommand: ParsableCommand {
     }
 
     func findFrame(in database: RecallDatabase) throws -> FrameRecord? {
+        let database = database.hiding(ShareFilter())
         if let moment {
             let rowID: Int64
             switch moment {

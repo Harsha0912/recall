@@ -16,7 +16,7 @@ final class ChunkQueue: Sendable {
 
     private struct Waiting {
         var generation = 0
-        var segments: Set<AudioSegment.Identity> = []
+        var clips: [AudioSegment.Identity: AudioSegment] = [:]
         var handingOver = false
         var handOverWaiters: [CheckedContinuation<Void, Never>] = []
     }
@@ -55,7 +55,7 @@ final class ChunkQueue: Sendable {
             await handler.finishStretches()
         case .chunk(let chunk):
             let handsOver = waiting.withLock { state in
-                if let identity = chunk.audioSegment?.identity { state.segments.remove(identity) }
+                if let identity = chunk.audioSegment?.identity { state.clips[identity] = nil }
                 state.handingOver = entry.generation == state.generation
                 return state.handingOver
             }
@@ -79,12 +79,14 @@ final class ChunkQueue: Sendable {
     @discardableResult
     func send(_ chunk: AudioChunk) -> Bool {
         let generation = waiting.withLock { state in
-            if let identity = chunk.audioSegment?.identity { state.segments.insert(identity) }
+            if let clip = chunk.audioSegment, let identity = clip.identity {
+                state.clips[identity] = clip
+            }
             return state.generation
         }
         if case .dropped = continuation.yield(Entry(work: .chunk(chunk), generation: generation)) {
             if let identity = chunk.audioSegment?.identity {
-                waiting.withLock { _ = $0.segments.remove(identity) }
+                waiting.withLock { $0.clips[identity] = nil }
             }
             AudioLog.logger.error("chunk handler is behind; a chunk was not handed over")
             return false
@@ -98,19 +100,20 @@ final class ChunkQueue: Sendable {
     }
 
     @discardableResult
-    func discardWaiting() -> Set<AudioSegment.Identity> {
+    func discardWaiting() -> [AudioSegment] {
         waiting.withLock { state in
             state.generation += 1
-            defer { state.segments = [] }
-            return state.segments
+            defer { state.clips = [:] }
+            return Array(state.clips.values)
         }
     }
 
-    func dropWaiting() async -> Set<AudioSegment.Identity> {
-        let skipped = discardWaiting()
+    func dropWaiting(_ speech: PausedSpeech) async -> [AudioSegment] {
+        let skipped = handler.takeAllButKept(discardWaiting().filter(speech.includes))
         await waitForHandOver()
-        let fromHandler = await handler.discardWaiting()
-        return skipped.union(fromHandler)
+        let fromHandler = await handler.discardWaiting(speech)
+        let known = Set(fromHandler.compactMap(\.identity))
+        return fromHandler + skipped.filter { $0.identity.map(known.contains) != true }
     }
 
     private func waitForHandOver() async {

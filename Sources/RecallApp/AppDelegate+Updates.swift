@@ -71,15 +71,49 @@ extension AppDelegate {
             )
             return values?.volumeAvailableCapacityForImportantUsage
         }
+        keepWayBack(for: updater)
         updater.showsOffers = true
         updater.log = { [logger] line in logger.log("\(line, privacy: .public)") }
         updater.tick()
     }
 
+    private func keepWayBack(for updater: AppUpdater) {
+        guard ProcessInfo.processInfo.environment[DataDirectory.environmentKey] == nil else {
+            return
+        }
+        let store = UpdateWayBack(dataDirectory: dataDirectory)
+        store.clearLeftover()
+        if let result = store.result() {
+            if result.version == UpdateWayBackKeeper.runningVersion {
+                updater.returned(result)
+            } else {
+                store.forgetResult()
+            }
+        }
+        let keeper = UpdateWayBackKeeper(store: store)
+        keeper.changed = { [weak updater] in updater?.tick() }
+        updater.wayBack = { [unowned self] in keeper.wait(hadLibrary: context != nil) }
+        updater.watchRelaunch = { [logger] in
+            do {
+                guard let code = keeper.code, store.holds(code) else {
+                    throw UpdateWayBack.Failure.unavailable
+                }
+                try UpdateGuardLaunch.start(command: store.command, code: code)
+            } catch {
+                logger.error("the update guard did not start")
+            }
+        }
+        updater.endWatch = { try? store.forgetCopy() }
+        UpdateWayBackKeeper.endWatchOnQuit(store)
+    }
+
     func updateRelaunchWait() -> UpdateWait? {
         let state = controller.state
         if let wait = UpdateWait.keepingPause(controller.control) { return wait }
-        if awayGate.isAway || state.isAway || state.isAsleep { return .locked }
+        if awayGate.isAway || state.isAway || state.isAsleep || meetingNotes.holdsNotes {
+            return .locked
+        }
+        if let wait = meetingNotes.updateWait { return wait }
         return meetings.updateWait(
             callMode: state.control.callMode,
             onCall: UpdateCallCheck().onCall,

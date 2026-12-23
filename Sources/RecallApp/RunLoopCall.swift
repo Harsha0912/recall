@@ -5,4 +5,13 @@ enum RunLoopCall {
         runLoop.perform(inModes: [.common], block: work)
         CFRunLoopWakeUp(runLoop.getCFRunLoop())
     }
+
+    @MainActor
+    static func answer<Answer: Sendable>(
+        _ question: @escaping @MainActor () -> Answer
+    ) async -> Answer {
+        await withCheckedContinuation { continuation in
+            soon { MainActor.assumeIsolated { continuation.resume(returning: question()) } }
+        }
+    }
 }

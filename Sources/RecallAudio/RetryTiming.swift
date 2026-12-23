@@ -5,6 +5,7 @@ struct RetryTiming: Sendable {
     var afterFailure: TimeInterval = 5
     var longest: TimeInterval = 60
     var permissionCheck: TimeInterval = 30
+    var microphoneCheck: TimeInterval = 5
     var steadyAudio: TimeInterval = 3
     var wait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 

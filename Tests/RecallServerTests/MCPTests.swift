@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import Testing
 
@@ -708,10 +709,42 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(!text.contains("KeyError"))
 }
 
-@Test func instructionsPointToRecallUIAt() {
+@Test func nothingAnAIAppReadsAsksForACommandTheDownloadDoesNotHave() async throws {
+    let server = MCPServer(nothingRecordedIn: URL(fileURLWithPath: "/fixture/empty"))
+    var texts = [
+        SearchService.nothingIndexedNote, SearchService.weakMatchNote,
+        SharingRulesChanging().description, APIError.historyMoved.message,
+    ]
+    let noModel = ModelFolder(root: URL(fileURLWithPath: "/fixture/no-models"))
+    for tier in [HardwareTier.light, .heavy] {
+        texts.append(EmbeddingEngines.unavailableReason(for: tier, folder: noModel))
+    }
+    for method in ["initialize", "tools/list", "prompts/list", "resources/list"] {
+        let message = #"{"jsonrpc":"2.0","id":1,"method":"\#(method)"}"#
+        texts.append(
+            String(decoding: try #require(await server.handle(Data(message.utf8))), as: UTF8.self)
+        )
+    }
+    for name in MCPTools.names {
+        let message =
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(name)"}}"#
+        texts.append(
+            String(decoding: try #require(await server.handle(Data(message.utf8))), as: UTF8.self)
+        )
+    }
+    let command = /[Rr]un `?recall |`recall (?!server` you started)[a-z]/
+    for text in texts {
+        #expect(!text.isEmpty)
+        #expect(text.firstMatch(of: command) == nil, "\(text.prefix(300))")
+    }
+    #expect("Then run `recall ui --at <time>`.".firstMatch(of: command) != nil)
+    #expect("Run `recall index run`.".firstMatch(of: command) != nil)
+}
+
+@Test func instructionsPointToSearchRecallForSeeingAMoment() {
     let instructions = MCPServer.instructions(timeZone: .current)
-    #expect(instructions.contains("tell the user to run `recall ui --at <time>`"))
-    #expect(instructions.contains("startedAt"))
+    #expect(instructions.contains("search its words via Search Recall in its menu"))
+    #expect(!instructions.contains("recall ui"))
     #expect(!instructions.contains("at= in the link"))
 }
 

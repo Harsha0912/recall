@@ -8,17 +8,20 @@ public struct AudioPrivacy: Equatable, Sendable {
     public var doubts: [AudioDoubt] = []
     public var unreadWindows: [AppWindowDoubts] = []
     public var browsers: [BrowserDoubts] = []
+    public var findings: [String: [String]] = [:]
 
     public init(
         excludedBundleIDs: Set<String>,
         doubts: [AudioDoubt] = [],
         unreadWindows: [AppWindowDoubts] = [],
-        browsers: [BrowserDoubts] = []
+        browsers: [BrowserDoubts] = [],
+        findings: [String: [String]] = [:]
     ) {
         self.excludedBundleIDs = excludedBundleIDs
         self.doubts = doubts
         self.unreadWindows = unreadWindows
         self.browsers = browsers
+        self.findings = findings
     }
 
     public var doubt: AudioDoubt? { doubts.first }
@@ -71,6 +74,16 @@ public enum AudioDoubt: Hashable, Sendable, Comparable {
         }
     }
 
+    var kind: String {
+        switch self {
+        case .privateWindow: "private window"
+        case .blockedSite: "blocked site"
+        case .noAccessibility: "no Accessibility access"
+        case .unreadWindow: "unreadable window"
+        case .noWindowList: "no window list"
+        }
+    }
+
     public var situation: String? {
         switch self {
         case .privateWindow: "a private window"
@@ -90,7 +103,11 @@ public enum AudioPrivacySurvey {
         guard CGPreflightScreenCaptureAccess(),
             let content = try? await SCShareableContent.everything()
         else {
-            return AudioPrivacy(excludedBundleIDs: exclusions.bundleIDs, doubts: [.noWindowList])
+            return AudioPrivacy(
+                excludedBundleIDs: exclusions.bundleIDs,
+                doubts: [.noWindowList],
+                findings: ["": [AudioDoubt.noWindowList.kind]]
+            )
         }
         let apps = content.screenApps(detection: detection)
         let windows = content.screenWindows()
@@ -140,6 +157,7 @@ public enum AudioPrivacySurvey {
         var doubts = Set<AudioDoubt>()
         var perBrowser: [Int32: Set<AudioDoubt>] = [:]
         var unread: [String: [WindowDoubt]] = [:]
+        var findings: [String: [String]] = [:]
         for window in windows {
             guard let app = checkedApps[window.processID] else { continue }
             let found: AudioDoubt?
@@ -175,6 +193,7 @@ public enum AudioPrivacySurvey {
             }
             guard let found else { continue }
             doubts.insert(found)
+            findings[app.bundleID, default: []].append(window.finding(found))
             perBrowser[app.processID, default: []].insert(found)
             if case .unreadWindow(let name) = found {
                 unread[name, default: []].append(
@@ -196,7 +215,8 @@ public enum AudioPrivacySurvey {
                     name: app.name.isEmpty ? app.bundleID : app.name,
                     doubts: (perBrowser[processID] ?? []).sorted()
                 )
-            }
+            },
+            findings: findings
         )
     }
 
@@ -237,5 +257,18 @@ public enum AudioPrivacySurvey {
             return nil
         }
         return .unreadWindow(app: name)
+    }
+}
+
+extension ScreenWindow {
+    func finding(_ doubt: AudioDoubt) -> String {
+        let size = "\(Self.points(frame.width))x\(Self.points(frame.height))"
+        return "\(doubt.kind), \(size), layer \(layer), "
+            + (isOnScreen ? "on screen, " : "not on screen, ")
+            + (title.isEmpty ? "without a title" : "with a title")
+    }
+
+    private static func points(_ length: CGFloat) -> Int {
+        length.isFinite ? Int(min(max(length, 0), 100_000).rounded()) : 0
     }
 }

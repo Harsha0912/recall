@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 
 enum ControlAction: Equatable {
     case pause
@@ -7,6 +8,8 @@ enum ControlAction: Equatable {
     case togglePause
     case pauseFor(minutes: Int)
     case toggleCallMode
+    case toggleMicrophone
+    case keepMicrophoneOff
     case toggleVisualRecord
     case keepVisualRecordOff
     case toggleSteadySampling
@@ -18,6 +21,8 @@ enum ControlAction: Equatable {
 enum MenuAction: Equatable {
     case control(ControlAction)
     case deleteLast(minutes: Int)
+    case confirmDate(DateJump)
+    case keepOldRecordings(DateJump)
     case remoteMCP
     case openAIApps
     case browserAudioSettings
@@ -25,6 +30,7 @@ enum MenuAction: Equatable {
     case openSettings
     case settings(SettingsSection)
     case chooseUpdates
+    case explainOtherCopy
     case openDataFolder
     case openSearchPage
     case openRecentReplay
@@ -37,6 +43,7 @@ enum MenuAction: Equatable {
     case cancelContextRange
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
+    case setNeverRecorded(ExclusionEntry, Bool)
     case toggleLocalServer
     case toggleScreenImages
     case toggleGoogleDrive

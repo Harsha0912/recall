@@ -173,6 +173,7 @@ struct ZoomNotesTests {
         let start = Date(timeIntervalSince1970: 10_000)
         var second = 0
         var microphone = true
+        var turnedOff = false
         var granted = true
         var hears = true
         var events = [String]()
@@ -181,6 +182,7 @@ struct ZoomNotesTests {
             preferences: [.zoom: .ask],
             eligible: { true },
             micAvailable: { [unowned self] in microphone },
+            micTurnedOff: { [unowned self] in turnedOff },
             save: { _, _ in },
             addsSound: { [unowned self] _ in hears },
             renew: { [unowned self] endpoint, continuing in
@@ -241,6 +243,28 @@ struct ZoomNotesTests {
         #expect(controller.status.episode == episode)
         try fixture.see(.confirmed(zoom))
         #expect(fixture.events == ["zoom start", "zoom keep"])
+    }
+
+    @Test func aConfirmedCallThatCouldOnlyUseTheMicrophoneIsNotOfferedWhileItIsOff() throws {
+        let fixture = Fixture()
+        fixture.microphone = false
+        fixture.hears = false
+        try fixture.see(.confirmed(zoom))
+        #expect(fixture.controller.status.offer == nil)
+        fixture.microphone = true
+        try fixture.see(.confirmed(zoom))
+        #expect(fixture.controller.status.offer?.addsSound == false)
+        let shown = fixture.controller.status.offer
+        fixture.microphone = false
+        try fixture.see(.confirmed(zoom))
+        #expect(fixture.controller.status.offer == shown)
+        fixture.turnedOff = true
+        try fixture.see(.confirmed(zoom))
+        #expect(fixture.controller.status.offer == nil)
+        let heard = Fixture()
+        heard.microphone = false
+        try heard.see(.confirmed(zoom))
+        #expect(heard.controller.status.offer?.addsSound == true)
     }
 
     @Test func theEndOfAZoomCallSavesItsLastWords() throws {
@@ -343,6 +367,7 @@ struct ZoomNotesTests {
             try fixture.see(signal)
             #expect(controller.status.active == zoom)
             #expect(controller.status.episode == episode)
+            #expect(controller.status.caption == "Zoom · Call sound stopped")
         }
         try fixture.see(.none)
         #expect(fixture.events == ["zoom start", "zoom keep", "discard"])
@@ -477,9 +502,11 @@ struct ZoomNotesTests {
         #expect(source() == nil)
         try write("{}")
         for excluded in ["us.zoom", "us.zoom.xos"] {
-            var context = fixture.context
-            context.config.exclusions.bundleIDs.insert(excluded)
-            #expect(MeetingAccess.soundSource(of: zoom, in: context) == nil)
+            fixture.context.exclusions.replace(
+                bundleIDs: ExclusionList.defaults.bundleIDs.union([excluded]),
+                hosts: ExclusionList.defaults.hosts
+            )
+            #expect(source() == nil)
         }
     }
 

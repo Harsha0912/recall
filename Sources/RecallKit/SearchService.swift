@@ -10,6 +10,9 @@ public struct SearchService: Sendable {
     public static let weakMatchNote =
         "No close match. These are only the nearest by meaning and may be unrelated."
 
+    package static let nothingIndexedNote =
+        "Nothing is indexed for meaning search yet. Keep Recall.app open and it does this by itself."
+
     private let database: RecallDatabase
     private let engine: (any EmbeddingEngine)?
     private let unavailableReason: String
@@ -90,7 +93,7 @@ public struct SearchService: Sendable {
                 let indexed = try database.embeddings.hasIndexedContent(model: engine.modelID)
                 lists = combined
                 if !indexed {
-                    note = "Nothing is indexed for meaning search yet. Run `recall index run`."
+                    note = Self.nothingIndexedNote
                 }
             } catch {
                 note = try Self.keywordNote(after: error, mode: mode)
@@ -172,7 +175,8 @@ public struct SearchService: Sendable {
                 in: database
             )
             screens = matches.compactMap { match in
-                guard let moment = moments[match.ownerID], request.keeps(moment) else {
+                guard let moment = moments[match.ownerID], !moment.isEmptied, request.keeps(moment)
+                else {
                     return nil
                 }
                 if let floor, match.similarity < floor { lists.markWeak(.screen(moment)) }
