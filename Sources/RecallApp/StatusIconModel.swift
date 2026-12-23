@@ -50,6 +50,9 @@ struct StatusIconModel: Equatable {
             tooltip: callMode
                 ? words + " " + (state.systemAudioWarning ?? "Call mode is on.") : words
         )
+        if quiet == nil, state.hasFailureBesidesPermission {
+            tooltip += " Recall recording is limited."
+        }
     }
 
     private static func lostChoices(_ control: RecordingState) -> String? {
@@ -70,6 +73,8 @@ struct StatusIconModel: Equatable {
                 (.recording, problem + ".")
             } else if state.sourceFailure {
                 (.recording, "Recall recording is limited.")
+            } else if state.lacksMicrophone {
+                (.recording, "Recall is recording. No microphone is connected.")
             } else {
                 (.recording, "Recall is recording.")
             }
