@@ -49,14 +49,22 @@ extension RedactionRule {
         #""(?=[^\r\n])[^\r\n]*?(?:(?<!\\)(?:\\\\)*+"|(?=[\r\n]|\z))"#
         + #"|'(?=[^\r\n])[^\r\n]*?(?:(?<!\\)(?:\\\\)*+'|(?=[\r\n]|\z))"#
 
-    private static let unquotedAssignment = #"[^\s"',;\[][^\r\n]*?(?=[,;](?!\S)|[\r\n]|\z)"#
+    private static let assignmentPrefix =
+        #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}"# + assignmentSign
+        + #"[\t\p{Zs}\p{Cf}]{0,40}"#
+
+    private static let nestedOpening =
+        assignmentPrefix
+        + #"(?:"(?=(?>[^\r\n]*?(?=(?<!\\)(?:\\\\)*+"|[,;](?!\S)))[,;](?!\S))"#
+        + #"|'(?=(?>[^\r\n]*?(?=(?<!\\)(?:\\\\)*+'|[,;](?!\S)))[,;](?!\S)))"#
+
+    private static let unquotedAssignment =
+        #"(?=[^\s"',;\[])[^\r\n]*?(?:(?=[,;](?!\S)|[\r\n]|\z)|"# + nestedOpening + ")"
 
     public static let passwordAssignment = RedactionRule(
         name: "Password assignment",
         label: "password",
-        regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}"# + assignmentSign
-            + #"[\t\p{Zs}\p{Cf}]{0,40}"#
-            + #"("# + quotedAssignment + "|" + unquotedAssignment
+        regex: assignmentPrefix + "(" + quotedAssignment + "|" + unquotedAssignment
             + "|" + strongValueOnTheNextLine + ")",
         caseInsensitive: true,
         secretGroup: 1,

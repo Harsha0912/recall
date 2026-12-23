@@ -302,3 +302,17 @@ func anUnclosedQuotedAssignmentEndsAtTheLineBoundary(quote: String, boundary: St
     let rule = Redactor(rules: [.passwordAssignment])
     #expect(rule.redact("pwd=\(value)\(boundary)") == "pwd=[REDACTED:password]\(boundary)")
 }
+
+@Test(arguments: ["\"", "'"], [64, 1024, 4096])
+func masksANestedQuotedPasswordAcrossAnInternalSeparator(quote: String, length: Int) {
+    let inner = quote + String(repeating: "x", count: length) + "\\" + quote + ", inner" + quote
+    let value = "outer pwd=" + inner
+    let result = redactor.redactCollectingSecrets("password=\(value); next")
+    #expect(result.text == "password=[REDACTED:password]; next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test func aNestedClosingQuoteBeforeTheSeparatorKeepsTheWholeOuterValueMasked() {
+    let value = "outer pwd=\"" + String(repeating: "x", count: 4096) + "\" private tail"
+    #expect(redactor.redact("password=\(value), next") == "password=[REDACTED:password], next")
+}
