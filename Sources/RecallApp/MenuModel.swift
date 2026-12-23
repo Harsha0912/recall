@@ -28,6 +28,7 @@ enum MenuModel {
             entries.append(.info("Private windows included"))
         }
         if let notice = state.lostChoiceNotice { entries.append(notice) }
+        entries += state.mutedSoundLines.map(MenuEntry.info)
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         entries += [
             .separator,

@@ -550,6 +550,60 @@ func mutedSystemAudioKeepsTheBrowserAdvice(system: String, advises: Bool) {
     #expect(sendsToPermissions == !advises)
 }
 
+@Test(arguments: [
+    ("a Safari window that could not be read", "Quit and reopen Safari"),
+    (
+        "a private window in Safari and a Safari window that could not be read",
+        "Quit and reopen Safari"
+    ),
+    ("a private window in Firefox", "Firefox has a private window"),
+    ("a blocked site in Safari", "Safari has a blocked site open"),
+    (
+        "Google Chrome is playing and has a window that could not be read",
+        "Quit and reopen Google Chrome"
+    ),
+    (
+        "Google Chrome is playing and has a private window and a blocked site open",
+        "Google Chrome has a private window"
+    ),
+    (
+        "Google Chrome has a window that could not be read, and its sound process has not been seen",
+        "Quit and reopen Google Chrome"
+    ),
+    (
+        "Google Chrome has a private window and a blocked site open, and its sound process has not been seen",
+        "Google Chrome has a private window"
+    ),
+    (
+        "Microsoft Edge has a blocked site open, and sound processes cannot be read",
+        "Microsoft Edge has a blocked site open"
+    ),
+    ("a private window in Safari Technology Preview Nightly", nil),
+    ("com.example.vault is excluded and has no window, and its sound has not been seen", nil),
+    ("the window list could not be read", nil),
+    ("the privacy check did not finish", nil),
+])
+func theMenuSaysWhenAppSoundIsMutedAndWhatHelps(reason: String, help: String?) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.control.callMode = true
+    for status in [
+        "recording (silenced: \(reason))",
+        "saving nothing (no system audio arrived; silenced: \(reason))",
+    ] {
+        state.sourceLines = ["Audio: mic recording, system \(status), 2 clips saved"]
+        let lines = infoLines(MenuModel.entries(for: state))
+        #expect(lines == ["Recording", "App sound isn’t recorded"] + [help].compactMap { $0 })
+    }
+    state.control.callMode = false
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording"])
+    state.control.callMode = true
+    state.sourceLines = [
+        "Audio: mic recording, system recording (Google Chrome has a window that could not be read; system audio is silenced while Google Chrome plays)"
+    ]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording"])
+}
+
 @Test func manualAndTimedPauseShowOnlyTheActualResumeTime() {
     var state = MenuState()
     state.control.paused = true
