@@ -1,0 +1,73 @@
+name: From the preview
+
+on:
+  push:
+    branches: [test/from-the-preview]
+
+concurrency:
+  group: from-the-preview
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIN: c937c08780d66260ce9f98bca40b288e018e85b9
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PIN }}
+          persist-credentials: false
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+
+      - name: Build Recall.app
+        run: |
+          test "$(git rev-parse HEAD)" = "$PIN" && echo "BUILDING $PIN"
+          RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+          mkdir apps && ditto build/Recall.app apps/Recall.app
+          ditto -c -k apps Recall-test-only.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: Recall-test-only.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  try:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+
+      - name: Move from the preview
+        timeout-minutes: 42
+        run: |
+          mkdir unpacked && ditto -x -k Recall-test-only.zip unpacked
+          python3 -IuB scripts/from_preview/check.py "$PWD/unpacked/Recall.app" "$PWD/pictures"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
