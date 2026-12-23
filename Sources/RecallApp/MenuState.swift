@@ -113,15 +113,18 @@ struct MenuState: Equatable {
             let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") })
         else { return nil }
         let system = systemStatus
+        let mutedByCheck =
+            system.hasPrefix("saving nothing (") && system.contains("; silenced: ")
         if audio.hasPrefix("Audio: failed to start") || audio.hasPrefix("Audio: stop still running")
             || audio.hasPrefix("Audio: not answering") || system.hasPrefix("not answering")
             || system.hasPrefix("off") || system.hasPrefix("needs ")
-            || system.hasPrefix("waiting to retry") || system.hasPrefix("saving nothing")
+            || system.hasPrefix("waiting to retry")
+            || system.hasPrefix("saving nothing") && !mutedByCheck
             || system.contains(", last save failed:")
         {
             return .unavailable
         }
-        if system.hasPrefix("recording (silenced:")
+        if mutedByCheck || system.hasPrefix("recording (silenced:")
             || sourceLines.contains(where: { $0.hasPrefix("  Recent window privacy check.") })
         {
             return .limited
