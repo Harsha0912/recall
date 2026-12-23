@@ -1,5 +1,6 @@
 import AppKit
 import CoreAudio
+import Darwin
 import IOKit.pwr_mgt
 
 nonisolated enum MeetingSignalHardware {
@@ -9,12 +10,34 @@ nonisolated enum MeetingSignalHardware {
         var playing: Set<Int32> = []
     }
 
+    struct SoundUser {
+        let pid: Int32
+        let bundle: String?
+        let input: Bool
+        let output: Bool
+    }
+
+    static let capturePath = "/usr/libexec/replayd"
+
+    static func path(of pid: Int32) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
+    }
+
+    private static func runs(_ pid: Int32, as bundle: String) -> Bool {
+        guard let running = NSRunningApplication(processIdentifier: pid) else { return false }
+        return !running.isTerminated && running.bundleIdentifier == bundle
+    }
+
     static func sample(enabled: Set<MeetingApp>, access: () -> MeetingAccess?)
         -> MeetingSignalSnapshot?
     {
         guard #available(macOS 14.2, *) else { return nil }
         let meet = enabled.contains(.meet)
-        guard let activity = activity(meet: meet), let held = heldAssertions(),
+        guard let users = soundUsers(), let activity = activity(of: users, meet: meet),
+            let held = heldAssertions(),
             let assertions = assertions(in: held)
         else { return nil }
         var snapshot = MeetingSignalSnapshot(
@@ -41,14 +64,14 @@ nonisolated enum MeetingSignalHardware {
     }
 
     @available(macOS 14.2, *)
-    private static func activity(meet: Bool) -> Activity? {
+    private static func soundUsers() -> [SoundUser]? {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr,
             size % 4 == 0, size <= 65_536
         else { return nil }
-        guard size > 0 else { return Activity() }
+        guard size > 0 else { return [] }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / 4)
         let capacity = size
         let status = objects.withUnsafeMutableBytes {
@@ -56,7 +79,7 @@ nonisolated enum MeetingSignalHardware {
             return AudioObjectGetPropertyData(system, &address, 0, nil, &size, base)
         }
         guard status == noErr, size == capacity else { return nil }
-        var result = Activity()
+        var users: [SoundUser] = []
         for object in objects {
             guard let input = number(object, kAudioProcessPropertyIsRunningInput),
                 let output = number(object, kAudioProcessPropertyIsRunningOutput),
@@ -66,11 +89,33 @@ nonisolated enum MeetingSignalHardware {
             guard let rawPID = number(object, kAudioProcessPropertyPID),
                 rawPID > 0, rawPID <= UInt32(Int32.max)
             else { return nil }
-            if Int32(rawPID) == ProcessInfo.processInfo.processIdentifier { continue }
-            guard let bundle = bundle(object) else { return nil }
+            users.append(
+                SoundUser(
+                    pid: Int32(rawPID),
+                    bundle: bundle(object),
+                    input: input > 0,
+                    output: output > 0
+                )
+            )
+        }
+        return users
+    }
+
+    static func activity(
+        of users: [SoundUser],
+        meet: Bool,
+        path: (Int32) -> String? = MeetingSignalHardware.path,
+        runs: (Int32, String) -> Bool = MeetingSignalHardware.runs,
+        browser: (Int32, String) -> MeetSource? = { MeetSource(audio: $0, bundle: $1) }
+    ) -> Activity? {
+        var result = Activity()
+        for user in users {
+            if user.pid == ProcessInfo.processInfo.processIdentifier { continue }
+            if path(user.pid) == capturePath { continue }
+            guard let bundle = user.bundle else { return nil }
             guard let app = MeetingApp.allCases.first(where: { $0.bundleID == bundle }) else {
-                let source = meet ? MeetSource(audio: Int32(rawPID), bundle: bundle) : nil
-                guard input > 0 else {
+                let source = meet ? browser(user.pid, bundle) : nil
+                guard user.input else {
                     if let source { result.playing.insert(source.pid) }
                     continue
                 }
@@ -80,20 +125,17 @@ nonisolated enum MeetingSignalHardware {
                     MeetingSignalProcess(
                         endpoint: MeetingEndpoint(app: .meet, pid: source.pid),
                         input: true,
-                        output: output > 0
+                        output: user.output
                     )
                 )
                 continue
             }
-            let pid = Int32(rawPID)
-            guard let running = NSRunningApplication(processIdentifier: pid),
-                !running.isTerminated, running.bundleIdentifier == bundle
-            else { return nil }
+            guard runs(user.pid, bundle) else { return nil }
             result.processes.append(
                 MeetingSignalProcess(
-                    endpoint: MeetingEndpoint(app: app, pid: pid),
-                    input: input > 0,
-                    output: output > 0
+                    endpoint: MeetingEndpoint(app: app, pid: user.pid),
+                    input: user.input,
+                    output: user.output
                 )
             )
         }
