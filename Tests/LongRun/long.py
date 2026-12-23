@@ -356,13 +356,17 @@ def rest(kind, length):
         time.sleep(max(0, min(90, length - 30) - (time.time() - began)))
         say("  STATE", watch.status().get("state"), "away", (watch.status().get("lifecycle") or {}).get("away"))
         back_at = time.time()
-        say("  BACK", kind, command("debug", "simulate", back))
+        told = command("debug", "simulate", back)
+        say("  BACK", kind, told)
+        heard = told.startswith("handled")
+        if not heard:
+            problems[f"NOT TESTED, {back} never reached Recall"] += 1
         watch.present = True
         while time.time() - back_at < 90 and not watch.recording():
             time.sleep(0.5)
         took = time.time() - back_at
         say("  RECORDING AGAIN", watch.recording(), "after", round(took, 1), "s")
-        if not watch.recording():
+        if heard and not watch.recording():
             problems[f"not recording 90 s after {kind}"] += 1
         watch.present = False
         time.sleep(max(0, length - (time.time() - began)))
@@ -499,6 +503,8 @@ def fill_history(count):
 def score_tries():
     for browser, case, now, began, ended in tries:
         entries = speech_between(began - 30, ended + 30)
+        if entries is None:
+            continue
         inside = [(at, text) for at, text in entries if began <= at <= ended]
         said = sum(len(text.split()) for _, text in inside)
         say("SOUND TRY", browser, "|", case, "|", now, "| words", said, "in", round(ended - began), "s, first after", round(inside[0][0] - began, 1) if inside else None, "last after", round(inside[-1][0] - began, 1) if inside else None)
@@ -519,13 +525,16 @@ def block(kind, length, cycle):
         if not with_safari:
             subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
             time.sleep(2)
+        mode = False
         if watch.recall:
-            say("  CALL MODE", command("call-mode", "on"))
+            told = command("call-mode", "on")
+            mode = "call mode on" in told
+            say("  CALL MODE", told)
         began = time.time()
         for part in (0.4, 0.8) if watch.recall else ():
             threading.Timer(length * part, sound_line, (with_safari,)).start()
         drive("call", length)
-        calls.append({"from": began, "to": time.time(), "safari": with_safari, "measured": bool(watch.recall)})
+        calls.append({"from": began, "to": time.time(), "safari": with_safari, "mode": mode, "measured": bool(watch.recall)})
         if arm != "steady" and watch.recall:
             say("  CALL MODE", command("call-mode", "off"))
         if not with_safari:
@@ -574,6 +583,10 @@ def speech_between(since, until):
         if not page.get("hasMore") or when(page["nextSince"]) <= at:
             break
         at = when(page["nextSince"])
+    if page.get("hasMore"):
+        problems["speech list not read to its end"] += 1
+        say("  NOT TESTED: the speech list was not read to its end")
+        return None
     return sorted(set(entries))
 
 
@@ -655,7 +668,12 @@ def hear(since):
     except OSError:
         return say("SPEECH nothing was played")
     for number, one in enumerate(call for call in calls if call["measured"] and call["from"] >= since):
+        if not one["mode"]:
+            say("SPEECH call", number, "NOT TESTED, Call Mode was off")
+            continue
         entries = speech_between(one["from"] - 30, one["to"] + 60)
+        if entries is None:
+            continue
         scores = []
         for at, name, ok, length in played:
             if not ok or not one["from"] <= at or at + length > one["to"]:
@@ -663,7 +681,7 @@ def hear(since):
             said = set(re.findall("[a-z]+", (work / "voices" / f"{name}.txt").read_text().lower())) & set(NOUNS)
             heard = " ".join(text for start, text in entries if at - 25 <= start <= at + length + 10).lower()
             scores.append(sum(word in heard for word in said) / max(1, len(said)))
-        say("SPEECH call", number, "Safari open", one["safari"], "pieces said", len(scores), "well heard", sum(s >= 0.7 for s in scores), "not heard", sum(s < 0.2 for s in scores), "average", round(sum(scores) / max(1, len(scores)), 2), "clips with words", len(entries))
+        say("SPEECH call", number, "Safari open after a typed address" if one["safari"] else "Safari closed", "pieces said", len(scores), "well heard", sum(s >= 0.7 for s in scores), "not heard", sum(s < 0.2 for s in scores), "average", round(sum(scores) / max(1, len(scores)), 2), "clips with words", len(entries))
 
 
 def interim(since, until):
