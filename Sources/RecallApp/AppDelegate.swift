@@ -69,7 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var isStarting = false
     private var startsAgain = false
     private var isQuitting = false
-    var isRetentionRunning = false
+    var isRetentionRunning = false {
+        didSet { backupRemovalCheck.historyChanged() }
+    }
     var isFreePageScrubDue = true
     var googleDrive: (client: GoogleClient, session: DriveSession)?
     var googleSignIn: Task<Void, Never>?
@@ -96,7 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var signsInAgain = false
     var recordingsTries = AppDelegate.recordingsSchedule
     var isCopyingRecordings = false
-    var unfinishedDeletes = 0
+    var unfinishedDeletes = 0 {
+        didSet { backupRemovalCheck.historyChanged() }
+    }
     var recordingsRoundEndedAt: Date?
     let welcomeResume = WelcomeResume()
     var restoreChoice: RestoreChoice {
@@ -107,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let secretClipboard = SecretClipboard()
     var todayReadAt: Date?
     var backupCheckDue = Date.distantPast
+    let backupRemovalCheck = BackupRemovalCheck()
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     lazy var localUpdates = LocalUpdateMonitor.enrolled(in: dataDirectory)
     lazy var appUpdater = AppUpdater.live()
