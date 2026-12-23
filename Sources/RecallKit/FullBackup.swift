@@ -19,7 +19,7 @@ public enum FullBackupError: Error, Equatable, Sendable, CustomStringConvertible
         switch self {
         case .off: "The full backup is off."
         case .alreadyOn: "The full backup is already on."
-        case .turningOff: "Recall is still removing the last backup from Google Drive."
+        case .turningOff: "Recall is still turning off the last backup."
         case .otherAccount:
             "The full backup is in another Google account. Sign in to that one again."
         case .restoredFromElsewhere:
@@ -59,6 +59,7 @@ public struct FullBackup: Sendable {
     let dataDirectory: URL
     let keys: RecoveryKeys
     let connect: Connect
+    var busyTries = 120
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     public init(
@@ -325,6 +326,10 @@ public struct FullBackup: Sendable {
     ) async throws -> Int {
         if !evenIfOnlyOnDrive { try await requireNothingOnlyOnDrive() }
         guard let state = try startTurningOff() else { return 0 }
+        guard !state.leavesCopy else {
+            try await turnOffWithoutRemoving()
+            return 0
+        }
         do {
             return try await removeBackup(
                 as: state,
@@ -372,22 +377,28 @@ public struct FullBackup: Sendable {
         let others = try await removeOwnRecordings(as: state, from: drive)
         let older = try FullBackupState.load(in: dataDirectory)?.olderBackups?.count ?? 0
         if left > 0, older > 0 { try BackupLeft.mark(in: dataDirectory) }
-        try finishTurningOff(state)
+        try finishTurningOff(state, leavingCopy: false)
         if left > 0, older > 0 { foundOlder(min(older, left)) }
         if others > 0 { foundRecordings(others) }
         return left
     }
 
     public func turnOffWithoutRemoving() async throws {
-        guard let state = try startTurningOff() else { return }
-        let backup = backup(state, store(state, await connect(), isTurningOff: true))
-        try await onceTheRunningBackupStops {
-            try backup.turnOffWithoutRemoving {
-                try requireUnchanged(state, isTurningOff: true)
-                try BackupLeft.mark(in: dataDirectory)
+        guard let state = try startTurningOff(leavingCopy: true) else { return }
+        do {
+            try BackupLeft.mark(in: dataDirectory)
+            let backup = backup(state, store(state, await connect(), isTurningOff: true))
+            try await onceTheRunningBackupStops {
+                try backup.turnOffWithoutRemoving {
+                    try requireUnchanged(state, isTurningOff: true, leavingCopy: true)
+                    try BackupLeft.mark(in: dataDirectory)
+                }
             }
+            try finishTurningOff(state, leavingCopy: true)
+        } catch {
+            noteFailedRemoval(error, for: state)
+            throw error
         }
-        try finishTurningOff(state)
     }
 
     public func turnOffUnreadable() async throws {
@@ -410,10 +421,17 @@ public struct FullBackup: Sendable {
         try FullBackupState.removeUnreadable(in: dataDirectory)
     }
 
-    private func startTurningOff() throws -> FullBackupState? {
-        try FullBackupState.change(in: dataDirectory) { state in
-            if state?.isTurningOff == false {
+    private func startTurningOff(leavingCopy: Bool = false) throws -> FullBackupState? {
+        if leavingCopy, let id = try FullBackupState.load(in: dataDirectory)?.id {
+            FullBackupState.chooseToLeaveCopy(of: id)
+        }
+        return try FullBackupState.change(in: dataDirectory) { state in
+            let isNew = state?.isTurningOff == false
+            if isNew {
                 state?.recordingsLine = try? database.currentBackupLine()?.id
+                if !leavingCopy, let id = state?.id { FullBackupState.forgetUnsavedChoice(of: id) }
+            }
+            if isNew || leavingCopy && state?.isLeavingCopy != true {
                 state?.problem = nil
                 state?.problemIsRetried = nil
                 state?.stop = nil
@@ -421,13 +439,17 @@ public struct FullBackup: Sendable {
                 state?.recordingsStop = nil
             }
             state?.isTurningOff = true
+            if leavingCopy, let id = state?.id {
+                FullBackupState.chooseToLeaveCopy(of: id)
+                state?.isLeavingCopy = true
+            }
             return state
         }
     }
 
-    private func finishTurningOff(_ started: FullBackupState) throws {
+    private func finishTurningOff(_ started: FullBackupState, leavingCopy: Bool) throws {
         try FullBackupState.change(in: dataDirectory) { state in
-            if state?.id == started.id { state = nil }
+            if state?.id == started.id, state?.leavesCopy == leavingCopy { state = nil }
         }
     }
 
@@ -443,7 +465,7 @@ public struct FullBackup: Sendable {
     func onceTheRunningBackupStops<Value>(_ work: () async throws -> Value) async throws
         -> Value
     {
-        for _ in 0..<120 {
+        for _ in 0..<busyTries {
             do {
                 return try await work()
             } catch HistoryBackupError.anotherIsRunning {
@@ -508,11 +530,17 @@ public struct FullBackup: Sendable {
         )
     }
 
-    func requireUnchanged(_ started: FullBackupState, isTurningOff: Bool) throws {
+    func requireUnchanged(
+        _ started: FullBackupState,
+        isTurningOff: Bool,
+        leavingCopy: Bool = false
+    ) throws {
         guard let now = try FullBackupState.load(in: dataDirectory), now.id == started.id else {
             throw FullBackupError.off
         }
-        guard now.isTurningOff == isTurningOff else { throw FullBackupError.turningOff }
+        guard now.isTurningOff == isTurningOff, now.leavesCopy == leavingCopy else {
+            throw FullBackupError.turningOff
+        }
     }
 
     func backup(_ state: FullBackupState, _ store: DriveBackupStore) -> HistoryBackup {

@@ -402,6 +402,15 @@ private struct DriveErrorStandIn: Error {}
         #expect(retry.map(\.action) == [.retryTurningOff])
         #expect(retry.allSatisfy { $0.isEnabled })
         for deletes in [BackupDeletes.none, .damaged] {
+            var leaving = turningOff
+            leaving.isLeavingCopy = true
+            leaving.needsSignIn = true
+            leaving.facts.deletes = deletes
+            let shown = buttons(SettingsSection.fullBackupEntries(leaving, isDatabaseOpen: true))
+            #expect(shown.map(\.title) == ["Try Turning Off Again"])
+            #expect(shown.map(\.action) == [.retryTurningOff])
+        }
+        for deletes in [BackupDeletes.none, .damaged] {
             var removing = turningOff
             removing.isRemovingBackup = true
             removing.facts.deletes = deletes

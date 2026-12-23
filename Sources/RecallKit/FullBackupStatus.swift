@@ -119,6 +119,9 @@ package struct FullBackupStatus: Equatable, Sendable {
         + "that holds it, then Settings → Manage apps → Recall → Options → Delete hidden app data. "
         + "That deletes everything Recall keeps in that account: every full backup, also this Mac’s "
         + "current one if it’s there, another Mac’s backup, and recordings that are only there."
+    static let choiceIsNotSaved =
+        "Recall couldn’t save your choice yet. If it quits before it can, it may still remove the "
+        + "copy."
     package static let leavingTheCopy =
         "You can turn the backup off and leave the encrypted copy on Google Drive. Someone with that "
         + "Google account and your recovery code could still restore it."
@@ -186,6 +189,8 @@ package struct FullBackupStatus: Equatable, Sendable {
 
     package var isOn = false
     package var isTurningOff = false
+    package var isLeavingCopy = false
+    private var isChoiceSaved = false
     package var isRunning = false
     package var needsSignIn = false
     package var turnedOnAt: Date?
@@ -239,6 +244,8 @@ package struct FullBackupStatus: Equatable, Sendable {
         guard let state else { return }
         isOn = !state.isTurningOff
         isTurningOff = state.isTurningOff
+        isLeavingCopy = state.leavesCopy
+        isChoiceSaved = state.isLeavingCopy == true
         self.isRunning = isRunning
         self.recordings = needsSignIn ? nil : recordings
         turnedOnAt = state.missingSince ?? state.turnedOnAt
@@ -338,11 +345,11 @@ package struct FullBackupStatus: Equatable, Sendable {
     }
 
     package var hasDamagedRecords: Bool {
-        !isUnreadable && (isOn || isTurningOff) && facts.deletes == .damaged
+        !isUnreadable && !isLeavingCopy && (isOn || isTurningOff) && facts.deletes == .damaged
     }
 
     package var offersSignIn: Bool {
-        guard !hasDamagedRecords else { return false }
+        guard !hasDamagedRecords, !isLeavingCopy else { return false }
         guard isOn || isTurningOff else {
             return facts.hasOldMacsBackup && (needsSignIn || isInOtherAccount)
         }
@@ -468,10 +475,18 @@ package struct FullBackupStatus: Equatable, Sendable {
             ]
         }
         if isTurningOff {
+            let lastTry = problem.map { ["Last try: \($0)"] } ?? []
+            guard isLeavingCopy else {
+                return [
+                    "Turning off. No more backups are sent. Recall is still removing the last one "
+                        + "from Google Drive."
+                ] + lastTry
+            }
             return [
-                "Turning off. No more backups are sent. Recall is still removing the last one "
-                    + "from Google Drive."
-            ] + (problem.map { ["Last try: \($0)"] } ?? [])
+                "Turning off. No more backups are sent. Recall removes nothing more from Google "
+                    + "Drive, as you chose."
+            ] + (isChoiceSaved ? [] : [Self.choiceIsNotSaved]) + lastTry
+                + [BackupLeft.note, Self.deletingTheCopyYourself]
         }
         guard isOn else {
             return [Self.inShort]

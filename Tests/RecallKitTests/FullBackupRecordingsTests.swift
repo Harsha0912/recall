@@ -1084,3 +1084,181 @@ private final class Counter: @unchecked Sendable {
         }
     }
 }
+
+@Suite struct LeavingTheCopyTests {
+    private func macWithARecordingOnlyOnDrive() async throws -> (Mac, String) {
+        let mac = try Mac()
+        let file = try mac.addSound(0)
+        for index in 1..<20 { try mac.addSound(index) }
+        try await mac.turnOn()
+        try await mac.copy()
+        try FileManager.default.removeItem(at: mac.folder.appendingPathComponent(file))
+        #expect(!mac.has(file))
+        return (mac, file)
+    }
+
+    private func leaveWhileABackupRuns(on mac: Mac) async throws {
+        var backup = try mac.backup()
+        backup.busyTries = 1
+        let running = try BackupStaging(in: mac.folder)
+        await #expect(throws: HistoryBackupError.anotherIsRunning) {
+            try await backup.turnOffWithoutRemoving()
+        }
+        running.finish()
+    }
+
+    private func restart(_ mac: Mac) throws {
+        FullBackupState.forgetUnsavedChoice(of: try #require(try mac.state()).id)
+    }
+
+    private func delete(on mac: Mac) throws -> DeletionReport {
+        try RecentDeleter(
+            database: mac.database,
+            mediaFolder: MediaFolder(dataDirectory: mac.folder)
+        ).delete(from: .distantPast, to: day.addingTimeInterval(90))
+    }
+
+    private func lines(for state: FullBackupState) -> [String] {
+        FullBackupStatus(state, isRunning: false, needsSignIn: false, now: later).lines(now: later)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func theNextTryLeavesItToo(afterARestart: Bool, damaged: Bool) async throws {
+        let (mac, file) = try await macWithARecordingOnlyOnDrive()
+        let names = mac.drive.names()
+        mac.database.database.hasDamagedBackupTables = damaged
+
+        try await leaveWhileABackupRuns(on: mac)
+        if afterARestart { try restart(mac) }
+
+        #expect(try mac.state()?.leavesCopy == true)
+        let status = FullBackupStatus(
+            try mac.state(),
+            FullBackupFacts(mac.database, try mac.state(), in: mac.folder),
+            isRunning: false,
+            needsSignIn: true,
+            now: later
+        )
+        #expect(status.isLeavingCopy && !status.hasDamagedRecords && !status.offersSignIn)
+        #expect(status.lines(now: later).joined().contains("removes nothing more"))
+        #expect(!status.lines(now: later).joined().contains("still removing"))
+
+        #expect(try await mac.backup().turnOff() == 0)
+        #expect(mac.drive.names() == names)
+        #expect(names.contains { $0.hasSuffix(file) })
+        #expect(try mac.state() == nil && BackupLeft.isKnown(in: mac.folder))
+    }
+
+    @Test func aRunningRemovalStopsWhenTheCopyShouldStay() async throws {
+        let (mac, _) = try await macWithARecordingOnlyOnDrive()
+        let folder = mac.folder
+        let all = mac.drive.names().count
+        mac.drive.onRequest { _, what in
+            if what.hasPrefix("DELETE") {
+                try? FullBackupState.change(in: folder) { $0?.isLeavingCopy = true }
+            }
+            return nil
+        }
+        await #expect(throws: FullBackupError.turningOff) {
+            _ = try await mac.backup().turnOff(evenIfOnlyOnDrive: true)
+        }
+        mac.drive.onRequest { _, _ in nil }
+        let names = mac.drive.names()
+        #expect(names.count < all && names.count > all / 2)
+        #expect(try mac.state()?.problem == nil)
+
+        #expect(try await mac.backup().turnOff() == 0)
+        #expect(mac.drive.names() == names)
+        #expect(try mac.state() == nil && BackupLeft.isKnown(in: folder))
+    }
+
+    @Test func aChoiceThatCannotBeSavedHoldsUntilRecallQuits() async throws {
+        let (mac, _) = try await macWithARecordingOnlyOnDrive()
+        mac.drive.onRequest { _, _ in .offline }
+        await #expect(throws: URLError.self) {
+            _ = try await mac.backup().turnOff(evenIfOnlyOnDrive: true)
+        }
+        mac.drive.onRequest { _, _ in nil }
+        let names = mac.drive.names()
+        let access = FileManager.default
+        try access.setAttributes([.posixPermissions: 0o500], ofItemAtPath: mac.folder.path)
+        defer {
+            try? access.setAttributes([.posixPermissions: 0o700], ofItemAtPath: mac.folder.path)
+        }
+        var failure: (any Error)?
+        do { try await mac.backup().turnOffWithoutRemoving() } catch { failure = error }
+        let error = try #require(failure)
+        let state = try #require(try mac.state())
+        #expect(state.isLeavingCopy == nil && state.leavesCopy)
+        guard case .failed(_, let text) = TurnOffAnswer(error, isTurningOff: true, leaving: state)
+        else {
+            Issue.record("The person must hear that the choice wasn't saved")
+            return
+        }
+        #expect(text.contains("removes nothing more") && text.contains("couldn’t save your choice"))
+        let settings = lines(for: state)
+        #expect(settings.contains(FullBackupStatus.choiceIsNotSaved))
+        #expect(settings.contains(FullBackupStatus.deletingTheCopyYourself))
+        await #expect(throws: (any Error).self) { _ = try await mac.backup().turnOff() }
+        #expect(mac.drive.names() == names)
+
+        try access.setAttributes([.posixPermissions: 0o700], ofItemAtPath: mac.folder.path)
+        #expect(!BackupLeft.isKnown(in: mac.folder))
+        let report = try delete(on: mac)
+        #expect(report.backupStays == BackupLeft.deleteNote && !report.isClean)
+        #expect(try await mac.backup().turnOff() == 0)
+        #expect(mac.drive.names() == names)
+        #expect(try mac.state() == nil)
+    }
+
+    @Test func aDeleteWhileTheCopyIsLeftSaysThatItStays() async throws {
+        let (mac, _) = try await macWithARecordingOnlyOnDrive()
+        try await leaveWhileABackupRuns(on: mac)
+        let settings = lines(for: try #require(try mac.state()))
+        #expect(!settings.contains(FullBackupStatus.choiceIsNotSaved))
+        #expect(settings.contains(FullBackupStatus.deletingTheCopyYourself))
+        let report = try delete(on: mac)
+        #expect(report.records.audioSegments.count == 2)
+        #expect(report.backupStays == BackupLeft.deleteNote)
+        #expect(!report.records.backupRemovalPending)
+    }
+
+    @Test func aDeleteOnARestoredMacNamesBothCopies() async throws {
+        let (old, _) = try await macWithARecordingOnlyOnDrive()
+        let mac = try await old.restored()
+        try await mac.turnOn()
+        try await leaveWhileABackupRuns(on: mac)
+        let leaving = try delete(on: mac)
+        #expect(leaving.backupStays == BackupLeft.sourceNote + " " + BackupLeft.deleteNote)
+
+        #expect(try await mac.backup().turnOff() == 0)
+        #expect(try delete(on: mac).backupStays == BackupLeft.deleteNote)
+    }
+
+    @Test func aChosenRemovalStillFinishesByItselfAlsoAfterAnEarlierCopyWasLeft() async throws {
+        let (mac, _) = try await macWithARecordingOnlyOnDrive()
+        try await leaveWhileABackupRuns(on: mac)
+        #expect(try await mac.backup().turnOff() == 0)
+        let left = Set(mac.drive.names())
+
+        try await mac.backup().turnOn(code: mac.code, now: later)
+        _ = try await mac.backup().run(now: later.addingTimeInterval(60))
+        try await mac.copy()
+        #expect(try mac.state()?.leavesCopy == false)
+        #expect(mac.drive.names().count > left.count)
+        mac.drive.onRequest { _, _ in .offline }
+        await #expect(throws: URLError.self) {
+            _ = try await mac.backup().turnOff(evenIfOnlyOnDrive: true)
+        }
+        mac.drive.onRequest { _, _ in nil }
+        let saved = try Data(
+            contentsOf: mac.folder.appendingPathComponent(FullBackupState.fileName)
+        )
+        #expect(!String(decoding: saved, as: UTF8.self).contains("isLeavingCopy"))
+        #expect(try mac.state()?.isTurningOff == true)
+
+        _ = try await mac.backup().turnOff()
+        #expect(Set(mac.drive.names()) == left)
+        #expect(try mac.state() == nil)
+    }
+}

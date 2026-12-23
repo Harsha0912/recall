@@ -51,13 +51,23 @@ package enum TurnOffAnswer: Equatable, Sendable {
     case cannotRemove(String)
     case failed(title: String, text: String)
 
-    package init(_ error: any Error, isTurningOff: Bool) {
+    package init(_ error: any Error, isTurningOff: Bool, leaving state: FullBackupState? = nil) {
         let reason = FullBackup.plainText(error)
         switch error {
         case FullBackupError.off: self = .isOff
         case let error as FullBackupError where error.isAQuestion: self = .question(reason)
         case HistoryBackupError.backupNotFound: self = .backupNotFound
         case HistoryBackupError.anotherIsRunning: self = .tryLater
+        case _ where state?.leavesCopy == true:
+            self = .failed(
+                title: "Backups have stopped",
+                text: "Recall removes nothing more from Google Drive, as you chose. It couldn’t "
+                    + "finish turning off yet, and keeps trying while it runs."
+                    + (state?.isLeavingCopy == true
+                        ? ""
+                        : " " + FullBackupStatus.choiceIsNotSaved)
+                    + "\n\n\(reason)"
+            )
         case HistoryBackupError.tablesDamaged:
             self = .cannotRemove(
                 [reason, FullBackupStatus.leavingTheCopy, FullBackupStatus.deletingTheCopyYourself]

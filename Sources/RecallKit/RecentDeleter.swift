@@ -67,7 +67,9 @@ public struct RecentDeleter: Sendable {
         let directory = mediaFolder.dataDirectory
         report.backupStays = BackupLeft.note(deletingFrom: start, in: directory, database: database)
         guard report.records.backupRemovalPending else { return }
-        report.records.backupRemovalPending = FullBackupState.exists(in: directory)
+        report.records.backupRemovalPending =
+            FullBackupState.exists(in: directory)
+            && (try? FullBackupState.load(in: directory))?.leavesCopy != true
         if FullBackupState.isUnreadable(in: directory) {
             report.records.backupCannotBeReached = true
         }

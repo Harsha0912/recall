@@ -263,7 +263,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 )
             } else if backup.isTurningOff {
                 MenuButton(
-                    title: "Try Removing Again",
+                    title: backup.isLeavingCopy
+                        ? "Try Turning Off Again" : "Try Removing Again",
                     action: .retryTurningOff,
                     isEnabled: isDatabaseOpen && !backup.isRemovingBackup
                 )
