@@ -553,16 +553,16 @@ func mutedSystemAudioKeepsTheBrowserAdvice(system: String, advises: Bool) {
 }
 
 @Test(arguments: [
-    ("a Safari window that could not be read", "Quit Safari to record it"),
+    ("a Safari window that could not be read", "Keep Safari closed during calls"),
     (
         "a private window in Safari and a Safari window that could not be read",
-        "Quit Safari to record it"
+        "Keep Safari closed during calls"
     ),
     ("a private window in Firefox", "Firefox has a private window"),
     ("a blocked site in Safari", "Safari has a blocked site open"),
     (
         "Google Chrome is playing and has a window that could not be read",
-        "Quit Google Chrome to record it"
+        "Keep Google Chrome closed during calls"
     ),
     (
         "Google Chrome is playing and has a private window and a blocked site open",
@@ -570,7 +570,7 @@ func mutedSystemAudioKeepsTheBrowserAdvice(system: String, advises: Bool) {
     ),
     (
         "Google Chrome has a window that could not be read, and its sound process has not been seen",
-        "Quit Google Chrome to record it"
+        "Keep Google Chrome closed during calls"
     ),
     (
         "Google Chrome has a private window and a blocked site open, and its sound process has not been seen",
