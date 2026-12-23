@@ -1,4 +1,4 @@
-import concurrent.futures, datetime, gzip, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import datetime, gzip, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -642,6 +642,26 @@ def nearby(this, more):
     return lines
 
 
+def saved_titles():
+    rows = json.loads(ask("/v1/timeline", since=stamp(began), until=stamp(time.time()), limit=200) or b"{}").get("entries") or []
+    return {row.get("windowTitle") for row in rows if row.get("app") == "Garden Notes"}
+
+
+def finish_part(this):
+    number = result["scenes"].index(this)
+    if this.get("collected"):
+        return
+    this["collected"] = True
+    try:
+        for line in collect(this, number):
+            say(line)
+        say(f"PART DONE {number} {this['label']} {this['mode']}")
+    except Exception as error:
+        note("collect", this["label"], this["mode"], repr(error)[:300])
+        say(f"PART FAILED {number} {this['label']} {this['mode']}")
+    (work / f"result-{label}.json.gz").write_bytes(gzip.compress(json.dumps(result).encode()))
+
+
 def collect(this, number):
     since, until = this["marked"] - 3, this["unmarked"] + 4
     found = this.pop("fetched", None) or fetch(this, number)
@@ -730,9 +750,20 @@ try:
     subprocess.run(["/usr/bin/defaults", "write", "com.apple.HIToolbox", "AppleFnUsageType", "-int", "0"])
     notes, secret = stage("Garden Notes", "org.example.notes"), stage("Quiet Notes", SECRET, "110")
     known.update({recall.pid, notes.process.pid, secret.process.pid})
-    for title, color, text in PAGES:
-        notes.line(f"page|{title}|{color}|{text}")
-        time.sleep(5)
+    missing = PAGES
+    for _ in range(3):
+        for title, color, text in missing:
+            notes.line(f"page|{title}|{color}|{text}")
+            time.sleep(8)
+        notes.line("page|Between pages|FFFFFF|between pages")
+        time.sleep(6)
+        there = saved_titles()
+        missing = [page for page in PAGES if page[0] not in there]
+        if not missing:
+            break
+        note("shown again, not in the history yet", [page[0] for page in missing])
+    if missing:
+        raise RuntimeError("EXPECTED PAGE MISSING " + ", ".join(page[0] for page in missing))
     secret_from = time.time()
     secret.line("page|Quiet page|E0E0E0|KESTREL|KESTREL|KESTREL")
     secret.line("place|20|90|620|640")
@@ -762,6 +793,10 @@ try:
     rows = json.loads(ask("/v1/timeline", since=stamp(began), until=stamp(time.time()), limit=200) or b"{}").get("entries") or []
     result["seeded"] = [[row.get("app"), row.get("windowTitle"), row.get("startedAt"), row.get("endedAt")] for row in rows]
     say("SEEDED", len(rows), "entries; of the excluded app", [row for row in result["seeded"] if row[0] == "Quiet Notes"])
+    wanted = ["Juniper shelf plan"] + (["Cedar bench plan", "Hazel frame plan"] if modes in (["lists"], ["given"]) else [])
+    absent = [title for title in wanted if title not in saved_titles()]
+    if absent:
+        raise RuntimeError("EXPECTED PAGE MISSING " + ", ".join(absent))
     if not enable_marker():
         subprocess.run([str(app / "Contents/MacOS/recall"), "quit"], env=dict(os.environ, RECALL_DATA_DIR=str(data)), stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         time.sleep(3)
@@ -809,6 +844,8 @@ try:
             except Exception as error:
                 note("scene", name, how, repr(error)[:300])
                 close()
+            if result["scenes"] and result["scenes"][-1]["name"] == name:
+                finish_part(result["scenes"][-1])
             if marking != usual:
                 marking = usual
                 control(usual)
@@ -817,20 +854,16 @@ try:
             scene("breaks", "0 late", breaks)
         except Exception as error:
             note("scene breaks", repr(error)[:300])
+        finish_part(result["scenes"][-1])
     if darkens:
         go_dark()
     mode("0 late")
     time.sleep(16)
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        waiting = [(this, pool.submit(collect, this, number)) for number, this in enumerate(result["scenes"])]
-        for this, done in waiting:
-            try:
-                for line in done.result():
-                    say(line)
-            except Exception as error:
-                note("collect", this["label"], this["mode"], repr(error)[:300])
+    for this in result["scenes"]:
+        finish_part(this)
 except Exception as error:
     note("stopped", repr(error)[:500])
+    say("STOPPED EARLY", str(error)[:300])
     snap("stopped")
 finally:
     result["status"] = status()

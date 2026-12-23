@@ -31,5 +31,6 @@ look)
         pgrep -f "$here/run.sh" > /dev/null || { sleep 3; grep -q "^OWN WINDOW LOOP FINISHED" "$out" && continue; cat "$out"; echo "LOOP GONE WITHOUT ITS LAST LINE $(date +%s)"; exit 0; }
         sleep 2
     done
-    echo "NOT YET $(date +%s)"; tail -1 "$out" | cut -c1-200 ;;
+    echo "NOT YET $(date +%s)"; tail -1 "$out" | cut -c1-200
+    grep -E "^(BUILT|SEEDED|TABLE|PART|POINTER|COST|WANDER|OPENED|BREAK|COVERED|STOPPED)|^  SUM|^  [0-9]|RESUME" "$out" | cut -c1-240 ;;
 esac
