@@ -518,6 +518,7 @@ private func makeModel(
     #expect(
         VisualAccessModel.checkNote(.confirmed(.now)).contains("still depends on what was recorded")
     )
+    #expect(VisualAccessModel.checkNote(.confirmed(.now)).contains("Images don’t work yet."))
     #expect(!VisualAccessModel.checkNote(.issued(.now)).contains("confirmed."))
 
     let other = ended.connect(entry, host: "com.example.other", team: "OTHERTEAM1")

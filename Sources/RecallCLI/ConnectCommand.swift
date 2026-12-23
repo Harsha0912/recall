@@ -323,7 +323,8 @@ struct ConnectCommand: ParsableCommand {
             "Screen images stay off until you turn them on in Recall. Connect \(kind.displayName), "
             + "then choose Allow Full Access in its row of Recall's AI Apps on This Mac settings to share "
             + "recorded screens without prompts. "
-            + "Otherwise, you review each image request in Recall."
+            + "Otherwise, you review each image request in Recall. "
+            + ScreenImagesNotice.person
         switch kind {
         case .claudeCode, .t3:
             return note

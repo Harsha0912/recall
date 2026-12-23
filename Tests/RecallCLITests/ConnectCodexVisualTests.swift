@@ -394,6 +394,8 @@ func codexRevokeLeavesAnyOtherRelayEntryInPlace(_ conflict: CodexRelayConflict) 
 
 @Test func codexVisualNotesExplainTextAccessReviewAndCleanup() {
     let note = ConnectCommand.visualNote(.codex)
+    #expect(note.contains("Images don’t work yet: AI apps only get text from Recall."))
+    #expect(note.contains("Recall keeps your choice, and it takes effect with a later update."))
     #expect(note.contains("Codex"))
     #expect(note.contains("text tools"))
     #expect(note.contains("transcripts"))

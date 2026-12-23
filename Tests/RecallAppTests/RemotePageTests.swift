@@ -217,7 +217,7 @@ struct RemotePageTests {
         for text in [
             "Include eligible saved screen images",
             "Allow full images without asking each time",
-            "Images can contain visible secrets. Text masking does not apply to pixels.",
+            "Images can contain visible secrets. Text masking does not apply to pixels. Images don’t work yet. What you allow takes effect with a later update.",
             "Start Personal Funnel",
         ] {
             #expect(page.shows(text), "\(text)")
