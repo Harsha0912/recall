@@ -36,9 +36,12 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     public func newRelativePath(kind: MediaKind, date: Date, fileExtension: String) -> String {
-        let day = Self.day(of: date)
         let name = "\(UUID().uuidString).\(fileExtension).\(EncryptedFileFormat.fileExtension)"
-        return [Self.folderName, kind.rawValue, day, name].joined(separator: "/")
+        return "\(Self.day(kind: kind, date: date))/\(name)"
+    }
+
+    static func day(kind: MediaKind, date: Date) -> String {
+        [folderName, kind.rawValue, day(of: date)].joined(separator: "/")
     }
 
     static func day(of date: Date) -> String { dayFormatter().string(from: date) }

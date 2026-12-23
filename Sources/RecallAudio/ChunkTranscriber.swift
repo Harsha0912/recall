@@ -23,6 +23,11 @@ public struct ChunkTranscriber: Sendable {
         self.redactor = redactor
     }
 
+    func prepare() async throws {
+        try await engine.prepare()
+        try? await diarizer?.prepare()
+    }
+
     public func listen(to samples: [Float]) async throws -> Heard {
         try await engine.prepare()
         let segments = try await engine.transcribe(samples: samples)

@@ -9,6 +9,7 @@ public struct RetentionJob: Sendable {
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
     private let lastCleanup: CleanupMark?
+    private let onRemoval: @Sendable () -> Void
 
     public init(
         database: RecallDatabase,
@@ -18,7 +19,8 @@ public struct RetentionJob: Sendable {
         lastCleanup: CleanupMark? = nil,
         freeSpace: @escaping @Sendable (URL) -> Int64? = {
             DatabaseUpgrade.availableBytes(in: $0)
-        }
+        },
+        onRemoval: @escaping @Sendable () -> Void = {}
     ) {
         self.database = database
         self.mediaFolder = mediaFolder
@@ -26,6 +28,74 @@ public struct RetentionJob: Sendable {
         self.mediaFiles = mediaFiles
         self.lastCleanup = lastCleanup
         self.freeSpace = freeSpace
+        self.onRemoval = onRemoval
+    }
+
+    public func dateJump(
+        by dates: CleanupDates,
+        now: Date,
+        steady: CleanupDates.Steady = .now,
+        tidies: Bool = false
+    ) throws -> DateJump? {
+        let jump = try dates.check(
+            now: now,
+            steady: steady,
+            asksAfter: policy.asksAfterJump,
+            newestRecording: newestRecording
+        )
+        if let jump, tidies {
+            _ = try? MediaSweep(
+                database: database,
+                mediaFolder: mediaFolder,
+                mediaFiles: mediaFiles
+            ).run(now: now, sparing: jump.spared)
+        }
+        return jump
+    }
+
+    private func newestRecording(notAfter end: Date) throws -> Date? {
+        let earlier = try EarlierHistory(database: database, folder: mediaFolder).recordings()
+            .map(\.started).filter { $0 <= end }
+        let newest: [Date?] = [earlier.max(), try database.newestRecording(notAfter: end)]
+        return newest.compactMap { $0 }.max()
+    }
+
+    public func oldRecordings(now: Date = Date()) throws -> OldRecordings {
+        let report = try run(now: now, dryRun: true)
+        let budget = report.budget
+        let videos = report.videoSegments.filter { isOnThisMac($0.file) }.count + report.localOnly
+        let sounds = report.audioSegments.filter { isOnThisMac($0.file) }.count
+        let moreVideos: Int = budget?.videoSegments.count ?? 0
+        let moreLocalOnly: Int = budget?.localOnly ?? 0
+        let moreSounds: Int = budget?.audioSegments.count ?? 0
+        let copies = Set(report.backups).union(budget?.backups ?? [])
+        var old = OldRecordings(
+            videos: videos + moreVideos + moreLocalOnly,
+            sounds: sounds + moreSounds,
+            texts: report.textRecords,
+            pins: try expiredPins(now: now),
+            databaseCopies: copies.count,
+            earlier: report.earlierExpired
+        )
+        if report.textRecords > 0, let days = policy.textDays {
+            old.texts += try database.windowCopyCount(
+                from: now.addingTimeInterval(-Double(days) * Self.day),
+                to: now.addingTimeInterval(-OwnWindowReview.copyLife(textDays: days))
+            )
+        }
+        old.olderText = budget?.needsText ?? false
+        return old
+    }
+
+    private func isOnThisMac(_ file: String) -> Bool {
+        (try? mediaFolder.url(for: file)).map {
+            FileManager.default.fileExists(atPath: $0.path)
+        } ?? false
+    }
+
+    private func expiredPins(now: Date) throws -> Int {
+        guard let days = policy.textDays else { return 0 }
+        return try database.pins.count(before: now.addingTimeInterval(-Double(days) * Self.day))
     }
 
     public func run(
@@ -38,6 +108,7 @@ public struct RetentionJob: Sendable {
         let copyVideoCutoff = OwnWindowReview.oldestVideo(videoDays: policy.videoDays, now: now)
         let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
         let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
+        if (local.expired?.removed ?? 0) > 0 { onRemoval() }
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
         var copyFiles: [String] = []
@@ -94,6 +165,12 @@ public struct RetentionJob: Sendable {
             }
             return report
         }
+        if !dryRun,
+            !report.audioSegments.isEmpty || !report.videoSegments.isEmpty
+                || report.textRecords > oldText.textRecords
+        {
+            onRemoval()
+        }
         let directory = mediaFolder.dataDirectory
         let earlier = EarlierHistory(database: database, folder: mediaFolder)
         func isPastItsAge(_ recording: EarlierRecording) -> Bool {
@@ -144,13 +221,13 @@ public struct RetentionJob: Sendable {
         noteEarlier(found)
         for recording in found?.filter(isPastItsAge) ?? [] {
             do {
-                _ = try earlier.remove(recording)
+                if try earlier.remove(recording) { onRemoval() }
             } catch {
                 report.fileErrors.append("\(recording.url.lastPathComponent): \(error)")
             }
         }
         _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
-        sweepLeftovers(into: &report)
+        sweepLeftovers(now: now, into: &report)
         for name in report.backups {
             do {
                 try DatabaseUpgrade.removeBackup(named: name, in: directory)
@@ -159,6 +236,7 @@ public struct RetentionJob: Sendable {
             }
         }
         report.budget = storageBudget()?.enforce(now: now, keepsMedia: keepsMedia)
+        if report.budget?.removedRecordings == true { onRemoval() }
         return report
     }
 
@@ -168,6 +246,7 @@ public struct RetentionJob: Sendable {
         into report: inout RetentionReport
     ) throws {
         let copies = try database.deleteCopiesOfOldText(before: cutoff, copiesBefore: copyCutoff)
+        if copies.records > 0 || !copies.videoSegments.isEmpty { onRemoval() }
         report.videoSegments = copies.videoSegments
         report.frames = copies.frames
         do {
@@ -179,7 +258,9 @@ public struct RetentionJob: Sendable {
             report.fileErrors.append("copies on Google Drive: \(error)")
         }
         deleteFiles(of: &report)
-        report.textRecords = try copies.records + database.deleteText(startedBefore: cutoff)
+        report.textRecords =
+            try copies.records
+            + database.deleteText(startedBefore: cutoff, onRemoval: onRemoval)
     }
 
     private var coverage: CoverageRetention {
@@ -256,13 +337,13 @@ public struct RetentionJob: Sendable {
         }
     }
 
-    private func sweepLeftovers(into report: inout RetentionReport) {
+    private func sweepLeftovers(now: Date, into report: inout RetentionReport) {
         do {
             let sweep = try MediaSweep(
                 database: database,
                 mediaFolder: mediaFolder,
                 mediaFiles: mediaFiles
-            ).run()
+            ).run(now: now)
             report.sweptFiles = sweep.removed
             report.unreadRecordings = sweep.unread
             report.fileErrors += sweep.errors

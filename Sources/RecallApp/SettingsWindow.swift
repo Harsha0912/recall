@@ -52,6 +52,7 @@ final class SettingsModel {
     private let login: LoginItem
     private let usage: () -> String?
     let storage: @Sendable () async throws -> StorageSnapshot
+    var oldRecordings: (@Sendable () async throws -> OldRecordings)?
     let handle: (MenuAction) -> Void
 
     init(
@@ -355,6 +356,15 @@ struct SettingsView: View {
             }
             if model.section == .permissions { permissionRows }
             if model.section == .storage {
+                if let jump = model.state.dateJump, jump.asks {
+                    DateJumpNote(
+                        jump: jump,
+                        isKept: !model.state.asksAboutDate,
+                        movesToDrive: model.state.googleDrive?.isOn == true,
+                        measure: model.oldRecordings,
+                        handle: model.handle
+                    )
+                }
                 StorageSummary(
                     measure: model.storage,
                     mark: model.mark,

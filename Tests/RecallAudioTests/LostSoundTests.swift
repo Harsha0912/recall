@@ -134,6 +134,7 @@ struct LostSoundTests {
                 database: context.database,
                 storedAudio: FakeStoredAudio()
             )
+            let ready = ContinuousClock.now
             let mic = FakeAudioInput()
             let recorder = AudioRecorder(
                 context: context,
@@ -143,7 +144,11 @@ struct LostSoundTests {
                 timing: .fast,
                 workFolder: context.dataDirectory.appendingPathComponent("work"),
                 watchesSleep: false,
-                reportsStreamCounts: true
+                reportsStreamCounts: true,
+                recentClips: RecentClips(
+                    wallClock: { [start] in start + 70 },
+                    steadyClock: { [ready] in ready }
+                )
             )
             self.recorder = recorder
             recorder.onLostSound { range in lost.withLock { $0.append(range) } }

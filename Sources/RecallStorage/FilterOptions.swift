@@ -94,7 +94,7 @@ extension MomentStore {
         let (shown, version, deletions, known) = try database.locked {
             let version = try database.otherConnectionsVersion()
             let deletions = try database.deletions()
-            let known = hidden.isEmpty ? database.knownApps : nil
+            let known = hidden.isEmpty ? database.knownApps[leavesOutEmptied] : nil
             let current = known?.version == version && known?.deletions == deletions
             return (try shownSQL(""), version, deletions, current ? known : nil)
         }
@@ -113,7 +113,7 @@ extension MomentStore {
             database.momentSpan.count(longest: found.longest, version: version)
             guard hidden.isEmpty else { return }
             let unchanged = try database.deletions() == deletions
-            database.knownApps =
+            database.knownApps[leavesOutEmptied] =
                 unchanged ? KnownApps(names: found, version: version, deletions: deletions) : nil
         }
         return found.names(limit: limit)

@@ -84,6 +84,12 @@ public struct BudgetReport: Equatable, Sendable {
 
     public var isOver: Bool { after > budget }
 
+    var removedRecordings: Bool {
+        !dryRun
+            && (!videoSegments.isEmpty || !audioSegments.isEmpty || localOnly > 0
+                || textRecords > 0)
+    }
+
     public var summary: String {
         let failures =
             errors.isEmpty ? "" : " It stopped on an error: \(errors.joined(separator: "; "))."

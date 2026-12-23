@@ -87,6 +87,67 @@ struct MeetingJourneyTests {
         #expect(changed.lines.count == 1)
     }
 
+    @Test func speechDuringAPageFromAHiddenSiteStaysOutAfterThePageWasDeleted() async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let context = fixture.context
+        let start = fixture.start
+        let range = try #require(
+            MeetingNotesRange(start: start, end: start.addingTimeInterval(40))
+        )
+        for (second, text) in [(0.0, "Good morning"), (6, "The vault balance")] {
+            try context.database.transcripts.insert(
+                TranscriptRecord(
+                    stream: .mic,
+                    startedAt: start.addingTimeInterval(second),
+                    endedAt: start.addingTimeInterval(second + 2),
+                    text: text
+                )
+            )
+        }
+        try context.database.moments.insert(
+            Moment(
+                timestamp: start.addingTimeInterval(5),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "Vault",
+                url: "https://vault.example/balance",
+                text: "balance",
+                source: .accessibility,
+                updatedAt: start.addingTimeInterval(30)
+            )
+        )
+        _ = try context.database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: "media/video/day/vault.mp4.enc",
+                startedAt: start.addingTimeInterval(5),
+                endedAt: start.addingTimeInterval(9),
+                bytes: 10,
+                width: 64,
+                height: 36
+            ),
+            frames: [
+                PendingFrame(capturedAt: start.addingTimeInterval(8), offsetMilliseconds: 3_000)
+            ]
+        )
+        try JSONSerialization.data(withJSONObject: ["claudeHiddenHosts": ["vault.example"]])
+            .write(to: context.dataDirectory.appendingPathComponent("config.json"))
+        func quotes() async throws -> [String] {
+            try await MeetingNotesPreview.load(context: context, range: range, micOnly: false)
+                .lines.map(\.quote)
+        }
+        #expect(try await quotes() == ["Good morning"])
+
+        _ = try context.database.deleteRecords(
+            from: start.addingTimeInterval(20),
+            to: .distantFuture
+        )
+
+        #expect(try context.database.moments.count() == 1)
+        #expect(try await quotes() == ["Good morning"])
+    }
+
     @Test func clearingTheReviewInvalidatesWorkAlreadyInProgress() async throws {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }

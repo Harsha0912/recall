@@ -17,6 +17,7 @@ public final class SavedPause: Sendable {
     private struct Seen {
         var stamp: SwitchStamp?
         var paused = true
+        var microphoneIsOff = true
         var reported = false
     }
 
@@ -44,6 +45,11 @@ public final class SavedPause: Sendable {
         return paused
     }
 
+    public var isMicrophoneOff: Bool {
+        let paused = isPaused
+        return paused || seen.withLock { $0.microphoneIsOff }
+    }
+
     private func check() -> (paused: Bool, began: RecordingState?) {
         seen.withLock { seen in
             let stamp = control.stamp()
@@ -52,6 +58,7 @@ public final class SavedPause: Sendable {
             var state = try? control.read()
             if isHeld, state?.paused != true { state = state?.held(until: nil) ?? .unreadable }
             seen.paused = state?.paused ?? true
+            seen.microphoneIsOff = state?.microphoneEnabled != true
             let isSettled =
                 state?.paused == false && stamp.file != .missing && control.stamp() == stamp
             seen.stamp = isSettled ? stamp : nil

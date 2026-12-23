@@ -61,7 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let sessionWatcher = SessionWatcher()
     var context: CaptureContext?
     var sources: LiveSources? { lifecycleCoordinator.sources }
-    var retention = RetentionSchedule()
+    var retention = CleanupTimer()
+    lazy var cleanupDates = CleanupDates(dataDirectory: dataDirectory)
     var databaseWatch: DatabaseFileWatch?
     var startupRecovery: StartupRecovery?
     private(set) var isStarting = false
@@ -138,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         isQuitting = true
         PermissionGuide.shared.close()
+        appUpdater.isQuitting = true
         let closing = remoteAccess.shutdown()
         meetings.shutdown()
         meetingPrompt.dismiss()
@@ -156,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let stopped = await closing.value
             NSApp.reply(toApplicationShouldTerminate: stopped)
             if !stopped {
+                appUpdater.isQuitting = false
                 controller.update {
                     $0.quitCleanupPending = true
                     $0.sourceLines = []
@@ -177,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var recovery =
             (automatic ? startupRecovery : nil) ?? StartupRecovery(dataDirectory: directory)
         recovery.willTry()
+        cleanupDates.launched()
         Task {
             defer { finishStart() }
             do {

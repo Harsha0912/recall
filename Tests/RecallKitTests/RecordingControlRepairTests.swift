@@ -118,7 +118,11 @@ func valuesThatGoMissingAreFilledInAndTheRestIsKept(
     #expect(!resumed.visualRecordEnabled && resumed.videoIsUnknown)
     #expect(try rig.fields()["visualRecordEnabled"] == nil)
     let filmed = try rig.control.update { $0.visualRecordEnabled = true }
-    #expect(filmed == RecordingState(callMode: true))
+    #expect(filmed.visualRecordEnabled && !filmed.videoIsUnknown)
+    #expect(!filmed.microphoneEnabled && filmed.microphoneIsUnknown)
+    #expect(try rig.fields()["microphone"] is NSNull)
+    let heard = try rig.control.update { $0.microphoneEnabled = true }
+    #expect(heard.recordsMicrophone && !heard.microphoneIsUnknown)
 }
 
 @Test(arguments: ["{}", nil])

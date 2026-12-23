@@ -62,13 +62,14 @@ import Testing
         }
         return ""
     }
+    #expect(note(.toggleMicrophone) == SettingsSection.microphoneNote)
     #expect(note(.toggleCallMode) == SettingsSection.callModeNote)
     #expect(note(.toggleVisualRecord).contains("screen text"))
     #expect(note(.toggleSteadySampling).contains("every second"))
     #expect(note(.toggleKeepUnreadAddressLocally).contains("address"))
     #expect(
         switches == [
-            .control(.toggleCallMode), .control(.toggleVisualRecord),
+            .control(.toggleMicrophone), .control(.toggleCallMode), .control(.toggleVisualRecord),
             .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
         ]
     )

@@ -3,6 +3,7 @@ import Foundation
 import RecallCore
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallAudio
 
@@ -17,7 +18,8 @@ private struct Rig {
     init(
         mic: FakeAudioInput = FakeAudioInput(),
         timing: RetryTiming = .fast,
-        options: AudioRecorderOptions = AudioRecorderOptions()
+        options: AudioRecorderOptions = AudioRecorderOptions(),
+        isMicrophoneOff: @escaping @Sendable () -> Bool = { false }
     ) throws {
         self.mic = mic
         context = try makeTestContext()
@@ -29,7 +31,8 @@ private struct Rig {
             options: options,
             timing: timing,
             workFolder: workFolder,
-            watchesSleep: false
+            watchesSleep: false,
+            isMicrophoneOff: isMicrophoneOff
         )
     }
 
@@ -287,4 +290,90 @@ extension RetryTiming {
     await rig.recorder.discardBuffered()
     #expect(rig.handler.events == ["discard"])
     await rig.recorder.stop()
+}
+
+private func state(microphone: Bool, paused: Bool = false, callMode: Bool = false)
+    -> RecordingState
+{
+    var state = RecordingState(paused: paused, callMode: callMode)
+    state.microphoneEnabled = microphone
+    return state
+}
+
+@Test func aMicrophoneTurnedOffNeverStarts() async throws {
+    let rig = try Rig()
+    await rig.recorder.apply(state(microphone: false))
+    try await rig.recorder.start()
+    #expect(rig.mic.startCount == 0)
+    await rig.recorder.apply(state(microphone: false, paused: true))
+    await rig.recorder.apply(state(microphone: false))
+    #expect(rig.mic.startCount == 0 && rig.mic.permissionChecks == 0)
+    #expect(await rig.recorder.statusLine() == "mic off, system off, 0 clips saved")
+    await rig.recorder.apply(state(microphone: true))
+    #expect(rig.mic.isRunning)
+    await rig.recorder.stop()
+}
+
+@Test func turningTheMicrophoneOffKeepsTheSentenceSoFarAndNothingAfter() async throws {
+    let rig = try Rig()
+    try await rig.recorder.start()
+    let began = Date()
+    rig.mic.push(TestAudio.syllables(seconds: 5), startingAt: began)
+    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+
+    await rig.recorder.apply(state(microphone: false))
+    #expect(!rig.mic.isRunning)
+    rig.mic.push(TestAudio.syllables(seconds: 20), startingAt: began.addingTimeInterval(5))
+
+    #expect(await eventually { rig.segments.count == 1 })
+    #expect(await !rig.recorder.isHoldingAudio())
+    await rig.recorder.stop()
+    let saved = try #require(rig.segments.first)
+    #expect(rig.segments.count == 1 && saved.stream == .mic)
+    #expect(saved.endedAt <= began.addingTimeInterval(5.2))
+}
+
+@Test func theMicrophoneSwitchLeavesACallsOtherSideAlone() async throws {
+    let rig = try Rig()
+    await rig.recorder.apply(state(microphone: true, callMode: true))
+    try await rig.recorder.start()
+    let starts = rig.system.startCount
+    #expect(rig.mic.isRunning && rig.system.isRunning)
+
+    await rig.recorder.apply(state(microphone: false, callMode: true))
+    #expect(!rig.mic.isRunning && rig.system.isRunning)
+    await rig.recorder.apply(state(microphone: true, callMode: true))
+    #expect(rig.mic.isRunning && rig.system.isRunning && rig.system.startCount == starts)
+    await rig.recorder.stop()
+}
+
+@Test func pauseStillDropsTheSentenceWhenTheMicrophoneIsTurnedOffToo() async throws {
+    let rig = try Rig()
+    try await rig.recorder.start()
+    rig.mic.push(TestAudio.syllables(seconds: 5), startingAt: Date())
+    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    await rig.recorder.apply(state(microphone: false, paused: true))
+    await rig.recorder.stop()
+    #expect(rig.segments.isEmpty)
+}
+
+@Test func nothingSaidAfterTheClickIsKeptWhileTheMicrophoneIsSlowToStop() async throws {
+    let isOff = OSAllocatedUnfairLock(initialState: false)
+    let rig = try Rig(isMicrophoneOff: { isOff.withLock { $0 } })
+    defer { try? FileManager.default.removeItem(at: rig.context.dataDirectory) }
+    await rig.recorder.apply(state(microphone: true, callMode: true))
+    try await rig.recorder.start()
+    let began = Date()
+    rig.mic.push(TestAudio.syllables(seconds: 5), startingAt: began)
+    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+
+    isOff.withLock { $0 = true }
+    #expect(rig.mic.isRunning)
+    rig.mic.push(TestAudio.syllables(seconds: 20), startingAt: began.addingTimeInterval(5))
+    await rig.recorder.apply(state(microphone: false, callMode: true))
+    #expect(!rig.mic.isRunning && rig.system.isRunning)
+    await rig.recorder.stop()
+    let saved = rig.segments.filter { $0.stream == .mic }
+    #expect(saved.count == 1)
+    #expect(saved.allSatisfy { $0.endedAt <= began.addingTimeInterval(5.2) })
 }

@@ -162,7 +162,9 @@ import Testing
         from: Data(#"{"paused":false}"#.utf8)
     )
     renderer.populate(menu, state: state)
-    try invoke(try #require(menu.item(withTitle: "Screen Video Is Off: Saved Choice Lost…")))
+    try invoke(
+        try #require(menu.item(withTitle: "Video and Microphone Are Off: Saved Choices Lost…"))
+    )
     #expect(actions.last == .settings(.recording))
     try invoke(try #require(menu.item(withTitle: "Search Recall…")))
     #expect(actions.last == .openSearchPage)

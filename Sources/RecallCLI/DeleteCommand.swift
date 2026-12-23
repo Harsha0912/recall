@@ -71,8 +71,17 @@ struct DeleteCommand: ParsableCommand {
             mediaFolder: MediaFolder(dataDirectory: data.directory)
         )
         print("Deleting. This can take a while if you keep a long history.")
-        let report = try deleter.deleteLast(minutes: minutes)
+        let report: DeletionReport
+        do {
+            report = try deleter.deleteLast(minutes: minutes)
+        } catch {
+            FileHandle.standardError.write(Data("\(Self.failureNote)\n".utf8))
+            throw error
+        }
         print(report.summary)
+        if report.records.mayHaveKeptOpenPage {
+            print("If Recall is running, Delete Recent in its menu may be able to remove it.")
+        }
         for failure in report.fileErrors {
             FileHandle.standardError.write(Data("could not delete \(failure)\n".utf8))
         }
@@ -94,9 +103,17 @@ struct DeleteCommand: ParsableCommand {
         )
     }
 
+    static let failureNote =
+        "The delete failed, so recordings may remain. Running it again counts back from that new "
+        + "moment. To reach just as far back, use a longer --last. That also deletes what was "
+        + "recorded since."
+
     static func preview(span: String) -> String {
         """
         This deletes everything Recall saved in the last \(span), including pins.
+        A page already open when that time began is kept, unless it changed since then.
+        If it changed, its older pins and very similar copies go too.
+        While Recall is running, Delete Recent in its menu can remove that page too.
         \(RecentDeleter.olderCopiesNote)
         It cannot be undone. Run again with --yes to delete.
         """

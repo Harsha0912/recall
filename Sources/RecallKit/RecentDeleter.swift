@@ -9,17 +9,41 @@ public struct RecentDeleter: Sendable {
     private let database: RecallDatabase
     private let mediaFolder: MediaFolder
     private let playbackFolder: URL
+    private let mediaFiles: LazyMediaFiles?
 
-    public init(database: RecallDatabase, mediaFolder: MediaFolder, playbackFolder: URL? = nil) {
+    public init(
+        database: RecallDatabase,
+        mediaFolder: MediaFolder,
+        playbackFolder: URL? = nil,
+        mediaFiles: LazyMediaFiles? = nil
+    ) {
         self.database = database
         self.mediaFolder = mediaFolder
+        self.mediaFiles = mediaFiles
         self.playbackFolder =
             playbackFolder ?? EncryptedFileStore.playbackFolder(for: mediaFolder.dataDirectory)
     }
 
     @discardableResult
     public func deleteLast(minutes: Int, now: Date = Date()) throws -> DeletionReport {
-        try delete(from: now.addingTimeInterval(-Double(minutes) * 60), to: .distantFuture)
+        try delete(DeletionPeriod(minutes: minutes, now: now))
+    }
+
+    @discardableResult
+    public func delete(_ period: DeletionPeriod) throws -> DeletionReport {
+        try delete(from: period.start, to: .distantFuture)
+    }
+
+    @discardableResult
+    public func retry(
+        _ period: DeletionPeriod,
+        now: Date = Date(),
+        instant: ContinuousClock.Instant = .now
+    ) throws -> DeletionReport {
+        guard !period.clockWasSetBack(now: now, instant: instant) else { throw ClockSetBack() }
+        var report = try delete(from: period.start, to: period.end)
+        report.keptAfter = period.end
+        return report
     }
 
     @discardableResult
@@ -32,13 +56,17 @@ public struct RecentDeleter: Sendable {
             beforeScrub: {
                 removeFiles(of: $0, into: &report)
                 deleteEarlier(from: start, to: end, into: &report)
-            }
+            },
+            readingPendingWith: mediaFiles.map { files in { try files.store() } }
         )
         return report
     }
 
     private func removeFiles(of records: DeletedRecords, into report: inout DeletionReport) {
         report.filesDeleted = records.pendingFilesDeleted
+        report.fileErrors += records.pendingFilesUnread.map {
+            "\($0): kept, because Recall could not read when it was recorded"
+        }
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
         forgetOnDrive(files, into: &report)
         for file in files {
@@ -89,6 +117,7 @@ public struct DeletionReport: Equatable, Sendable {
     public var fileErrors: [String] = []
     fileprivate var driveRemovalQueued = false
     package var driveCopiesMayRemain = false
+    package var keptAfter: Date?
 
     public init(records: DeletedRecords) {
         self.records = records
@@ -122,7 +151,18 @@ public struct DeletionReport: Equatable, Sendable {
         if driveRemovalQueued {
             notes += " Removal of matching copies on Google Drive is pending."
         }
+        if let keptAfter {
+            notes +=
+                " Everything dated after \(DeletionPeriod.text(keptAfter)) was kept, except any "
+                + "recordings of Recall’s own windows that had to go, with everything else in "
+                + "those videos."
+        }
         notes += " Copies shared outside Recall are unaffected."
+        if records.mayHaveKeptOpenPage {
+            notes +=
+                " Recall could not tell whether the last page from before that time was still "
+                + "open, so it was kept. To remove it, delete a longer period."
+        }
         guard records.purged else {
             return "Removed \(counts). The text is gone from search, but scrubbing it from "
                 + "the database file did not finish. Recall will finish it later." + notes

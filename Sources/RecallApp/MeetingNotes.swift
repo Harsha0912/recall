@@ -145,10 +145,19 @@ struct MeetingNotesPreview: Sendable {
             limit: 10_001
         )
         guard observations.count <= 10_000 else { throw MeetingNotesError.tooManyWindows }
+        let readable = try Set(
+            context.database.hiding(ShareFilter()).moments.windowObservations(
+                during: [DateInterval(start: range.start, end: range.end)],
+                limit: 10_001
+            ).map(\.id)
+        )
         let hidden =
             try observations.compactMap { moment -> DateInterval? in
                 try Task.checkCancellation()
                 let end = max(moment.timestamp, moment.updatedAt ?? moment.timestamp)
+                if !filter.hosts.isEmpty, !readable.contains(moment.id) {
+                    return DateInterval(start: moment.timestamp, end: end)
+                }
                 guard !OwnApp.isRecall(moment.bundleID) || filter.hidesRecallItself,
                     filter.hides(
                         bundleID: moment.bundleID,

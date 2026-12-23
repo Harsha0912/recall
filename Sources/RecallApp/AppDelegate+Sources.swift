@@ -44,6 +44,7 @@ extension AppDelegate {
                 control.currentOrPaused()
             },
             isPaused: isPaused,
+            isMicrophoneOff: { pause.isMicrophoneOff },
             frames: frames,
             liveCoverage: coverage
         ).map { source -> any StatusSource in
