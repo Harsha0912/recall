@@ -52,13 +52,17 @@ enum VoiceInput: CaseIterable {
     }
 }
 
-private func numberedFormat(inputs: UInt32, interleaved: Bool = false) throws -> AVAudioFormat {
+private func numberedFormat(
+    inputs: UInt32,
+    interleaved: Bool = false,
+    rate: Double = 48_000
+) throws -> AVAudioFormat {
     let layout = try #require(
         AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | inputs)
     )
     return AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
-        sampleRate: 48_000,
+        sampleRate: rate,
         interleaved: interleaved,
         channelLayout: layout
     )
@@ -113,6 +117,37 @@ func resamplerKeepsAVoiceOnNumberedInputs(inputs: UInt32, voice: VoiceInput) thr
         .flatMap { resampler.convert($0) }
 
     #expect((0.025...0.035).contains(output.map(abs).max() ?? 0))
+}
+
+@Test(arguments: [2, 3, 4, 9] as [UInt32], [false, true])
+func resamplerAddsUpTheVoicesOfAllNumberedInputs(inputs: UInt32, interleaved: Bool) throws {
+    let format = try numberedFormat(inputs: inputs, interleaved: interleaved)
+    let tone = TestAudio.tone(seconds: 1, frequency: 440, level: 0.05, rate: 48_000)
+    let resampler = try AudioResampler(from: format)
+
+    let output = try pieces(of: tone, in: format, hears: { _ in true })
+        .flatMap { resampler.convert($0) }
+
+    let expected = 0.05 * Float(inputs)
+    #expect(abs((output.map(abs).max() ?? 0) - expected) < 0.05 * expected)
+}
+
+@Test func resamplerRefusesABufferThatDoesNotFitTheNumberedInputs() throws {
+    let format = try numberedFormat(inputs: 4)
+    let tone = TestAudio.tone(seconds: 0.1, frequency: 440, rate: 48_000)
+    let resampler = try AudioResampler(from: format)
+    for other in [
+        try numberedFormat(inputs: 2), try numberedFormat(inputs: 6),
+        try numberedFormat(inputs: 4, interleaved: true),
+        try numberedFormat(inputs: 4, rate: 44_100),
+    ] {
+        for buffer in try pieces(of: tone, in: other, hears: { _ in true }) {
+            #expect(resampler.convertedSamples(buffer) == nil)
+        }
+    }
+    for buffer in try pieces(of: tone, in: format, hears: { _ in true }) {
+        #expect(resampler.convertedSamples(buffer)?.isEmpty == false)
+    }
 }
 
 private func describedFormat(_ labels: [AudioChannelLabel]) throws -> AVAudioFormat {

@@ -61,20 +61,29 @@ final class AudioResampler: @unchecked Sendable {
         return status == noErr ? tag : nil
     }
 
+    private static func fits(_ format: AVAudioFormat, _ declared: AVAudioFormat) -> Bool {
+        format.channelCount == declared.channelCount && format.sampleRate == declared.sampleRate
+            && format.commonFormat == declared.commonFormat
+            && format.isInterleaved == declared.isInterleaved
+    }
+
     private static func sum(
         _ buffer: AVAudioPCMBuffer,
+        declared: AVAudioFormat,
         as format: AVAudioFormat,
         gain: Float
     ) -> AVAudioPCMBuffer? {
-        guard let channels = buffer.floatChannelData,
+        guard fits(buffer.format, declared), let channels = buffer.floatChannelData,
             let summed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
             let samples = summed.floatChannelData?[0]
         else { return nil }
         summed.frameLength = buffer.frameLength
+        let count = Int(declared.channelCount)
+        let stride = buffer.stride
         for frame in 0..<Int(buffer.frameLength) {
             var total: Float = 0
-            for channel in 0..<Int(buffer.format.channelCount) {
-                total += channels[channel][frame * buffer.stride]
+            for channel in 0..<count {
+                total += channels[channel][frame * stride]
             }
             samples[frame] = max(-1, min(1, total * gain))
         }
@@ -90,7 +99,9 @@ final class AudioResampler: @unchecked Sendable {
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
         guard buffer.frameLength > 0,
             let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity),
-            let input = summedFormat.map({ Self.sum(buffer, as: $0, gain: gain) }) ?? buffer
+            let input = summedFormat.map({ format in
+                Self.sum(buffer, declared: inputFormat, as: format, gain: gain)
+            }) ?? buffer
         else {
             return nil
         }
