@@ -38,6 +38,24 @@ func press(_ pid: Int32, _ title: String) -> Int32 {
     return -99
 }
 
+func menu(_ pid: Int32) {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 3)
+    guard let bar = attribute(app, "AXExtrasMenuBar"), let item = (attribute(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first else {
+        print("MENU not found")
+        return
+    }
+    AXUIElementSetMessagingTimeout(item, 3)
+    let icon = ["AXTitle", "AXDescription", "AXHelp"].compactMap { attribute(item, $0) as? String }.filter { !$0.isEmpty }
+    let pressed = AXUIElementPerformAction(item, "AXPress" as CFString).rawValue
+    usleep(800_000)
+    let lists = attribute(item, "AXChildren") as? [AXUIElement] ?? []
+    let rows = lists.flatMap { attribute($0, "AXChildren") as? [AXUIElement] ?? [] }
+    let titles = rows.prefix(16).compactMap { attribute($0, "AXTitle") as? String }.filter { !$0.isEmpty }
+    print("MENU icon \(icon.joined(separator: " / ")) pressed \(pressed) rows \(titles.joined(separator: " / "))".replacingOccurrences(of: "\n", with: " "))
+    Hands().key(53)
+}
+
 func running(_ bundle: String) -> NSRunningApplication? {
     NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
 }
@@ -292,6 +310,8 @@ if Bundle.main.bundleIdentifier == "test.example.longcall" {
     print("ACCESS accessibility \(AXIsProcessTrusted()) screen \(CGPreflightScreenCaptureAccess()) post \(CGPreflightPostEventAccess()) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
 } else if args.count == 4, args[1] == "press", let pid = Int32(args[2]) {
     print("PRESS \(args[3]) \(press(pid, args[3]))")
+} else if args.count == 3, args[1] == "menu", let pid = Int32(args[2]) {
+    menu(pid)
 } else if args.count == 7, args[1] == "drive", let seconds = Double(args[3]) {
     drive(args[2], seconds, args[4], args[5], args[6])
 } else if args.count == 2, args[1] == "windows" {

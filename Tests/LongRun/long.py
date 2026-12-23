@@ -40,7 +40,7 @@ PORT = 48731
 cycles = max(4, round(hours))
 scale = hours / cycles
 env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"longtest.{os.getpid()}", RECALL_TEST_HOOKS="1")
-marks, spans, calls, problems = {}, [], [], collections.Counter()
+marks, spans, calls, tries, problems = {}, [], [], [], collections.Counter()
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -335,6 +335,62 @@ def rest(kind, length):
     watch.present = True
 
 
+def sound_part(browser, case, now, length=45):
+    began = time.time()
+    time.sleep(length - 8)
+    for line in watch.status().get("sources") or []:
+        if "system" in line.lower():
+            say("  TRY SAYS", browser, "|", case, "|", now, "|", line.replace("\n", " ")[:400])
+    try:
+        shown = subprocess.run([HANDS, "menu", str(watch.recall.pid)], capture_output=True, text=True, timeout=30).stdout.strip()
+    except subprocess.TimeoutExpired:
+        shown = "MENU timed out"
+    say("  TRY MENU", browser, "|", case, "|", now, "|", shown[:700])
+    time.sleep(max(0, length - (time.time() - began)))
+    tries.append((browser, case, now, began, time.time()))
+
+
+def sound_tries():
+    def close(name):
+        subprocess.run(["/usr/bin/pkill", "-x", name])
+        time.sleep(3)
+
+    def show(name):
+        extra = ["--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={work / 'chrome'}"] if name != "Safari" else []
+        subprocess.run(["/usr/bin/open", "-a", name, base + "/page0.html", *extra])
+        time.sleep(5)
+
+    say("SOUND TRIES call mode", command("call-mode", "on") if arm != "steady" else "on already")
+    close("Safari")
+    for name in ("Safari", "Google Chrome"):
+        if not pathlib.Path(f"/Applications/{name}.app").exists():
+            say("SOUND TRIES", name, "is not on this Mac")
+            continue
+        cases = ["opened during", "opened before"] + (["address typed before"] if name == "Safari" else [])
+        for case in cases:
+            if case != "opened during":
+                show(name)
+            if case == "address typed before":
+                drive("web", 12)
+            subprocess.run(["/usr/bin/open", CALL])
+            time.sleep(3)
+            if case == "opened during":
+                sound_part(name, case, "not open yet")
+                show(name)
+            sound_part(name, case, "open")
+            close(name)
+            sound_part(name, case, "closed again")
+            close("Call")
+
+
+def score_tries():
+    for browser, case, now, began, ended in tries:
+        entries = sorted(texts(json.loads(ask("/v1/transcript", since=stamp(began - 30), until=stamp(ended + 30), limit=2000))))
+        inside = [(at, text) for at, text in entries if began <= at <= ended]
+        said = sum(len(text.split()) for _, text in inside)
+        say("SOUND TRY", browser, "|", case, "|", now, "| words", said, "in", round(ended - began), "s, first after", round(inside[0][0] - began, 1) if inside else None, "last after", round(inside[-1][0] - began, 1) if inside else None)
+
+
 def sound_line(with_safari):
     for line in watch.status().get("sources") or []:
         if "system" in line.lower():
@@ -591,6 +647,8 @@ try:
             interim(looked, time.time() - 90)
             looked = time.time() - 90
             watch.fresh_block()
+    if hours < 1:
+        sound_tries()
     ended = time.time()
     watch.present = False
     time.sleep(90)
@@ -617,6 +675,7 @@ try:
     times = open_pictures(started, ended, 900)
     gaps(sorted(times + found))
     hear(started)
+    score_tries()
     compare()
     if arm == "steady":
         say("ROWS", command("debug", "rows", "--from", stamp(started), "--to", stamp(ended)))
