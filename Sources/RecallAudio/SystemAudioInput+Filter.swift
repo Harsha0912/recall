@@ -371,7 +371,10 @@ extension SystemAudioInput {
                         countSurvey(session: current) { $0.listing.finish(elapsed) }
                     }
                 }
-                apps = try await source.listedApps(session: current)
+                let listed = try await source.listedApps(session: current)
+                apps =
+                    self?.needsAnotherLook(at: listed, session: current) == true
+                    ? try await source.listedApps(session: current) : listed
             }
             try Task.checkCancellation()
             guard let generation = self?.inspectionGeneration(session: current),
@@ -474,6 +477,15 @@ extension SystemAudioInput {
         }
         guard !refused else { return }
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
+    }
+
+    private func needsAnotherLook(at listed: [ListedApp], session current: Int) -> Bool {
+        guard !meeting.isManual, let generation = inspectionGeneration(session: current),
+            let app = meeting.app(for: generation),
+            let problem = CallStop.inRecordingList(app, listed)
+        else { return false }
+        logSurvey("call app looked up again: \(problem.rawValue)")
+        return true
     }
 
     private func refusal(

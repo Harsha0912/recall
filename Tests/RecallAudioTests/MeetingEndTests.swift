@@ -219,6 +219,10 @@ struct CallStopTests {
         call.logged.withLock { $0.filter { $0.hasPrefix("call sound stopped") } }
     }
 
+    private func looks(_ call: EndingCall) -> [String] {
+        call.logged.withLock { $0.filter { $0.hasPrefix("call app looked up again") } }
+    }
+
     @Test(arguments: Cause.allCases)
     func aCallThatStopsSaysWhyOnceInFixedWords(_ cause: Cause) async throws {
         let call = try EndingCall()
@@ -285,6 +289,133 @@ struct CallStopTests {
         #expect(
             stops(call) == ["call sound stopped: the privacy check failed or took too long"]
         )
+        #expect(try call.saved().isEmpty)
+        await call.close()
+    }
+
+    enum Slip: CaseIterable, Sendable {
+        case missing, withoutID, changed, twice, empty
+
+        var reason: String {
+            switch self {
+            case .missing, .empty: "the call app is not in the screen recording list"
+            case .withoutID: "the call app has no ID in the screen recording list"
+            case .changed: "the call app has a different ID in the screen recording list"
+            case .twice: "the call app is twice in the screen recording list"
+            }
+        }
+
+        fileprivate func list(for call: EndingCall) -> [ListedApp] {
+            let other = ListedApp(processID: call.app.processID, bundleID: "com.example.new")
+            return switch self {
+            case .missing: [call.next]
+            case .withoutID: [ListedApp(processID: call.app.processID, bundleID: ""), call.next]
+            case .changed: [other, call.next]
+            case .twice: [call.app, other]
+            case .empty: []
+            }
+        }
+    }
+
+    @Test(arguments: Slip.allCases, [false, true])
+    func oneWrongListDoesNotEndTheCall(_ slip: Slip, atTheEnd: Bool) async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        let before = call.source.listingCount
+        call.source.answerNext([slip.list(for: call)])
+        if !atTheEnd {
+            await call.input.refreshFilter()
+            #expect(call.source.listingCount == before + 2)
+            #expect(call.input.meeting.approvedApp == call.app)
+        }
+        call.hangUp()
+        #expect(await call.report() == true)
+        #expect(call.source.listingCount == before + (atTheEnd ? 2 : 3))
+        #expect(stops(call).isEmpty)
+        #expect(looks(call) == ["call app looked up again: " + slip.reason])
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
+    @Test(arguments: Slip.allCases)
+    func aSecondWrongListEndsTheCall(_ slip: Slip) async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        let before = call.source.listingCount
+        call.source.answerNext([[call.next], slip.list(for: call)])
+        await call.input.refreshFilter()
+        #expect(looks(call) == ["call app looked up again: " + Slip.missing.reason])
+        #expect(stops(call) == ["call sound stopped: " + slip.reason])
+        #expect(call.source.listingCount == before + 2)
+        #expect(call.input.meeting.approvedApp == nil)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+    }
+
+    enum Interruption: CaseIterable, Sendable {
+        case pause, lock, permission
+    }
+
+    @Test(arguments: Interruption.allCases)
+    func anInterruptionDuringTheSecondLookStopsTheCall(_ kind: Interruption) async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        let (input, source, epoch) = (call.input, call.source, call.epoch)
+        let before = source.listingCount
+        call.source.answerNext([[call.next]])
+        call.source.onEachListing { count in
+            guard count == before + 2 else { return }
+            switch kind {
+            case .pause: input.meeting.setSuspended(true, discarding: true)
+            case .lock: epoch.withLock { $0 = nil }
+            case .permission: source.setPermission(.missing("Screen Recording"))
+            }
+        }
+        await call.input.refreshFilter()
+        #expect(call.source.listingCount == before + 2)
+        #expect(call.input.meeting.approvedApp == nil)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        await call.close()
+    }
+
+    @Test func aPrivateWindowOpenedDuringTheSecondLookStopsTheCall() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        let (survey, before) = (call.survey, call.source.listingCount)
+        let opened = call.privateBrowser
+        call.source.answerNext([[call.next]])
+        call.source.onEachListing { count in
+            if count == before + 2 { survey.set(opened) }
+        }
+        await call.input.refreshFilter()
+        #expect(call.source.listingCount == before + 2)
+        #expect(looks(call).count == 1)
+        #expect(stops(call) == ["call sound stopped: a privacy check muted the call app"])
+        #expect(call.input.meeting.approvedApp == nil)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        await call.close()
+    }
+
+    @Test func aPrivateWindowIsNeverGivenASecondLook() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        let before = call.source.listingCount
+        call.survey.set(call.privateBrowser)
+        await call.input.refreshFilter()
+        #expect(call.source.listingCount == before + 1)
+        #expect(looks(call).isEmpty)
+        #expect(call.input.meeting.approvedApp == nil)
+        call.survey.set(AudioSilence(bundleIDs: []))
+        await call.input.refreshFilter()
+        call.hangUp()
+        #expect(await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
