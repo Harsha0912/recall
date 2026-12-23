@@ -30,7 +30,7 @@ struct IndexCommand: AsyncParsableCommand {
                 print("             \(setup.unavailableReason)")
             }
             guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-                print("Index:       no recordings yet.")
+                print("Index:       \(MissingDatabase.line(in: data.directory))")
                 return
             }
             let counts = try database.embeddings.counts(model: setup.model.id)
@@ -51,7 +51,7 @@ struct IndexCommand: AsyncParsableCommand {
         func run() async throws {
             let setup = try MeaningSetup.load(dataDirectory: data.directory)
             guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-                print("No recordings yet.")
+                print(MissingDatabase.line(in: data.directory))
                 return
             }
             if !setup.folder.isDownloaded(setup.model) {

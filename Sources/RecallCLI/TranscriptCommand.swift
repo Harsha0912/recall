@@ -51,7 +51,7 @@ struct TranscriptListCommand: ParsableCommand {
     func run() throws {
         let since = try filters.sinceDate(default: "30m") ?? .distantPast
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print(filters.json ? "[]" : "No recordings yet.")
+            print(filters.json ? "[]" : MissingDatabase.line(in: data.directory))
             return
         }
         let records = try database.transcripts.segments(from: since, to: .distantFuture)
@@ -84,7 +84,7 @@ struct TranscriptSearchCommand: ParsableCommand {
     func run() throws {
         let since = try filters.sinceDate(default: nil)
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print(filters.json ? "[]" : "No recordings yet.")
+            print(filters.json ? "[]" : MissingDatabase.line(in: data.directory))
             return
         }
         let hits = try database.transcripts.search(

@@ -20,7 +20,8 @@ struct PinsCommand: ParsableCommand {
 
     func run() throws {
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print("No pins yet.")
+            let missing = MissingDatabase(in: data.directory)
+            print(missing == .nothingRecorded ? "No pins yet." : missing.line)
             return
         }
         print(PinFormatter.text(try database.pins.newest(limit: limit)))
