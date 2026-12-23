@@ -111,6 +111,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
+        let watch = DisplayWatch()
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let surveyed: SurveyedScreen
@@ -178,6 +179,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
             guard opening == token else { throw CancellationError() }
             quickStarts = 0
             watchForChanges(flow: flow, onStop: stopped)
+            let places = content.displays.map { ($0.displayID, $0.frame) }
+            watchDisplays(
+                watch,
+                recording: Dictionary(places, uniquingKeysWith: { first, _ in first }),
+                onStop: stopped
+            )
             photographOwnWindows(for: flow, showsCursor: settings.trial.steadySampling)
         } catch {
             if opening == token { await stop() }
@@ -529,6 +536,24 @@ public actor ScreenCaptureFrameSource: FrameSource {
         camera.look()
     }
 
+    func watchDisplays(
+        _ watch: DisplayWatch,
+        recording places: [UInt32: CGRect],
+        center: NotificationCenter = .default,
+        onStop: @escaping @Sendable (String) -> Void
+    ) {
+        observers.append(
+            center.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                if watch.needsRestart(recording: places) { onStop(Self.displaysChanged) }
+            }
+        )
+        if watch.changedDuringStart { onStop(Self.displaysChanged) }
+    }
+
     private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
         refresher = makeRefresher(for: flow) { source, watch in
             try await source.survey(watch: watch)
@@ -540,13 +565,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
             flow.windowAppeared(at: ContinuousClock.now)
             Task { await self?.refresh(for: flow) }
         }
-        observers.append(
-            NotificationCenter.default.addObserver(
-                forName: NSApplication.didChangeScreenParametersNotification,
-                object: nil,
-                queue: nil
-            ) { _ in onStop(Self.displaysChanged) }
-        )
         let center = NSWorkspace.shared.notificationCenter
         for name in [
             NSWorkspace.didLaunchApplicationNotification,
