@@ -115,7 +115,7 @@ private func recorder(
 
     await source.send(squareFrame(x: 0, at: 1))
     await source.send(squareFrame(x: 100, at: 400))
-    try await waitUntil { await frames.frameCounts().seen == 2 }
+    try await waitUntil { await frames.statusLine().contains("could not save video") }
     #expect(await frames.statusLine().contains("could not save video"))
 
     await source.send(squareFrame(x: 200, at: 800))
