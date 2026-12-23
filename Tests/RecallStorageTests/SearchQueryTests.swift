@@ -105,3 +105,13 @@ func aWordInsideTextWithoutSpacesIsNotFoundYet(text: String, word: String) throw
     #expect(try store.search(word).isEmpty)
     #expect(try store.search(word + "*").isEmpty)
 }
+
+@Test func aShortLastWordOfALongSearchIsNotLookedUp() {
+    let words = (10..<(10 + SearchQuery.mostWords)).map { "planword\($0)" }
+    let long = words.joined(separator: " ")
+
+    #expect(!SearchQuery.looksUpLastWord(of: long + " thx*"))
+    #expect(SearchQuery.looksUpLastWord(of: long + " planwordlonger*"))
+    #expect(SearchQuery.looksUpLastWord(of: words.dropLast().joined(separator: " ") + " thx*"))
+    #expect(!SearchQuery.looksUpLastWord(of: " "))
+}
