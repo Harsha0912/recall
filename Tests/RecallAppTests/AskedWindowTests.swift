@@ -84,6 +84,28 @@ struct AskedWindowTests {
         #expect(steps(from: other, opening: window) == asked)
     }
 
+    @Test func aLateAnswerComesForwardOnlyWhereItWasAskedFor() throws {
+        let others = NSWorkspace.shared.runningApplications.filter { $0 != .current }
+        try #require(others.count > 1)
+        let first = others[0]
+        let second = others[1]
+        func steps(from app: NSRunningApplication?, front: NSRunningApplication?) -> [String] {
+            var steps: [String] = []
+            AskedWindow.answering(
+                askedFrom: app,
+                front: { front },
+                comeForward: { steps.append("forward") },
+                isActive: { true },
+                giveBack: { steps.append("back to \($0.processIdentifier)") }
+            ) { steps.append("answer") }
+            return steps
+        }
+        let back = "back to \(first.processIdentifier)"
+        #expect(steps(from: first, front: first) == ["forward", "answer", back])
+        #expect(steps(from: first, front: second) == ["answer"])
+        #expect(steps(from: first, front: .current) == ["forward", "answer"])
+    }
+
     @Test func thePanelComesForwardOnlyWhenSomeoneAskedForIt() throws {
         let panel = SearchPanelController()
         var asked = 0

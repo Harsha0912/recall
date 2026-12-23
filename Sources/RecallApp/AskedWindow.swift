@@ -47,6 +47,27 @@ enum AskedWindow {
         return question()
     }
 
+    static func answering(
+        askedFrom app: NSRunningApplication?,
+        front: @MainActor () -> NSRunningApplication? = {
+            NSWorkspace.shared.frontmostApplication
+        },
+        comeForward: @MainActor () -> Void = { Self.comeForward() },
+        isActive: @MainActor () -> Bool = { NSApp.isActive },
+        giveBack: @MainActor (NSRunningApplication) -> Void = { $0.activate(options: []) },
+        _ answer: () -> Void
+    ) {
+        let current = front()
+        guard current == app || current == .current else { return answer() }
+        asking(
+            front: { current },
+            comeForward: comeForward,
+            isActive: isActive,
+            giveBack: giveBack,
+            answer
+        )
+    }
+
     @MainActor private final class Origin {
         private(set) var app: NSRunningApplication?
 

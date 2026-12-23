@@ -263,6 +263,7 @@ extension AppDelegate {
         func isCurrent() -> Bool {
             canAccess(context) && watch.isStillThere()
         }
+        let asked = NSWorkspace.shared.frontmostApplication
         guard DeleteDialogs.confirm(minutes: minutes, isCurrent: isCurrent) else { return }
         interruptMeetings(forget: true)
         contextRange.cancel()
@@ -292,12 +293,12 @@ extension AppDelegate {
                 guard isCurrent() else { return }
                 searchPanel.dismiss()
                 logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
-                DeleteDialogs.showResult(report)
+                AskedWindow.answering(askedFrom: asked) { DeleteDialogs.showResult(report) }
             } catch {
                 controller.update { $0.deletionsRunning -= 1 }
                 logger.error("delete failed: \(String(describing: error), privacy: .private)")
                 guard isCurrent() else { return }
-                DeleteDialogs.showProblem(error)
+                AskedWindow.answering(askedFrom: asked) { DeleteDialogs.showProblem(error) }
             }
         }
     }
