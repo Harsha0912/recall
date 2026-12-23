@@ -29,6 +29,11 @@ import Testing
             soundStopped: true,
             episode: UUID()
         ),
+        MeetingStatus(
+            active: MeetingEndpoint(app: .meet, pid: 7),
+            soundStopped: true,
+            episode: UUID()
+        ),
         MeetingStatus(notice: .audioStopped),
         MeetingStatus(notice: .notConfirmed),
         MeetingStatus(notice: .microphone),
