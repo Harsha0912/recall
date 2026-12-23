@@ -134,6 +134,7 @@ class Watch(threading.Thread):
         self.ten, self.block = Tally(), Tally()
         self.recall, self.present, self.count, self.ended = None, False, 0, False
         self.states, self.lines, self.heard = collections.Counter(), [], []
+        self.sizes, self.told = [], 0.0
 
     def status(self):
         try:
@@ -174,6 +175,8 @@ class Watch(threading.Thread):
                     continue
                 size = info.ri_phys_footprint / 1048576
                 held += size
+                if self.recall and pid == self.recall.pid:
+                    self.sizes.append((time.time(), pid, size))
                 before = self.use.get(pid, 0)
                 self.use[pid] = info.ri_diskio_byteswritten
                 for tally in (self.ten, self.block):
@@ -199,11 +202,20 @@ class Watch(threading.Thread):
             try:
                 self.tick(now - last)
                 recall = self.recall
+                if recall and now - self.told >= 300:
+                    self.told = now
+                    self.real_memory(recall.pid)
                 if recall and now - self.ten.began >= 600:
                     self.row(recall.pid)
             except Exception as error:
                 problems[f"the test's own measuring failed: {type(error).__name__}"] += 1
             last = now
+
+    def real_memory(self, pid):
+        out = subprocess.run(["/usr/bin/top", "-l", "1", "-pid", str(pid), "-stats", "pid,mem,cmprs,cpu"], capture_output=True, text=True, timeout=60).stdout
+        cells = (out.splitlines() or [""])[-1].split()
+        shown = cells[1:3] if cells[:1] == [str(pid)] else ["none", "none"]
+        say("MEM", time.strftime("%H:%M:%S"), "minute", round((time.time() - started) / 60), "pid", pid, "top", shown[0], "compressed", shown[1], "footprint", round(self.sizes[-1][2], 1) if self.sizes else None)
 
     def fresh_block(self):
         self.tick(0)
@@ -378,6 +390,31 @@ def revive(back):
     say("  RESTARTED BY THE TEST at", time.strftime("%H:%M:%S"), "so the later hours still count")
     watch.recall = None
     watch.recall = start_recall(False)
+
+
+def hourly_lows(sizes, since, until):
+    runs, rising = [], False
+    for at, pid, size in sizes:
+        if not since <= at <= until:
+            continue
+        if not runs or runs[-1][0] != pid:
+            runs.append((pid, at, {}))
+        hour = int((at - runs[-1][1]) // 3600)
+        lows = runs[-1][2]
+        lows[hour] = min(lows.get(hour, size), size)
+    for pid, began, hours_ in runs:
+        ended = max(at for at, who, _ in sizes if who == pid and at <= until)
+        whole = [hours_[hour] for hour in sorted(hours_) if began + (hour + 1) * 3600 <= ended + 60]
+        most = now = 0
+        for before, after in zip(whole, whole[1:]):
+            now = now + 1 if after > before * 1.02 else 0
+            most = max(most, now)
+        rising = rising or most >= 3
+        say("MEMORY lowest of each full hour, MB", [round(low, 1) for low in whole], "pid", pid, "rises in a row", most, "| VERDICT", "RISING three hours in a row" if most >= 3 else "not rising three hours in a row" if len(whole) >= 4 else "NOT TESTED, under four full hours")
+    if not runs:
+        say("MEMORY NOT TESTED, nothing was measured")
+    if rising:
+        problems["memory: hourly lows rose three hours in a row"] += 1
 
 
 def safely(name, task, *parts):
@@ -908,6 +945,7 @@ try:
         except (OSError, urllib.error.URLError):
             time.sleep(1)
     step("checking what was kept")
+    safely("memory", hourly_lows, list(watch.sizes), started, ended)
     safely("added CPU", compare)
     safely("marks", find_marks, started, ended, True)
     times = safely("pictures", open_pictures, started, ended, 900)
