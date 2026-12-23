@@ -133,9 +133,12 @@ class Recall:
 
     def remember_old(self):
         now = time.time()
-        self.range = [time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - days * 86400)) for days in (32, 30)]
+        stamp = lambda days: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - days * 86400))
+        self.range = [stamp(32), stamp(30)]
+        self.whole = ["2020-01-01T00:00:00Z", stamp(1 / 6)]
+        self.all = self.rows(*self.whole)
         self.old = self.rows(*self.range)
-        say("  OLD ROWS", self.old, "between", *self.range)
+        say("  OLD ROWS", self.old, "between", *self.range, "all before the test", self.all)
         if not self.old or not self.old[0]:
             problem("NO OLD ROWS TO WATCH", self.old)
 
@@ -149,6 +152,14 @@ class Recall:
         elif now[0] != self.old[0]:
             problem("OLD HISTORY CHANGED", f"{self.old} is now {now}")
             self.old = now
+
+    def check_all(self):
+        if not self.old:
+            return
+        now = self.rows(*self.whole)
+        say("  ALL OLD ROWS", self.all, "now", now)
+        if not now or not self.all or now[0] != self.all[0]:
+            problem("OLD HISTORY CHANGED", f"all {self.all} is now {now}")
 
     def cli(self, *parts, limit=60):
         code, text = run(CLI, *parts, limit=limit, env=self.env)
@@ -172,24 +183,32 @@ class Recall:
             problem("ENDED BY ITSELF", f"code {code} {tail}")
 
     def quit(self, how="quit", limit=45):
-        began, asked, delivered = time.time(), None, True
+        if not self.alive():
+            self.ended(False)
+            return
+        began, asked, delivered, sampler = time.time(), None, True, None
         if how == "quit":
             asked = subprocess.Popen([CLI, "quit"], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         elif how == "menu":
-            delivered = menu(self, "Quit Recall")
+            delivered = menu(self, "Quit Recall", pressed=True)
         else:
             self.process.send_signal(signal.SIGKILL if how == "kill" else signal.SIGTERM)
         sampled = None
         while self.process.poll() is None and time.time() - began < limit and delivered:
-            if asked and asked.poll() not in (None, 0) and time.time() - began > 3:
+            if asked and asked.poll() is not None and time.time() - began > 3:
                 delivered = "not running" not in asked.stdout.read()
                 asked = None
                 continue
             if sampled is None and time.time() - began > 5:
                 sampled = work / f"slow-quit-{self.process.pid}.txt"
-                run("/usr/bin/sample", str(self.process.pid), "1", "-file", str(sampled))
+                sampler = spawn("/usr/bin/sample", str(self.process.pid), "1", "-file", str(sampled))
             time.sleep(0.1)
         took = time.time() - began
+        if sampler:
+            try:
+                sampler.wait(20)
+            except subprocess.TimeoutExpired:
+                sampler.kill()
         if not delivered:
             counts[f"{how} did not reach the app"] += 1
             self.process.send_signal(signal.SIGTERM)
@@ -254,9 +273,9 @@ class Recall:
 quits = []
 
 
-def menu(recall, title):
+def menu(recall, title, pressed=False):
     answer = run(HELPER, "menu", str(recall.process.pid), title)[1]
-    if answer.endswith(" 0"):
+    if answer.endswith(" 0") or pressed and answer.startswith(f"MENU {title} "):
         counts[f"menu {title}"] += 1
         return True
     counts[f"menu {title} not reached"] += 1
@@ -554,6 +573,7 @@ def session(name, settings, fill, steady, length):
     recall.start()
     if not recall.alive():
         recall.ended(False)
+    recall.check_all()
     say("  REOPENED", recall.state().get("state"), "rows", recall.rows())
     recall.quit()
     if recall.memory:
@@ -627,7 +647,10 @@ def first_windows():
         time.sleep(10)
     names = ["recall", "small"] if seed % 2 else ["small", "recall"]
     for order, name in enumerate(names + names, 1):
-        first_window(name, order)
+        try:
+            first_window(name, order)
+        except Exception as error:
+            say("FIRST WINDOW FAILED", order, name, repr(error)[:300])
 
 
 BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}

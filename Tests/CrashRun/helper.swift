@@ -30,7 +30,11 @@ func menu(_ pid: Int32, _ wanted: String) {
         if !rows.isEmpty { break }
     }
     if let hit = rows.first(where: { title($0).hasPrefix(wanted) }) {
-        print("MENU \(wanted) \(AXUIElementPerformAction(hit, "AXPress" as CFString).rawValue)")
+        let result = AXUIElementPerformAction(hit, "AXPress" as CFString)
+        print("MENU \(wanted) \(result.rawValue)")
+        if result != .success, let open = kids(item).first {
+            AXUIElementPerformAction(open, "AXCancel" as CFString)
+        }
     } else {
         print("MENU missing \(wanted) in \(rows.map(title).filter { !$0.isEmpty }.prefix(12))")
         if let open = kids(item).first { AXUIElementPerformAction(open, "AXCancel" as CFString) }
