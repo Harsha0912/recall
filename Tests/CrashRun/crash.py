@@ -208,15 +208,17 @@ def health(recall, label):
     resumed(recall)
     before, began = recall.rows(), time.time()
     text = pictures = None
+    typed = []
     while time.time() - began < 170 and (text is None or pictures is None):
         run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
         time.sleep(1)
-        run(HELPER, "type", f"health check {pick.randrange(10**6)} budget garden ")
+        typed.append("check" + "".join(pick.choices("bcdfghjklmnpqrstvwxz", k=9)))
+        run(HELPER, "type", f"{typed[-1]} budget garden ")
         time.sleep(7)
         now = recall.rows()
         if not (before and now):
             continue
-        if text is None and now[0] > before[0]:
+        if text is None and any(word in recall.cli("search", "--mode", "keyword", "--kind", "screen", "--json", word)[1] for word in typed[-3:]):
             text = time.time() - began
         if pictures is None and now[1] > before[1]:
             pictures = time.time() - began
@@ -449,8 +451,10 @@ def session(name, settings, fill, steady, length):
         read_reports()
         read_hangs()
         if number % 40 == 0:
-            driver.terminate()
-            driver.wait()
+            for child in (driver, crowd):
+                child.terminate()
+                child.wait()
+            time.sleep(3)
             if not health(recall, f"after {number}"):
                 say("THIS MAC IS REALLY LOCKED, stopping this session")
                 break
