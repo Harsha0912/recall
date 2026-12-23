@@ -593,7 +593,7 @@ def checked(recall, before):
     counts["saved by the writer"] += written
     found = re.search(r"SOUND ROWS (\d+)", text)
     if code != 0 or not found:
-        damaged = any(word in text for word in ("DAMAGED", "malformed", "not a database", "wrongKey", "right key"))
+        damaged = any(word in text for word in ("DAMAGED", "malformed", "not a database", "does not open this database"))
         problem("HISTORY DAMAGED" if damaged else "CHECK FAILED", text[-400:])
         return None
     total = int(found[1])
