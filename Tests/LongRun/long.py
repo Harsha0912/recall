@@ -37,9 +37,11 @@ app, arm, hours = pathlib.Path(sys.argv[3]), sys.argv[4], float(sys.argv[5])
 HANDS, FLAG, CALL = str(work / "hands"), str(work / "print-now"), str(work / "Call.app")
 data = work / "data"
 PORT = 48731
-cycles = 0 if arm == "calls" else max(4, round(hours))
+cycles = 0 if arm in ("calls", "notes") else max(4, round(hours))
 scale = hours / max(1, cycles)
 env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"longtest.{os.getpid()}", RECALL_TEST_HOOKS="1")
+if arm == "notes":
+    env.pop("RECALL_TEST_HOOKS")
 marks, spans, calls, tries, problems = {}, [], [], [], collections.Counter()
 
 
@@ -339,7 +341,7 @@ def sound_part(browser, case, now, length=45):
     began = time.time()
     time.sleep(length - 8)
     for line in watch.status().get("sources") or []:
-        if "system" in line.lower():
+        if re.search("system|safari|meeting", line.lower()):
             say("  TRY SAYS", browser, "|", case, "|", now, "|", line.replace("\n", " ")[:400])
     try:
         shown = subprocess.run([HANDS, "menu", str(watch.recall.pid)], capture_output=True, text=True, timeout=30).stdout.strip()
@@ -381,6 +383,57 @@ def sound_tries():
             close(name)
             sound_part(name, case, "closed again")
             close("Call")
+
+
+def note_tries():
+    bundle = work / "Notes.app"
+    subprocess.run(["/bin/cp", "-R", CALL, str(bundle)], check=True)
+    for change in (["-replace", "CFBundleIdentifier", "-string", "com.microsoft.teams2"], ["-insert", "NSMicrophoneUsageDescription", "-string", "Made-up call"]):
+        subprocess.run(["/usr/bin/plutil", *change, str(bundle / "Contents/Info.plist")], check=True)
+    log = open(work / "join.log", "a")
+
+    def safari(page=0):
+        subprocess.run(["/usr/bin/open", "-a", "Safari", f"{base}/page{page}.html"])
+        time.sleep(5)
+
+    def close():
+        subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
+        time.sleep(3)
+
+    def windows(when):
+        out = subprocess.run([HANDS, "windows-of", "Safari"], capture_output=True, text=True).stdout
+        say("  SAFARI WINDOWS", when, "|", " | ".join(out.splitlines())[:900])
+
+    def part(case, now):
+        sound_part("Notes", case, now)
+        windows(f"{case}, {now}")
+
+    def call(case, steps):
+        process = subprocess.Popen([str(bundle / "Contents/MacOS/Call"), "join"], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        time.sleep(8)
+        if case == "Safari closed":
+            say("  ON SCREEN", " | ".join(subprocess.run([HANDS, "windows"], capture_output=True, text=True).stdout.splitlines())[:900])
+        for now, step in steps:
+            if step:
+                step()
+            part(case, now)
+        process.terminate()
+        process.wait(20)
+        time.sleep(12)
+
+    close()
+    call("Safari closed", [("whole call", None)])
+    safari()
+    drive("web", 12)
+    call("address typed before", [("open", None), ("closed again", close)])
+    call("during", [("not open yet", None), ("opened by a link", safari), ("address typed", lambda: drive("web", 12)), ("closed again", close)])
+    safari()
+    safari(1)
+    call("second link before", [("open", None)])
+    close()
+    call("Safari closed at the end", [("whole call", None)])
+    for line in (work / "join.log").read_text().splitlines()[:40]:
+        say("  CALL APP", line[:200])
 
 
 def score_tries():
@@ -603,7 +656,7 @@ try:
     open_apps()
     watch.start()
     for kind, minutes in CYCLE:
-        if kind != "break" and arm != "calls":
+        if kind != "break" and cycles:
             block(kind, max(25, min(240, minutes * 60 * scale)), 0)
     began = time.time()
     voice = work / "voice.wav"
@@ -618,8 +671,11 @@ try:
         say("SEED", made.returncode, (made.stdout + made.stderr).strip()[-300:])
         if made.returncode:
             raise SystemExit("NO HISTORY")
-    if arm in ("served", "calls"):
+    if arm in ("served", "calls", "notes"):
         merge("config.json", {"server": {"enabled": True, "port": PORT}})
+    if arm == "notes":
+        made = subprocess.run(["/usr/bin/defaults", "write", "test.example.recall-long", "meetingNotesPreference.teams", "always"], capture_output=True, text=True)
+        say("NOTES always for calls", made.returncode, made.stderr.strip()[:200])
     recall = start_recall(True)
     if arm == "steady":
         merge("control.json", {"visualTrial": {"steadySampling": True, "keepUnreadAddressLocally": False}, "callMode": True})
@@ -649,6 +705,8 @@ try:
             watch.fresh_block()
     if arm == "calls":
         sound_tries()
+    if arm == "notes":
+        note_tries()
     ended = time.time()
     watch.present = False
     time.sleep(90)

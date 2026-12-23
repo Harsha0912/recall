@@ -1,6 +1,8 @@
 import AVFoundation
 import AppKit
 import ApplicationServices
+import CoreAudio
+import IOKit.pwr_mgt
 
 setbuf(stdout, nil)
 guard ProcessInfo.processInfo.environment["RECALL_CLOUD_JOB"] == "1" || Bundle.main.bundleIdentifier == "test.example.longcall" else {
@@ -36,6 +38,56 @@ func press(_ pid: Int32, _ title: String) -> Int32 {
         index += 1
     }
     return -99
+}
+
+func audioNumber(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32 {
+    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var value: UInt32 = 0
+    var size: UInt32 = 4
+    return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : 999
+}
+
+func ownSound() -> String {
+    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var pid = getpid()
+    var object = AudioObjectID(0)
+    var size: UInt32 = 4
+    AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 4, &pid, &size, &object)
+    return "input \(audioNumber(object, kAudioProcessPropertyIsRunningInput)) output \(audioNumber(object, kAudioProcessPropertyIsRunningOutput)) app \(Bundle.main.bundleIdentifier ?? "none")"
+}
+
+func quietLoop() -> AVAudioPlayer? {
+    let frames: UInt32 = 88_200
+    var sound = Data()
+    func add(_ value: UInt32, _ count: Int) { for step in 0..<count { sound.append(UInt8((value >> (8 * UInt32(step))) & 255)) } }
+    sound.append(Data("RIFF".utf8)); add(36 + frames * 2, 4); sound.append(Data("WAVEfmt ".utf8))
+    add(16, 4); add(1, 2); add(1, 2); add(44_100, 4); add(88_200, 4); add(2, 2); add(16, 2)
+    sound.append(Data("data".utf8)); add(frames * 2, 4)
+    sound.append(Data(count: Int(frames) * 2))
+    let player = try? AVAudioPlayer(data: sound)
+    player?.numberOfLoops = -1
+    return player?.play() == true ? player : nil
+}
+
+func joinCall() -> AVAudioPlayer? {
+    let quiet = quietLoop()
+    let device = audioNumber(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice)
+    var reader: AudioDeviceIOProcID?
+    let made = AudioDeviceCreateIOProcIDWithBlock(&reader, device, nil) { _, _, _, _, _ in }
+    let began = AudioDeviceStart(device, reader)
+    var held = IOPMAssertionID(0)
+    let kept = IOPMAssertionCreateWithName("PreventUserIdleDisplaySleep" as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Microsoft Teams Call in progress" as CFString, &held)
+    print("JOINED device \(device) made \(made) began \(began) held \(kept) quiet loop \(quiet != nil) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+    return quiet
+}
+
+func windowsOf(_ owner: String) {
+    let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+    for window in list where window["kCGWindowOwnerName"] as? String == owner {
+        let bounds = window["kCGWindowBounds"] as? [String: Double] ?? [:]
+        let title = window["kCGWindowName"] as? String
+        print("WINDOW \(window["kCGWindowNumber"] ?? 0) \(Int(bounds["Width"] ?? 0))x\(Int(bounds["Height"] ?? 0)) layer \(window["kCGWindowLayer"] ?? "?") shown \(window["kCGWindowIsOnscreen"] as? Bool ?? false) title letters \(title.map { String($0.count) } ?? "none")")
+    }
 }
 
 func menu(_ pid: Int32) {
@@ -300,16 +352,23 @@ final class Meeting: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
     }
 }
 
-if Bundle.main.bundleIdentifier == "test.example.longcall" {
+if Bundle.main.bundleIdentifier == "test.example.longcall" || args.dropFirst().first == "join" {
+    let quiet = args.dropFirst().first == "join" ? joinCall() : nil
+    if quiet != nil || args.dropFirst().first == "join" {
+        let timer = Timer(timeInterval: 10, repeats: true) { _ in print("SOUND \(ownSound())") }
+        RunLoop.main.add(timer, forMode: .common)
+    }
     let app = NSApplication.shared
     let meeting = MainActor.assumeIsolated { Meeting() }
     app.delegate = meeting
     app.setActivationPolicy(.regular)
-    app.run()
+    withExtendedLifetime(quiet) { app.run() }
 } else if args.count == 2, args[1] == "access" {
     print("ACCESS accessibility \(AXIsProcessTrusted()) screen \(CGPreflightScreenCaptureAccess()) post \(CGPreflightPostEventAccess()) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
 } else if args.count == 4, args[1] == "press", let pid = Int32(args[2]) {
     print("PRESS \(args[3]) \(press(pid, args[3]))")
+} else if args.count == 3, args[1] == "windows-of" {
+    windowsOf(args[2])
 } else if args.count == 3, args[1] == "menu", let pid = Int32(args[2]) {
     menu(pid)
 } else if args.count == 7, args[1] == "drive", let seconds = Double(args[3]) {
