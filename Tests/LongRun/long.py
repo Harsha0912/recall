@@ -353,7 +353,7 @@ def rest(kind, length):
         go, back = {"display": ("display-sleep", "display-wake"), "lock": ("lock", "unlock"), "sleep": ("sleep", "wake")}[kind]
         began = time.time()
         say("  AWAY", kind, command("debug", "simulate", go))
-        time.sleep(max(0, length - (time.time() - began) - 30))
+        time.sleep(max(0, min(90, length - 30) - (time.time() - began)))
         say("  STATE", watch.status().get("state"), "away", (watch.status().get("lifecycle") or {}).get("away"))
         back_at = time.time()
         say("  BACK", kind, command("debug", "simulate", back))
@@ -364,6 +364,8 @@ def rest(kind, length):
         say("  RECORDING AGAIN", watch.recording(), "after", round(took, 1), "s")
         if not watch.recording():
             problems[f"not recording 90 s after {kind}"] += 1
+        watch.present = False
+        time.sleep(max(0, length - (time.time() - began)))
     watch.present = True
 
 
@@ -496,7 +498,7 @@ def fill_history(count):
 
 def score_tries():
     for browser, case, now, began, ended in tries:
-        entries = sorted(texts(json.loads(ask("/v1/transcript", since=stamp(began - 30), until=stamp(ended + 30), limit=2000))))
+        entries = speech_between(began - 30, ended + 30)
         inside = [(at, text) for at, text in entries if began <= at <= ended]
         said = sum(len(text.split()) for _, text in inside)
         say("SOUND TRY", browser, "|", case, "|", now, "| words", said, "in", round(ended - began), "s, first after", round(inside[0][0] - began, 1) if inside else None, "last after", round(inside[-1][0] - began, 1) if inside else None)
@@ -517,7 +519,7 @@ def block(kind, length, cycle):
         if not with_safari:
             subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
             time.sleep(2)
-        if arm != "steady" and watch.recall:
+        if watch.recall:
             say("  CALL MODE", command("call-mode", "on"))
         began = time.time()
         for part in (0.4, 0.8) if watch.recall else ():
@@ -562,6 +564,17 @@ def texts(value):
     elif isinstance(value, list):
         for part in value:
             yield from texts(part)
+
+
+def speech_between(since, until):
+    entries, at = [], since
+    for _ in range(400):
+        page = json.loads(ask("/v1/transcript", since=stamp(at), until=stamp(until), limit=2000))
+        entries += texts(page)
+        if not page.get("hasMore") or when(page["nextSince"]) <= at:
+            break
+        at = when(page["nextSince"])
+    return sorted(set(entries))
 
 
 def find_marks(since, until, keep):
@@ -642,7 +655,7 @@ def hear(since):
     except OSError:
         return say("SPEECH nothing was played")
     for number, one in enumerate(call for call in calls if call["measured"] and call["from"] >= since):
-        entries = list(texts(json.loads(ask("/v1/transcript", since=stamp(one["from"] - 30), until=stamp(one["to"] + 60), limit=2000))))
+        entries = speech_between(one["from"] - 30, one["to"] + 60)
         scores = []
         for at, name, ok, length in played:
             if not ok or not one["from"] <= at or at + length > one["to"]:
@@ -807,6 +820,9 @@ try:
     compare()
     if arm == "steady":
         say("ROWS", command("debug", "rows", "--from", stamp(started), "--to", stamp(ended)))
+        for number, (began, done, kind) in enumerate(span for span in spans if span[0] >= started):
+            if kind == "call":
+                say("ROWS in call", number, round(done - began), "s", command("debug", "rows", "--from", stamp(began), "--to", stamp(done)))
     for line in watch.status().get("sources") or []:
         say("  LAST", line.replace("\n", " ")[:260])
     command("quit")
