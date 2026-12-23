@@ -87,6 +87,15 @@ extension RecentCapture {
             return nil
         }
     }
+
+    static func shown(_ state: MenuState?, visualAllowed: Bool) -> RecentCapture? {
+        let capture = RecentCapture(state, visualAllowed: visualAllowed)
+        guard let state, capture != .paused else { return capture }
+        if state.screenTextFails || capture == .recording && state.screenVideoFails {
+            return .screenFailed
+        }
+        return capture
+    }
 }
 
 extension AppDelegate {
@@ -101,7 +110,7 @@ extension AppDelegate {
     func wireRecentReplay() {
         searchPanel.recentOpened = { [weak self] model, session in
             session.player.capture = { [weak self] in
-                RecentCapture(
+                RecentCapture.shown(
                     self?.controller.state,
                     visualAllowed: self?.lifecycleCoordinator.visualRecordAllowed == true
                 )

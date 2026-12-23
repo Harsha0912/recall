@@ -32,6 +32,7 @@ final class TimelinePlayerModel {
         case checking
         case paused
         case screenOff
+        case screenFailed
         case withheld
     }
 
@@ -1455,6 +1456,7 @@ extension TimelinePlayerModel {
             switch captureState {
             case .paused: return .paused
             case .screenOff: return .screenOff
+            case .screenFailed: return .screenFailed
             case .recording: return isLive && lastFrameAt != nil ? .missing : .saving
             case nil: return isLive && lastFrameAt != nil ? .missing : .checking
             }

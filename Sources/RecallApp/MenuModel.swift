@@ -342,6 +342,19 @@ extension MenuState {
         }
     }
 
+    var screenTextFails: Bool {
+        switch phase {
+        case .needsPermission, .error: true
+        case .recording: SourceTrouble(lines: sourceLines).contains(.screenText)
+        default: false
+        }
+    }
+
+    var screenVideoFails: Bool {
+        phase == .recording && control.recordsScreenPixels
+            && SourceTrouble(lines: sourceLines).contains(.video)
+    }
+
     private func sourceFailure(in isIncluded: (String) -> Bool) -> Bool {
         guard phase == .recording else { return false }
         return sourceLines.filter(isIncluded).contains { line in
