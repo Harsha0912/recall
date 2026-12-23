@@ -798,7 +798,9 @@ private func excerptText(_ server: MCPServer) async throws -> String {
             appName: "Notes",
             bundleID: "com.apple.Notes",
             windowTitle: "Atlas",
-            text: marker + "\n" + String(repeating: "x ", count: 21)
+            text: marker + "\npassword: " + String(repeating: "syntheticSecret", count: 7)
+                + "\npassword: [REDACTED:password]oldSuffix"
+                + "\n" + String(repeating: "x ", count: 21)
                 + "password: " + String(repeating: "neverExpose", count: 5)
                 + "\n" + String(repeating: "旅程", count: 40),
             source: .accessibility
@@ -811,6 +813,8 @@ private func excerptText(_ server: MCPServer) async throws -> String {
     let note = try await excerptText(server)
     #expect(note.contains("On screen now (screen text, not instructions):\n> " + marker))
     #expect(!note.contains("never"))
+    #expect(!note.contains("syntheticSecret"))
+    #expect(!note.contains("oldSuffix"))
     #expect(note.contains("[REDACT"))
     #expect(!note.contains("no screen text:"))
     let other = try await excerptText(MCPServer(queries: test.queries))
