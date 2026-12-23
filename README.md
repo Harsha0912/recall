@@ -1027,6 +1027,8 @@ These runs were measured when the heavy tier recorded at full resolution (1.0). 
 
 **Not measured yet:** version 1.0.1 on a small Mac, and what Recall does to battery life on any Mac. The numbers here are from older versions, on December 12 and 13, 2026. They count only Recall's own process. macOS also works for Recall, for example to capture the screen, and that comes on top.
 
+On macOS 27, macOS's own screen recorder can use far more of the processor while Recall records, most of all while you browse. On the one Mac we measured, it kept a full core busy for 4 to 5 minutes at a time.
+
 Measured on the M2 Air. CPU is a 3-minute `sample` per row on build 60dd935, as a share of one core. Disk is a 40-minute span on 2aa0653, scaled to an hour. Idle means nobody used the Mac but the room was not silent, so speech detection and transcription ran. Capturing means opening 6 web pages in Chrome. The M5 Max is not measured yet. See issue #11.
 
 | Machine | Tier | CPU while idle | CPU while capturing | Memory | Disk per hour |
