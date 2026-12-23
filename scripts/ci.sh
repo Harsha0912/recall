@@ -5,7 +5,7 @@ if [[ -z "${RUNNER_TEMP:-}" ]]; then
   RUNNER_TEMP="$(mktemp -d)"
 fi
 
-probes='updateProcessHealth|^RecallAudioTests\.'
+probes='updateProcessHealth|turningOffWaitsForADeletionThatIsStillRunning|^RecallAudioTests\.'
 image_suites=(
   MCPVisualTests
   MCPVisualCheckTests
@@ -146,6 +146,7 @@ serial_group() {
   grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
   grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
   grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
+  grep -F 'Test turningOffWaitsForADeletionThatIsStillRunning(undone:) with 2 test cases passed' "$log"
   for test_name in "${serial_cases[@]}"; do
     grep -F "Test $test_name() passed" "$log"
   done
