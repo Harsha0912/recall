@@ -37,8 +37,8 @@ app, arm, hours = pathlib.Path(sys.argv[3]), sys.argv[4], float(sys.argv[5])
 HANDS, FLAG, CALL = str(work / "hands"), str(work / "print-now"), str(work / "Call.app")
 data = work / "data"
 PORT = 48731
-cycles = 0 if arm in ("calls", "notes") else max(4, round(hours))
-scale = hours / max(1, cycles)
+cycles = 0 if arm in ("calls", "notes", "rounds") else max(4, round(hours))
+scale = hours / max(1, cycles) if arm != "rounds" else hours / 5
 env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"longtest.{os.getpid()}", RECALL_TEST_HOOKS="1")
 if arm == "notes":
     env.pop("RECALL_TEST_HOOKS")
@@ -602,6 +602,131 @@ def fill_history(count):
         raise SystemExit("NO HISTORY")
 
 
+def seed(*parts):
+    try:
+        done = subprocess.run([str(work / "seed"), str(data), *parts], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        return (done.stdout + done.stderr).strip()[-300:]
+    except subprocess.TimeoutExpired:
+        return "TIMED OUT"
+
+
+def empties():
+    found_ = [int(n) for line in watch.status().get("sources") or [] for n in re.findall(r"(\d+) empty with sound", line)]
+    return max(found_, default=0)
+
+
+def lowest(since, until):
+    inside = [(size, pid) for at, pid, size in list(watch.sizes) if since <= at <= until]
+    return round(min(inside)[0], 1) if inside and len({pid for _, pid in inside}) == 1 else None
+
+
+def look_inside(when_):
+    say("LOOK", when_, "now", round(watch.sizes[-1][2], 1))
+    kinds(watch.recall.pid)
+
+
+def classes(when_):
+    try:
+        text = subprocess.run(["/usr/bin/heap", "-s", str(watch.recall.pid)], capture_output=True, text=True, timeout=180).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return say("  CLASSES failed", str(error)[:100])
+    lines = [re.sub(r"\s+", " ", line).strip()[:100] for line in text.splitlines() if re.match(r"\s*\d+\s+\d+\s+[\d.]+\s", line)]
+    say("  CLASSES", when_, "count bytes average class |", " | ".join(lines[:14])[:1700] or "nothing listed")
+
+
+def quiet(name, minutes):
+    began = time.time()
+    subprocess.run([HANDS, "drive", "still", "20", base, FLAG, CALL], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=140)
+    time.sleep(max(0, minutes * 60 * scale - (time.time() - began)))
+    ended_ = time.time()
+    if watch.recall.poll() is not None:
+        problems["NOT TESTED, Recall ended during " + name] += 1
+        ended_by_itself()
+        return None
+    parts = [lowest(began + (ended_ - began) * i / 4, began + (ended_ - began) * (i + 1) / 4) for i in range(4)]
+    say("QUIET", name, "minutes", round((ended_ - began) / 60), "lowest MB of each quarter", parts, "pid", watch.recall.pid)
+    look_inside("end of " + name)
+    live_heap("end of " + name)
+    classes("end of " + name)
+    return parts[-1]
+
+
+def retry_clips(number):
+    before = empties()
+    added = seed("11", "clips")
+    say("CLIPS round", number, added)
+    if "CLIPS added 11" not in added:
+        raise SystemExit("NOT TESTED, the made-up clips could not be added")
+    began = time.time()
+    watch.present = False
+    say("  PAUSE", command("pause"))
+    waiting = "?"
+    while time.time() - began < 240:
+        time.sleep(15)
+        waiting = seed("0", "waiting")
+        if waiting == "WAITING 0":
+            break
+    say("  RESUME", command("resume"))
+    while time.time() - began < 330 and not watch.recording():
+        time.sleep(1)
+    watch.present = True
+    time.sleep(20)
+    got = empties() - before
+    say("  RETRIED round", number, waiting, "clips without text", got, "seconds", round(time.time() - began), "recording", watch.recording())
+    if waiting != "WAITING 0":
+        problems[f"NOT TESTED, round {number}: the added clips were not all tried"] += 1
+    elif got < 6:
+        problems[f"round {number}: most added clips gave text or no count, only {got} came back empty"] += 1
+
+
+def busy(number):
+    retry_clips(number)
+    look_inside(f"round {number}, after the clips")
+    subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
+    time.sleep(2)
+    began = time.time()
+    drive("call", 360 * min(1, scale))
+    try:
+        mode = json.loads((data / "control.json").read_text()).get("callMode") is True
+    except (OSError, ValueError):
+        mode = False
+    calls.append({"from": began, "to": time.time(), "safari": False, "mode": mode, "measured": True})
+    look_inside(f"round {number}, after speech")
+    subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
+    time.sleep(5)
+    for kind, length in (("web", 300), ("write", 240), ("switch", 240), ("terminal", 120)):
+        drive(kind, length * min(1, scale))
+    look_inside(f"round {number}, after screen changes")
+
+
+def rounds():
+    began = time.time()
+    drive("write", 120)
+    drive("web", 120)
+    calm = 0
+    while calm < 5 and time.time() - began < 3600 * min(1, scale):
+        watch.fresh_block()
+        time.sleep(60)
+        used = watch.fresh_block().rates().get("recall", 0)
+        calm = calm + 1 if used < 10 else 0
+    say("WARM-UP minutes", round((time.time() - began) / 60), "calm" if calm >= 5 else "STILL BUSY, so the first low is not a fair start")
+    lows = [quiet("start", 15)]
+    pids = [watch.recall.pid]
+    for number in (1, 2, 3):
+        busy(number)
+        if question():
+            raise SystemExit("MACOS ASKS SOMETHING, stopping here")
+        lows.append(quiet(f"round {number}", 60))
+        pids.append(watch.recall.pid)
+        steps = [round(b - a, 1) if a is not None and b is not None else None for a, b in zip(lows, lows[1:])]
+        say("ROUNDS lows MB", lows, "steps", steps, "same process" if len(set(pids)) == 1 else "RESTARTED, NOT TESTED")
+    if len(set(pids)) > 1 or None in lows:
+        problems["NOT TESTED, the rounds are not one unbroken run"] += 1
+    else:
+        up = [b - a > max(5, a * 0.03) for a, b in zip(lows[1:], lows[2:])]
+        say("ROUNDS VERDICT", "NOT A FULL TEST, see PROBLEMS |" if any("round" in name for name in problems) else "", "GROWS EVERY ROUND" if all(up) else "grew in one of two repeats, look at the numbers" if any(up) else "no growth after the first round", "| the first step also holds what is loaded once, such as the speech model")
+
+
 def score_tries():
     for browser, case, now, began, ended in tries:
         entries = speech_between(began - 30, ended + 30)
@@ -881,8 +1006,8 @@ try:
     voice = work / "voice.wav"
     subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(work / "Call.app/Contents/Resources/v00.aiff"), str(voice)])
     say("TRANSCRIBE", command("transcribe", str(voice), limit=900)[-300:], "seconds", round(time.time() - began))
-    if arm == "steady":
-        merge("config.json", {"server": {"enabled": True, "port": PORT}, "claudeHiddenBundleIDs": ["com.apple.Notes"], "claudeHiddenHosts": ["mail.example.test"]})
+    if arm in ("steady", "rounds"):
+        merge("config.json", {**({"transcriptionTier": "heavy"} if arm == "rounds" else {}), "server": {"enabled": True, "port": PORT}, "claudeHiddenBundleIDs": ["com.apple.Notes"], "claudeHiddenHosts": ["mail.example.test"]})
         step("filling history")
         fill_history("76000" if hours >= 1 else "5000")
     if arm in ("served", "calls", "notes"):
@@ -896,7 +1021,7 @@ try:
     recall = start_recall(True)
     if question():
         raise SystemExit("MACOS ASKS SOMETHING, stopping here")
-    if arm == "steady":
+    if arm in ("steady", "rounds"):
         merge("control.json", {"visualTrial": {"steadySampling": True, "keepUnreadAddressLocally": False}, "callMode": True})
         time.sleep(8)
     if not watch.recording():
@@ -929,6 +1054,8 @@ try:
         sound_tries()
     if arm == "notes":
         note_tries()
+    if arm == "rounds":
+        rounds()
     ended = time.time()
     watch.present = False
     time.sleep(90)
@@ -961,7 +1088,7 @@ try:
         safely("gaps", gaps, sorted(times + found))
     safely("speech", hear, started)
     safely("call cases", score_tries)
-    if arm == "steady":
+    if arm in ("steady", "rounds"):
         say("ROWS", command("debug", "rows", "--from", stamp(started), "--to", stamp(ended)))
         for number, (began, done, kind) in enumerate(span for span in spans if span[0] >= started and span[2] == "call"):
             say("ROWS in call", number, round(done - began), "s", command("debug", "rows", "--from", stamp(began), "--to", stamp(done)))

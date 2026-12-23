@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import RecallCore
 import RecallKeychain
@@ -6,12 +7,54 @@ import RecallStorage
 setvbuf(stdout, nil, _IOLBF, 0)
 let environment = ProcessInfo.processInfo.environment
 guard environment["RECALL_CLOUD_JOB"] == "1", KeychainKeyStore.defaultService != KeychainKeyStore.standardService,
-    CommandLine.arguments.count == 3, let count = Int(CommandLine.arguments[2])
+    CommandLine.arguments.count >= 3, let count = Int(CommandLine.arguments[2])
 else {
     print("Only for cloud Macs, with a made-up Keychain service.")
     exit(3)
 }
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+
+func addClips(_ count: Int) throws {
+    let database = try RecallDatabase.open(in: folder, keyStore: KeychainKeyStore())
+    let store = try EncryptedFileStore.open(in: folder, keyStore: KeychainKeyStore())
+    let rate = 16_000.0, seconds = 12.0
+    let begin = Date().addingTimeInterval(-3_000)
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * seconds)),
+        let channel = buffer.floatChannelData?[0]
+    else { throw CocoaError(.fileWriteUnknown) }
+    buffer.frameLength = buffer.frameCapacity
+    var state: UInt64 = 77
+    for number in 0..<count {
+        var low: Float = 0
+        for index in 0..<Int(buffer.frameLength) {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let next = Float(Double(state >> 33) / Double(1 << 31) * 2 - 1)
+            low += 0.05 * (next - low)
+            channel[index] = low * 0.35
+        }
+        let plain = FileManager.default.temporaryDirectory.appendingPathComponent("made-up-\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: plain) }
+        try autoreleasepool {
+            let file = try AVAudioFile(forWriting: plain, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1])
+            try file.write(from: buffer)
+        }
+        let at = begin.addingTimeInterval(Double(number) * 20)
+        let name = try store.write(contentsOf: plain, kind: .audio, startedAt: at, fileExtension: "m4a")
+        let bytes = try FileManager.default.attributesOfItem(atPath: plain.path)[.size] as? Int ?? 0
+        try database.audioSegments.insert(AudioSegment(stream: .mic, file: name, startedAt: at, endedAt: at.addingTimeInterval(seconds), bytes: bytes))
+    }
+    print("CLIPS added \(count), microphone clips waiting \(try database.transcripts.pendingAudioSegments(stream: .mic, limit: 500).count)")
+}
+
+if CommandLine.arguments.count == 4 {
+    if CommandLine.arguments[3] == "clips" { try addClips(count) }
+    if CommandLine.arguments[3] == "waiting" {
+        let database = try RecallDatabase.open(in: folder, keyStore: KeychainKeyStore())
+        print("WAITING \(try database.transcripts.pendingAudioSegments(stream: .mic, limit: 500).count)")
+    }
+    exit(0)
+}
 struct Maker {
     let words: [String]
     var state: UInt64 = 11

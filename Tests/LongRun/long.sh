@@ -1,11 +1,11 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 4 ] || { echo "Usage: Tests/LongRun/long.sh COMMIT default|served|steady|calls|notes HOURS WORK_FOLDER"; exit 2; }
+[ $# = 4 ] || { echo "Usage: Tests/LongRun/long.sh COMMIT default|served|steady|rounds|calls|notes HOURS WORK_FOLDER"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 commit=$1 arm=$2 hours=$3 work=$4
 here=$(cd "$(dirname "$0")" && pwd)
 finish() { echo "LONG FINISHED $1 AT $(date +%s)"; exit "$1"; }
-case "$arm" in default | served | steady | calls | notes) ;; *) finish 2 ;; esac
+case "$arm" in default | served | steady | rounds | calls | notes) ;; *) finish 2 ;; esac
 mkdir -p "$work/models"
 for key in NSAutomaticCapitalizationEnabled NSAutomaticSpellingCorrectionEnabled NSAutomaticPeriodSubstitutionEnabled NSAutomaticTextCompletionEnabled NSAutomaticInlinePredictionEnabled; do
     /usr/bin/defaults write -g "$key" -bool false
@@ -27,7 +27,7 @@ PATCH
     git diff
     echo "MADE UP: this test build is told that the call app uses the microphone, and that the Mac was locked once. All else is Recall's own code."
 fi
-if [ "$arm" = steady ]; then
+if [ "$arm" = steady ] || [ "$arm" = rounds ]; then
     /usr/bin/python3 -I - Sources/RecallKeychain/KeychainKeyStore.swift <<'PATCH' || finish 28
 import sys
 text = open(sys.argv[1]).read()
@@ -50,7 +50,7 @@ app="$work/Recall.app"
 /usr/bin/codesign --force --sign - --identifier test.example.recall-long --preserve-metadata=entitlements,flags,runtime "$app" 2>&1 | tail -1
 /usr/bin/codesign --verify --deep --strict "$app" || finish 24
 echo "BUILD SECONDS $(($(date +%s) - began))"
-if [ "$arm" = steady ]; then
+if [ "$arm" = steady ] || [ "$arm" = rounds ]; then
     mkdir -p Tests/LongSeed && cp "$here/seed.swift" Tests/LongSeed/main.swift
     /usr/bin/python3 -I - Package.swift <<'PATCH' || finish 26
 import sys
@@ -64,6 +64,12 @@ PATCH
     printf '#!/bin/bash\nexec "%s/LongSeed" "$@"\n' "$bin" > "$work/seed" && chmod +x "$work/seed" || finish 26
     said=$("$work/seed" 2>&1)
     case "$said" in *"Only for cloud Macs"*) ;; *) echo "THE HISTORY FILLER DOES NOT START"; echo "${said:0:600}"; finish 26 ;; esac
+    if [ "$arm" = rounds ]; then
+        mkdir -m 700 "$work/try"
+        said=$(RECALL_DATA_DIR="$work/try" RECALL_KEYCHAIN_SERVICE=longtest.try /usr/bin/perl -e 'alarm 120; exec @ARGV' "$work/seed" "$work/try" 2 clips 2>&1)
+        echo "CLIP TRY ${said:0:400}"
+        case "$said" in *"CLIPS added 2, microphone clips waiting 2"*) ;; *) finish 29 ;; esac
+    fi
 fi
 xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o "$work/hands" 2>&1 | grep error: && finish 25
 bundle="$work/Call.app/Contents"
