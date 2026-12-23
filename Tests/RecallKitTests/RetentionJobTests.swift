@@ -206,7 +206,7 @@ private struct RetentionFixture {
     try fixture.files.write(Data("orphan".utf8), at: path)
     let url = fixture.folder.appendingPathComponent(path)
     try FileManager.default.setAttributes(
-        [.modificationDate: Date().addingTimeInterval(-3_600)],
+        [.modificationDate: fixture.now.addingTimeInterval(-3_600)],
         ofItemAtPath: url.path
     )
 
