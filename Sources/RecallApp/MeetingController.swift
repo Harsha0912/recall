@@ -45,7 +45,7 @@ struct MeetingReview: Equatable {
 
 enum MeetingNotice: String {
     case audioStopped =
-        "Meeting audio stopped for this call. Check recording access and exclusions. If a browser is open, quit it before the next call."
+        "Meeting audio stopped or couldn’t start. Check recording access and exclusions. If a browser is open, quit it before the next call."
     case notConfirmed = "Call not confirmed. Meeting audio stayed off."
     case microphone = "These notes need a working microphone."
 
@@ -72,7 +72,7 @@ struct MeetingStatus: Equatable {
 
     var caption: String? {
         if let active {
-            if soundStopped { return active.app.displayName + " · Others won’t be recorded" }
+            if soundStopped { return active.app.displayName + " · Call sound stopped" }
             if microphoneOnly { return active.app.displayName + " · Microphone notes" }
             return active.app.displayName
                 + (active.app == .meet ? " · Recording all browser sound" : " · Meeting notes")
