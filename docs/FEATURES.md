@@ -22,7 +22,7 @@ Two tiers set the defaults. `auto` picks light under 16 GB of memory and heavy o
 
 ## Privacy boundaries
 
-Your history stays on the Mac by default. Recall encrypts the database and media. Settings and status files are stored separately. Exports, a connected AI app or an optional Drive archive can take data off the Mac. Recording and local search require no Recall account.
+Your history stays on the Mac by default. Recall encrypts the database and media. Settings and status files are stored separately. Exports or a connected AI app can take data off the Mac. Recording and local search require no Recall account.
 
 | Boundary | Default |
 | --- | --- |
@@ -187,7 +187,7 @@ After a fix, repeat the test. Wait for the new transcript and ask “**Recall co
 
 - The default budget is 50 GB (heavy) or 20 GB (light), and less on a Mac short of free space. Over budget, the oldest video goes first, then audio. The last 24 hours are never deleted for the budget. Text goes only with `storage.deleteOldTextWhenFull`. Recording never stops because of the budget.
 - `recall status` shows each store's size, growth and days left.
-- **Opt-in, Limited**: the Google Drive archive keeps old, still-encrypted video and audio in a hidden Drive folder. A source build needs your own Google OAuth client. The archive uploads no text, database or search index.
+- **Ended**: the older Google Drive archive of old video and audio can't be turned on any more. If an earlier build left it on, Recall sends nothing there and deletes no recordings, text or database copies by age or space until you turn it off in Settings.
 
 ## Export
 

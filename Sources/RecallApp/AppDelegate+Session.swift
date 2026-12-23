@@ -87,8 +87,9 @@ extension AppDelegate {
             controller.retryStartupIfDue(startupRecovery) { start(automatic: true) }
             statusWriter.refreshStartupIfDue(controller.state)
         }
+        followGoogleDriveSwitch()
         runRetentionIfDue()
-        backUpToGoogleDriveIfDue()
+        forgetOnGoogleDriveIfDue()
         scrubFreePagesIfDue()
         finishPendingPurge()
         readTodayIfDue()

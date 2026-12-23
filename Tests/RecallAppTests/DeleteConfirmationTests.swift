@@ -131,4 +131,8 @@ func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     #expect(await takesKeyboard(unfinished) == [false])
     #expect(await takesKeyboard(leftFile) == [false])
     #expect(await takesKeyboard(leftCopy) == [false])
+    var onDrive = clean
+    onDrive.driveCopiesStay = true
+    #expect(await takesKeyboard(onDrive) == [false])
+    #expect(onDrive.summary.contains("Google Drive may still have copies"))
 }

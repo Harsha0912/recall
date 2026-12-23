@@ -157,6 +157,23 @@ public enum ConfigFile {
         context.exclusions.replace(bundleIDs: saved.bundleIDs, hosts: saved.hosts)
     }
 
+    package static func useSavedLimits(in context: inout CaptureContext) throws {
+        let saved = try load(dataDirectory: context.dataDirectory)
+        let limits = RetentionPolicy.resolve(config: saved, hardware: context.hardware)
+        guard limits == context.retention || exists(in: context.dataDirectory) else {
+            throw ConfigFileError(
+                path: url(in: context.dataDirectory).path,
+                reason: "It is missing, but Recall still uses time or space limits from it.",
+                isMissing: true
+            )
+        }
+        context.config.visualRecord.retentionDays = saved.visualRecord.retentionDays
+        context.config.audio.retentionDays = saved.audio.retentionDays
+        context.config.storage.textRetentionDays = saved.storage.textRetentionDays
+        context.config.storage.budgetGB = saved.storage.budgetGB
+        context.config.storage.deleteOldTextWhenFull = saved.storage.deleteOldTextWhenFull
+    }
+
     package static func setExclusion(
         _ entry: ExclusionEntry,
         on: Bool,

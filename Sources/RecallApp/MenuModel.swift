@@ -465,6 +465,9 @@ extension MenuState {
                 action: .settings(.diagnostics)
             )
         }
+        if googleDrive?.isOn == true {
+            return MenuButton(title: "Storage Limits Are Off…", action: .settings(.storage))
+        }
         return nil
     }
 }

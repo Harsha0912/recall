@@ -98,16 +98,27 @@ public struct RetentionJob: Sendable {
         return try database.pins.count(before: now.addingTimeInterval(-Double(days) * Self.day))
     }
 
+    public func runUnlessHeld(now: Date = Date()) throws -> RetentionReport {
+        try run(now: now, stopsWhenHeld: true)
+    }
+
     public func run(
         now: Date = Date(),
         dryRun: Bool = false,
-        keepsMedia: Bool = false
+        keepsMedia: Bool = false,
+        stopsWhenHeld: Bool = false
     ) throws -> RetentionReport {
+        let directory = mediaFolder.dataDirectory
+        var isHeld = false
+        func holds() -> Bool {
+            if stopsWhenHeld, !isHeld { isHeld = GoogleDriveSwitch.isOn(in: directory) }
+            return isHeld
+        }
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
         let copyVideoCutoff = OwnWindowReview.oldestVideo(videoDays: policy.videoDays, now: now)
         let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
-        let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
+        let local = localOnly(endedBefore: holds() ? .distantPast : videoCutoff, dryRun: dryRun)
         if (local.expired?.removed ?? 0) > 0 { onRemoval() }
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
@@ -116,7 +127,8 @@ public struct RetentionJob: Sendable {
             -OwnWindowReview.copyLife(textDays: policy.textDays)
         )
         var oldText = RetentionReport(policy: policy, dryRun: false)
-        if !dryRun, let textCutoff {
+        let keepsAged = holds()
+        if !dryRun, let textCutoff, !keepsAged {
             try deleteOldText(before: textCutoff, copiesBefore: copyTextCutoff, into: &oldText)
         }
         var report = try database.inTransaction {
@@ -141,7 +153,8 @@ public struct RetentionJob: Sendable {
                 return report
             }
             var report = RetentionReport(policy: policy, dryRun: false)
-            if !keepsMedia {
+            report.textRecords = oldText.textRecords
+            if !keepsMedia, !keepsAged {
                 let framesBefore = try database.video.frameCount()
                 report.videoSegments = try database.video.deleteSegments(endedBefore: videoCutoff)
                 let copies = try database.deleteCopyVideo(endedBefore: copyVideoCutoff)
@@ -153,7 +166,7 @@ public struct RetentionJob: Sendable {
                 )
                 report.frames = framesBefore - (try database.video.frameCount())
             }
-            if let textCutoff {
+            if let textCutoff, !keepsAged {
                 let expired = try database.deleteTextWithCopies(
                     before: textCutoff,
                     copiesBefore: copyTextCutoff
@@ -161,8 +174,8 @@ public struct RetentionJob: Sendable {
                 report.textRecords = oldText.textRecords + expired.records
                 report.videoSegments += expired.videoSegments
                 copyFiles += expired.videoSegments.map(\.file)
-                if report.textRecords > 0 { try database.markPurgePending() }
             }
+            if report.textRecords > 0 { try database.markPurgePending() }
             return report
         }
         if !dryRun,
@@ -171,10 +184,9 @@ public struct RetentionJob: Sendable {
         {
             onRemoval()
         }
-        let directory = mediaFolder.dataDirectory
         let earlier = EarlierHistory(database: database, folder: mediaFolder)
         func isPastItsAge(_ recording: EarlierRecording) -> Bool {
-            !keepsMedia
+            !keepsMedia && !holds()
                 && recording.ended < (recording.kind == .audio ? audioCutoff : videoCutoff)
         }
         func readEarlier() -> [EarlierRecording]? {
@@ -189,6 +201,7 @@ public struct RetentionJob: Sendable {
             let playable = recordings?.filter(\.isPlayable) ?? []
             report.earlierExpired = playable.count(where: isPastItsAge)
             report.earlierRecordings = playable.count - report.earlierExpired
+            guard !holds() else { return }
             report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now) {
                 earlier.keepsBackup(from: $0, now: now)
             }
@@ -205,6 +218,7 @@ public struct RetentionJob: Sendable {
                     localOnly: expiring
                 )
             )
+            report.noteDriveCopies(in: directory)
             return report
         }
         do {
@@ -219,24 +233,37 @@ public struct RetentionJob: Sendable {
         report.fileErrors += oldText.fileErrors
         let found = readEarlier()
         noteEarlier(found)
-        for recording in found?.filter(isPastItsAge) ?? [] {
+        var expired = 0
+        for recording in found ?? [] where isPastItsAge(recording) {
+            if recording.isPlayable { expired += 1 }
             do {
                 if try earlier.remove(recording) { onRemoval() }
             } catch {
                 report.fileErrors.append("\(recording.url.lastPathComponent): \(error)")
             }
         }
+        report.earlierRecordings += report.earlierExpired - expired
+        report.earlierExpired = expired
         _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
         sweepLeftovers(now: now, into: &report)
-        for name in report.backups {
+        let copies = report.backups
+        report.backups = []
+        for name in copies where !holds() {
+            report.backups.append(name)
             do {
                 try DatabaseUpgrade.removeBackup(named: name, in: directory)
             } catch {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
+        if holds() {
+            report.isHeld = true
+            report.noteDriveCopies(in: directory)
+            return report
+        }
         report.budget = storageBudget()?.enforce(now: now, keepsMedia: keepsMedia)
         if report.budget?.removedRecordings == true { onRemoval() }
+        report.noteDriveCopies(in: directory)
         return report
     }
 

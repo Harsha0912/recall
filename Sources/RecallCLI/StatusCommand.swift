@@ -87,10 +87,11 @@ struct StatusCommand: ParsableCommand {
                 ).plan(now: Date(), sizes: usage.sizes)
             }
         }
-        for line in usage.lines(budget: budget, plan: plan) {
+        let isHeld = GoogleDriveSwitch.isOn(in: directory)
+        for line in usage.lines(budget: isHeld ? nil : budget, plan: isHeld ? nil : plan) {
             print(line)
         }
-        if policy.keepsHistory(used: counted.total, free: free) {
+        if !isHeld, policy.keepsHistory(used: counted.total, free: free) {
             print(
                 "Low on space:  Recall stops growing. It deletes only as much old history as it adds."
             )

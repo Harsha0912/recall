@@ -67,6 +67,18 @@ holds_home() {
     [[ "$folder" == "/" || "$home/" == "$folder/"* ]]
 }
 
+told_about_drive=false
+tell_about_drive() {
+    [[ "$told_about_drive" == false ]] || return 0
+    told_about_drive=true
+    [[ -e "$data_dir/google-drive-on" || -e "$data_dir/google-drive-kept" ]] || return 0
+    echo "==> Copies of older video and audio may stay on Google Drive. To delete them, open"
+    echo "    Google Drive in a browser with the Google account you used. Choose Settings,"
+    echo "    then Manage apps. Find Recall there, or your own Google project if you built"
+    echo "    Recall with one. Choose Options, then Delete hidden app data. That deletes"
+    echo "    all of Recall's video and audio in that account, also from another Mac."
+}
+
 dest="$prefix/Recall.app"
 link="$bin_dir/recall"
 custom_data_dir="${RECALL_DATA_DIR:-}"
@@ -119,6 +131,7 @@ if [[ "$data_choice" == "ask" ]]; then
         echo "==> Would ask whether to delete $data_dir and the Keychain keys"
     elif [[ -t 0 && -e "$data_dir" ]]; then
         echo ""
+        tell_about_drive
         echo "Delete all recorded history in $data_dir and Recall's Keychain keys?"
         echo "This cannot be undone."
         read -r -p "Type yes to delete, anything else keeps it: " answer
@@ -136,6 +149,8 @@ if [[ "$data_choice" == "delete" && -e "$data_dir/.git" ]]; then
     echo "       Set RECALL_DATA_DIR to Recall's own folder and run this again." >&2
     exit 1
 fi
+
+tell_about_drive
 
 if [[ "$data_choice" == "delete" ]]; then
     echo "==> Deleting $data_dir"

@@ -213,7 +213,7 @@ extension SettingsSection {
     }
 
     static let driveNote =
-        "When the archive is on, Recall checks the encrypted copy on Drive before removing older video and audio from this Mac."
+        "Keeping old recordings on Google Drive has ended. Recall sends none there any more. Until you turn this off, your time and space limits don’t apply: recordings, text and old database copies stay longer than you set, and the disk can fill up. Recordings that are only on Google Drive play only while you’re signed in to Google. The copies stay there if you delete the data folder or remove Recall. When you turn this off, Recall says how to delete them."
 
     static let removalNote =
         "To remove all history from this Mac, open the data folder. Close connected apps and stop other Recall commands. Choose Quit & Close AI Connections in the Recall menu, or Quit Recall if none are open. Once Recall quits, move the folder to the Trash. Other copies may remain."

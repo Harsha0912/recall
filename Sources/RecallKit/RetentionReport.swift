@@ -18,6 +18,8 @@ public struct RetentionReport: Equatable, Sendable {
     public var budget: BudgetReport?
     public var backups: [String] = []
     public var textRecords = 0
+    public var isHeld = false
+    var driveCopiesStay = false
 
     public init(
         policy: RetentionPolicy,
@@ -44,7 +46,23 @@ public struct RetentionReport: Equatable, Sendable {
             + "set storage.budgetGB above \(gigabytes) in config.json and reopen Recall."
     }
 
+    mutating func noteDriveCopies(in directory: URL) {
+        let sounds = audioSegments + (budget?.audioSegments ?? [])
+        let videos = videoSegments + (budget?.videoSegments ?? [])
+        let started = sounds.map(\.startedAt) + videos.map(\.startedAt)
+        let earlier = earlierExpired > 0 ? [Date.distantPast] : []
+        driveCopiesStay = DriveCopiesLeft.mayHold(started + earlier, in: directory)
+    }
+
+    public static let heldSummary =
+        "Deleted nothing by age or space, because the old Google Drive archive is still on. Turn it "
+        + "off in Settings → Storage."
+
     public var summary: String {
+        let deletesNothing =
+            audioSegments.isEmpty && videoSegments.isEmpty && localOnly == 0 && textRecords == 0
+            && earlierExpired == 0 && backups.isEmpty
+        if isHeld, deletesNothing { return Self.heldSummary }
         let verb = dryRun ? "Would delete" : "Deleted"
         let audio = "\(audioSegments.count) audio files older than \(policy.audioDays) days"
         let video = "\(videoSegments.count) video files older than \(policy.videoDays) days"
@@ -73,6 +91,8 @@ public struct RetentionReport: Equatable, Sendable {
         )
         return ages + kept + removed + unread + earlierNote
             + (budget.map { " " + $0.summary } ?? "")
+            + (driveCopiesStay ? " " + DriveCopiesLeft.cleanupNote : "")
+            + (isHeld ? " Then stopped, because the old Google Drive archive is on." : "")
     }
 
     private static func earlierNote(expired: Int, kept: Int, verb: String) -> String {

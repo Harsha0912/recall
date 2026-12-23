@@ -234,7 +234,7 @@ extension RecallDatabase {
         return folder.hasFiles() || CoverageFiles(dataDirectory: directory).folder.hasFiles()
     }
 
-    func mediaFilePaths() throws -> Set<String> {
+    package func mediaFilePaths() throws -> Set<String> {
         try database.locked {
             let statement = try database.prepare(
                 "SELECT file FROM audio_segments UNION SELECT file FROM video_segments"

@@ -70,6 +70,7 @@ struct MenuState: Equatable {
     var recordsPrivateWindows: Bool?
     var claudeLine: String?
     var googleDrive: GoogleDriveStatus?
+    var driveCopiesNote: String?
     var updates: UpdateMenuState?
     var localUpdate: LocalUpdateMonitor.Progress?
     var appUpdate: AppUpdateMenuState?

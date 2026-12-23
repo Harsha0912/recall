@@ -49,12 +49,13 @@ struct RetentionRunCommand: ParsableCommand {
             )
             throw ExitCode.failure
         }
-        let report = try job.run(now: now, dryRun: dryRun)
+        let report =
+            try dryRun ? job.run(now: now, dryRun: true) : job.runUnlessHeld(now: now)
         print(report.summary)
         for failure in report.fileErrors {
             FileHandle.standardError.write(Data("could not delete \(failure)\n".utf8))
         }
-        if !report.fileErrors.isEmpty {
+        if !report.fileErrors.isEmpty || report.isHeld {
             throw ExitCode.failure
         }
     }

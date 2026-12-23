@@ -4,12 +4,12 @@ import SwiftUI
 struct DateJumpNote: View {
     static let title = "Is this Mac’s date right?"
     static let confirm = "Date Is Right, Delete Old Recordings"
-    static let confirmWithDrive = "Date Is Right, Clean Up Old Recordings"
+    static let confirmWhileHeld = "Date Is Right"
     static let keep = "Keep Everything for Now"
 
     let jump: DateJump
     let isKept: Bool
-    var movesToDrive = false
+    var isHeld = false
     let measure: (@Sendable () async throws -> OldRecordings)?
     let handle: (MenuAction) -> Void
     @State private var old: OldRecordings?
@@ -23,12 +23,12 @@ struct DateJumpNote: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
                 Text(Self.reason(jump, today: Date()))
-                Text(Self.choice(old, movesToDrive: movesToDrive))
+                Text(Self.choice(old, isHeld: isHeld))
                 Text(Self.wrong)
             }
             .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button(movesToDrive ? Self.confirmWithDrive : Self.confirm) {
+                Button(isHeld ? Self.confirmWhileHeld : Self.confirm) {
                     handle(.confirmDate(jump))
                 }
                 if !isKept {
@@ -63,13 +63,17 @@ struct DateJumpNote: View {
 
     static func choice(
         _ old: OldRecordings?,
-        movesToDrive: Bool = false,
+        isHeld: Bool = false,
         locale: Locale = .current
     ) -> String {
+        guard !isHeld else {
+            return "If the date is right, Recall still deletes nothing until you turn off "
+                + "keeping old video and audio on Google Drive."
+        }
         guard let old else {
             return "If the date is right, Recall can clean up what’s past your limits."
         }
-        let sentence = old.sentence(movesToDrive: movesToDrive, locale: locale)
+        let sentence = old.sentence(movesToDrive: false, locale: locale)
         return "If the date is right, \(sentence)."
     }
 
