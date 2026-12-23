@@ -37,6 +37,6 @@ System audio that stops arriving without an error is not reported. Recall cannot
 
 If Zoom's sound joins the notes more than 3 seconds after they started, the review says that Zoom's sound was on for only part of the call. That message replaces the general one.
 
-If the only microphone is unplugged, the gap is reported only up to when Recall next tries to start it. After it is plugged back in, the gap counts from the last try that found none, which can be up to a minute early. If the call ends before Recall tries again, that last part is not reported.
+If the only microphone is unplugged, the gap is reported only up to when Recall next tries to start it. After it is plugged back in, the gap counts from the last try that found none, which can be about 5 seconds early. If the call ends before Recall tries again, that last part is not reported.
 
 Tests use generated audio and scripted device changes. No real headset has been tried. `MicrophoneGapTests.swift` and `MeetingCoverageTests.swift` cover this.
