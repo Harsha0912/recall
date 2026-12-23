@@ -209,6 +209,7 @@ The menu shows recording status, whether private windows are included and an act
 
 - **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Shortcuts**. Search works with the local server off. Press Command-C to copy the selected result's text or Command-R to show it in its Timeline. If you selected some text yourself, Command-C copies that instead.
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
+- **Pin This Window** notes the app, title, address and time of the window in front. `recall pins` lists your pins, and connected AI apps can see recent ones. A pin doesn't keep the text, sound or video from that time any longer. The pin itself is deleted with the text from that time: after 90 days by default, when you delete that time, or when Recall removes old text to save space, which is off by default.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
 - **Settings…** opens in Quick Search. You can also click the gear in Search or press Command-comma. Click **Search**, press Escape or use your search shortcut to return. Click the pin at the top to keep either view open while you work in another app. Drag an edge to resize the window. Command-W closes it and clears the pin.
