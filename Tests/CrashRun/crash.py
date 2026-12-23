@@ -44,7 +44,7 @@ def reports():
 def read_reports():
     for path in sorted(reports() - seen):
         seen.add(path)
-        ours = path.name.lower().startswith(("recall", "perf"))
+        ours = "recall" in path.name.lower() or path.name.lower().startswith("perf")
         if not ours:
             counts["other report " + path.name.split("-")[0].split("_")[0]] += 1
             continue
@@ -73,6 +73,8 @@ def read_hangs(final=False):
             elif line.startswith("WATCHED"):
                 counts["watched"] += 1
                 worst.append(float(line.split("worst ")[1].split()[0]))
+                if int(line.split("blind ")[1].split()[0]):
+                    counts["watchers without access"] += 1
     for path in sorted(work.glob("hang-*.txt")):
         if path in seen or (not final and time.time() - path.stat().st_mtime < 3):
             continue
@@ -103,9 +105,9 @@ class Recall:
             file = self.data / "config.json"
             file.write_text(json.dumps(settings))
             file.chmod(0o600)
-        self.process, self.memory, self.starts = None, [], 0
+        self.process, self.memory, self.starts, self.old = None, [], 0, None
 
-    def start(self, wait=8):
+    def start(self, wait=8, welcome=False):
         self.starts += 1
         self.log = self.home / f"app-{self.starts}.log"
         self.process = subprocess.Popen([APP], env=self.env, stdin=subprocess.DEVNULL, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
@@ -113,6 +115,40 @@ class Recall:
         watch_logs.append(log)
         spawn(HELPER, "watch", str(self.process.pid), str(LIMIT), str(work), log=log)
         time.sleep(wait)
+        if wait >= 5 and not welcome:
+            self.opened()
+
+    def opened(self, limit=30):
+        began = time.time()
+        while time.time() - began < limit and self.alive():
+            state = self.state()
+            if state.get("pid") == self.process.pid and state.get("databaseOpen"):
+                self.check_old()
+                return
+            time.sleep(0.5)
+        if not self.alive():
+            return
+        state = self.state()
+        problem("HISTORY NOT OPEN", json.dumps({key: state.get(key) for key in ("pid", "state", "message", "databaseOpen")}) + f" started {self.process.pid}")
+
+    def remember_old(self):
+        now = time.time()
+        self.range = [time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - days * 86400)) for days in (32, 30)]
+        self.old = self.rows(*self.range)
+        say("  OLD ROWS", self.old, "between", *self.range)
+        if not self.old or not self.old[0]:
+            problem("NO OLD ROWS TO WATCH", self.old)
+
+    def check_old(self):
+        if not self.old:
+            return
+        now = self.rows(*self.range)
+        counts["old rows checked"] += 1
+        if now is None:
+            problem("CANNOT COUNT OLD ROWS")
+        elif now[0] != self.old[0]:
+            problem("OLD HISTORY CHANGED", f"{self.old} is now {now}")
+            self.old = now
 
     def cli(self, *parts, limit=60):
         code, text = run(CLI, *parts, limit=limit, env=self.env)
@@ -120,6 +156,10 @@ class Recall:
             problem("NO ANSWER", "recall " + " ".join(parts))
         elif code < 0:
             problem("COMMAND CRASHED", f"recall {' '.join(parts)} signal {-code}")
+        elif code:
+            counts[f"exit {code}: recall {' '.join(parts[:3])}"] += 1
+            if "did not answer" in text:
+                problem("APP DID NOT ANSWER", f"recall {' '.join(parts)}: {text[-200:]}")
         return code, text
 
     def alive(self):
@@ -132,21 +172,34 @@ class Recall:
             problem("ENDED BY ITSELF", f"code {code} {tail}")
 
     def quit(self, how="quit", limit=45):
-        began, asked = time.time(), None
+        began, asked, delivered = time.time(), None, True
         if how == "quit":
             asked = subprocess.Popen([CLI, "quit"], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         elif how == "menu":
-            say("  QUIT", run(HELPER, "menu", str(self.process.pid), "Quit Recall")[1][:120])
+            delivered = menu(self, "Quit Recall")
         else:
             self.process.send_signal(signal.SIGKILL if how == "kill" else signal.SIGTERM)
         sampled = None
-        while self.process.poll() is None and time.time() - began < limit:
+        while self.process.poll() is None and time.time() - began < limit and delivered:
+            if asked and asked.poll() not in (None, 0) and time.time() - began > 3:
+                delivered = "not running" not in asked.stdout.read()
+                asked = None
+                continue
             if sampled is None and time.time() - began > 5:
                 sampled = work / f"slow-quit-{self.process.pid}.txt"
                 run("/usr/bin/sample", str(self.process.pid), "1", "-file", str(sampled))
             time.sleep(0.1)
         took = time.time() - began
-        if self.process.poll() is None:
+        if not delivered:
+            counts[f"{how} did not reach the app"] += 1
+            self.process.send_signal(signal.SIGTERM)
+            try:
+                self.process.wait(limit)
+            except subprocess.TimeoutExpired:
+                problem("DID NOT QUIT", f"term after {how}, {limit} s")
+                self.process.kill()
+                self.process.wait()
+        elif self.process.poll() is None:
             problem("DID NOT QUIT", f"{how} after {limit} s")
             if sampled and sampled.exists():
                 show_sample(sampled)
@@ -154,6 +207,8 @@ class Recall:
             self.process.wait()
         elif took > 5:
             counts[f"slow quit by {how}"] += 1
+            if took > 20:
+                problem("SLOW QUIT", f"{how} {took:.1f} s")
             say(f"  SLOW QUIT by {how} {took:.1f} s, run {self.starts}, last {' > '.join(list(history)[-4:])}")
             if sampled and sampled.exists() and counts["slow quits shown"] < 4:
                 counts["slow quits shown"] += 1
@@ -177,8 +232,9 @@ class Recall:
         except (OSError, ValueError):
             return {}
 
-    def rows(self):
-        code, text = self.cli("debug", "rows", "--from", "2020-01-01T00:00:00Z", "--to", "2040-01-01T00:00:00Z")
+    def rows(self, since=None, until="2040-01-01T00:00:00Z"):
+        since = since or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_at))
+        code, text = self.cli("debug", "rows", "--from", since, "--to", until)
         found = [int(word) for word in text.replace(",", "").split() if word.isdigit()]
         return found if code == 0 and len(found) == 3 else None
 
@@ -198,6 +254,17 @@ class Recall:
 quits = []
 
 
+def menu(recall, title):
+    answer = run(HELPER, "menu", str(recall.process.pid), title)[1]
+    if answer.endswith(" 0"):
+        counts[f"menu {title}"] += 1
+        return True
+    counts[f"menu {title} not reached"] += 1
+    if counts[f"menu {title} not reached"] == 1:
+        say("  MENU", title, answer[:200])
+    return False
+
+
 def resumed(recall):
     for state in ("wake", "unlock", "display-wake"):
         recall.cli("debug", "simulate", state)
@@ -206,6 +273,7 @@ def resumed(recall):
 
 def health(recall, label):
     resumed(recall)
+    recall.check_old()
     before, began = recall.rows(), time.time()
     text = pictures = None
     typed = []
@@ -257,7 +325,8 @@ def rate(recall):
 
 
 def search(recall):
-    run(HELPER, "menu", str(recall.process.pid), "Search Recall")
+    if not menu(recall, "Search Recall"):
+        return
     time.sleep(1)
     run(HELPER, "type", pick.choice(["budget garden", "supplier", "delivery office price", "health check", "zzqx"]))
     time.sleep(pick.uniform(0.2, 2))
@@ -265,7 +334,6 @@ def search(recall):
 
 
 def act(recall, name):
-    pid = str(recall.process.pid)
     if name == "pause":
         recall.cli("pause")
         time.sleep(pick.choice([0, 0.05, 1, 4]))
@@ -298,11 +366,13 @@ def act(recall, name):
         time.sleep(pick.uniform(0.5, 3))
         run(HELPER, "keys", "escape,escape")
     elif name == "settings":
-        run(HELPER, "menu", pid, "Settings")
+        if not menu(recall, "Settings"):
+            return
         time.sleep(1)
         run(HELPER, "keys", "down,down,down,down")
     elif name == "replay":
-        run(HELPER, "menu", pid, "Replay Last")
+        if not menu(recall, "Replay Last"):
+            return
         time.sleep(3)
         run(HELPER, "keys", "escape")
     elif name == "delete while open":
@@ -334,6 +404,8 @@ def act(recall, name):
             deleting.kill()
             deleting.wait()
         if not recall.alive():
+            if how not in ("quit app", "kill app"):
+                recall.ended(False)
             recall.start()
         resumed(recall)
     elif name == "started twice":
@@ -405,7 +477,7 @@ def stage():
 def session(name, settings, fill, steady, length):
     say(f"SESSION {name} seed {seed} minutes {length:.0f}")
     recall = Recall(name, settings)
-    recall.start(wait=10)
+    recall.start(wait=10, welcome=True)
     for title in ("Start recording", "Done"):
         for _ in range(25):
             answer = run(WORK, "press", str(recall.process.pid), title)[1]
@@ -414,11 +486,17 @@ def session(name, settings, fill, steady, length):
             time.sleep(2)
         say(" ", answer)
         time.sleep(3)
+    recall.opened()
     if fill or steady:
         recall.quit()
         if fill:
             began = time.time()
-            say(" ", recall.cli("debug", "fill", str(fill), limit=1800)[1][-200:], f"in {time.time() - began:.0f} s")
+            code, text = recall.cli("debug", "fill", str(fill), limit=1800)
+            say(" ", text[-200:], f"in {time.time() - began:.0f} s")
+            if code != 0 or f"FILLED {fill}" not in text:
+                problem("FILL FAILED", text[-300:])
+                return
+            recall.remember_old()
         if steady:
             file = recall.data / "control.json"
             state = json.loads(file.read_text())
@@ -432,6 +510,7 @@ def session(name, settings, fill, steady, length):
     crowd = spawn(HELPER, "crowd", "40")
     end, number = time.time() + length * 60, 0
     names, weights = list(ACTIONS), list(ACTIONS.values())
+    first = pick.sample(names, len(names))
     driver = None
     while time.time() < end:
         if driver is None or driver.poll() is not None:
@@ -439,7 +518,7 @@ def session(name, settings, fill, steady, length):
         if crowd.poll() is not None:
             counts["crowd restarted"] += 1
             crowd = spawn(HELPER, "crowd", str(pick.choice([20, 40, 80])))
-        name = pick.choices(names, weights)[0]
+        name = first.pop() if first else pick.choices(names, weights)[0]
         history.append(f"{name}@{time.time() - started_at:.0f}")
         counts[name] += 1
         number += 1
@@ -473,6 +552,8 @@ def session(name, settings, fill, steady, length):
         permissions(recall)
     recall.quit()
     recall.start()
+    if not recall.alive():
+        recall.ended(False)
     say("  REOPENED", recall.state().get("state"), "rows", recall.rows())
     recall.quit()
     if recall.memory:
@@ -481,6 +562,7 @@ def session(name, settings, fill, steady, length):
 
 def permissions(recall):
     say(run(WORK, "access")[1])
+    say("From here the hang watcher may have no access. APP DID NOT ANSWER is the hang check.")
     for service in ("ScreenCapture", "Accessibility"):
         history.append("remove " + service)
         say(f"REMOVED {service}", run("/usr/bin/tccutil", "reset", service))

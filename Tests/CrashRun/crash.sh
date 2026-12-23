@@ -41,10 +41,10 @@ app="$work/app/build/Recall.app"
 /usr/bin/plutil -replace CFBundleIdentifier -string test.example.recall-crash "$app/Contents/Info.plist"
 /usr/bin/codesign --force --sign - --identifier test.example.recall-crash --preserve-metadata=entitlements,flags,runtime "$app" 2>&1 | tail -1
 /usr/bin/codesign --verify --deep --strict "$app" || finish 24
-xcrun swiftc -O -swift-version 5 "$here/work.swift" -o "$work/work" 2>&1 | grep error: && finish 25
-xcrun swiftc -O -swift-version 5 "$here/helper.swift" -o "$work/helper" 2>&1 | grep error: && finish 25
-xcrun swiftc -O -swift-version 5 -parse-as-library "$here/window.swift" -o "$work/window" 2>&1 | grep error: && finish 25
-xcrun clang -fobjc-arc -framework Cocoa -Wl,-undefined,dynamic_lookup "$here/display.m" -o "$work/display" 2>&1 | grep error: && finish 25
+xcrun swiftc -O -swift-version 5 "$here/work.swift" -o "$work/work" > "$work/compile-work.log" 2>&1 || { grep -m5 error: "$work/compile-work.log"; finish 25; }
+xcrun swiftc -O -swift-version 5 "$here/helper.swift" -o "$work/helper" > "$work/compile-helper.log" 2>&1 || { grep -m5 error: "$work/compile-helper.log"; finish 25; }
+xcrun swiftc -O -swift-version 5 -parse-as-library "$here/window.swift" -o "$work/window" > "$work/compile-window.log" 2>&1 || { grep -m5 error: "$work/compile-window.log"; echo "WINDOW NOT BUILT"; }
+xcrun clang -fobjc-arc -framework Cocoa -Wl,-undefined,dynamic_lookup "$here/display.m" -o "$work/display" > "$work/compile-display.log" 2>&1 || { grep -m5 error: "$work/compile-display.log"; finish 25; }
 bundle="$work/Meeting.app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 cp "$work/work" "$bundle/MacOS/Meeting"

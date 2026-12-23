@@ -90,7 +90,7 @@ func watch(_ pid: Int32, _ limit: Double, _ folder: String) {
             sample.waitUntilExit()
         }
     }
-    var worst = 0.0, asks = 0
+    var worst = 0.0, asks = 0, blind = 0
     while kill(pid, 0) == 0 {
         let began = Date()
         beat.lock.withLock {
@@ -102,13 +102,14 @@ func watch(_ pid: Int32, _ limit: Double, _ folder: String) {
         let took = Date().timeIntervalSince(began)
         beat.lock.withLock { beat.asked = nil }
         asks += 1
+        if result == .apiDisabled { blind += 1 }
         worst = max(worst, took)
         if took > limit {
             print("HANG \(pid) \(String(format: "%.1f", took)) s at \(Int(began.timeIntervalSince1970)) result \(result.rawValue)")
         }
         usleep(400_000)
     }
-    print("WATCHED \(pid) asks \(asks) worst \(String(format: "%.2f", worst)) s")
+    print("WATCHED \(pid) asks \(asks) worst \(String(format: "%.2f", worst)) s blind \(blind)")
 }
 
 @MainActor
