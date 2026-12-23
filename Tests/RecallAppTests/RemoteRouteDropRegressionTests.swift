@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -77,8 +78,8 @@ func aDroppedRemoteRouteClearsWhatWasCopiedAndNamesTheProblem() async throws {
     )
     await access.checkRoute()?.value
     access.pair(images: false, full: false)
-    while !access.ready, access.status == "Starting…" {
-        try await Task.sleep(for: .milliseconds(10))
+    try await waitUntil("the remote route to start") {
+        access.ready || access.status != "Starting…"
     }
     try #require(access.ready)
     let pairing = try #require(access.grant?.pairing.id)

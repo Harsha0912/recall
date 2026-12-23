@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -55,9 +56,9 @@ func aStopWhileAPauseIsSettlingLeavesNoPauseNote() async throws {
     paused.paused = true
     let change = paused
     let pausing = Task { await recorder.apply(change) }
-    while await !source.stopping { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil("the capture to begin stopping") { await source.stopping }
     let stopping = Task { await recorder.stop() }
-    while await recorder.started { try await Task.sleep(for: .milliseconds(5)) }
+    try await waitUntil("the recorder to stop") { await !recorder.started }
     await source.release()
     await pausing.value
     await stopping.value

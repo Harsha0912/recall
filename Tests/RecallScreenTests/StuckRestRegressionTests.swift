@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import ScreenCaptureKit
 import Testing
 import os
@@ -77,8 +78,11 @@ private final class Reports: Sendable {
 
     let resting = Task { await source.periodicRefresh(for: flow, resting: true) }
     await nap.begun()
-    for _ in 0..<180_000 where reports.all.isEmpty {
-        try await Task.sleep(for: .milliseconds(1))
+    do {
+        try await waitUntil("the slow answer to be reported") { !reports.all.isEmpty }
+    } catch {
+        await nap.end()
+        throw error
     }
     let reported = reports.all
     await nap.end()

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -246,10 +247,8 @@ private struct GiveUpRig: Sendable {
         await #expect(throws: SystemAudioNotResponding.self) { try await rig.start() }
 
         rig.source.answerAll()
-        while !Task.isCancelled,
-            rig.input.lock.withLock({ rig.input.sourceCalls.anyOverdue })
-        {
-            try? await Task.sleep(for: .milliseconds(1))
+        try await waitUntil("the late start to be answered") {
+            rig.input.lock.withLock { !rig.input.sourceCalls.anyOverdue }
         }
         #expect(rig.source.stoppedSessions == [1, 2])
     }
