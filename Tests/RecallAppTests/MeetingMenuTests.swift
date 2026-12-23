@@ -31,6 +31,7 @@ import Testing
         ),
         MeetingStatus(
             active: MeetingEndpoint(app: .meet, pid: 7),
+            microphoneOnly: true,
             soundStopped: true,
             episode: UUID()
         ),
