@@ -273,6 +273,7 @@ extension AppDelegate {
         func isCurrent() -> Bool {
             canAccess(context) && watch.isStillThere()
         }
+        let asked = AskedWindow.Place.current
         let hasRecallWindows = WindowCopyRules.mayHaveRecordings(in: context.dataDirectory)
         guard
             DeleteDialogs.confirm(
@@ -298,6 +299,7 @@ extension AppDelegate {
             guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
             var isRetry = false
+            var place = asked
             while true {
                 searchPanel.dismiss()
                 let result = await delete(period, with: deleter, watch, isRetry: isRetry)
@@ -315,17 +317,21 @@ extension AppDelegate {
                     guard isCurrent() else { return }
                     searchPanel.dismiss()
                     logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
-                    return DeleteDialogs.showResult(report)
+                    return DeleteDialogs.showResult(report, askedFrom: place)
                 case .failure(let error):
                     logger.error("delete failed: \(String(describing: error), privacy: .private)")
                     guard isCurrent() else {
                         if isRetry { DeleteDialogs.showUnfinishedRetry(period, error) }
                         return
                     }
+                    place = place.updated()
                     if let error = error as? ClockSetBack {
-                        return DeleteDialogs.showClockProblem(period, error)
+                        return AskedWindow.answering(askedFrom: place, takesKeyboard: false) {
+                            DeleteDialogs.showClockProblem(period, error)
+                        }
                     }
-                    guard DeleteDialogs.wantsRetry(of: period, after: error) else { return }
+                    guard DeleteDialogs.wantsRetry(of: period, after: error, askedFrom: place)
+                    else { return }
                     guard isCurrent() else { return DeleteDialogs.showMissedRetry(period) }
                     isRetry = true
                 }
