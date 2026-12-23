@@ -177,6 +177,32 @@ func browserParts(_ name: String) {
     }
 }
 
+func menuItems(_ name: String) {
+    guard let app = NSWorkspace.shared.frontmostApplication else { return }
+    let start = ContinuousClock.now
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(element, 1)
+    guard let bar = value(element, kAXMenuBarAttribute),
+        CFGetTypeID(bar) == AXUIElementGetTypeID()
+    else { return say("\(name): no menu bar") }
+    let root = unsafeDowncast(bar, to: AXUIElement.self)
+    let menus = value(root, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    for menu in menus.prefix(4) {
+        let lists = value(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        let items = lists.flatMap { value($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+        for item in items {
+            let letter = text(item, kAXMenuItemCmdCharAttribute)
+            let title = text(item, kAXTitleAttribute)
+            guard !title.isEmpty else { continue }
+            let extra = value(item, kAXMenuItemCmdModifiersAttribute) as? Int ?? -1
+            let on = value(item, kAXEnabledAttribute) as? Bool ?? false
+            let mark = text(item, kAXIdentifierAttribute)
+            say("MENU \(text(menu, kAXTitleAttribute)) [\(title)] \(letter) \(extra) \(on) \(mark)")
+        }
+    }
+    say("\(name): menus \(menus.count), \((ContinuousClock.now - start) / .milliseconds(1)) ms")
+}
+
 func watchBrowser(_ name: String) {
     let start = ContinuousClock.now
     var last: [String] = []
@@ -206,6 +232,7 @@ func watchBrowser(_ name: String) {
 
 func askBrowser(_ name: String, _ way: String) throws {
     if way == "parts" { return browserParts(name) }
+    if way == "menu" { return menuItems(name) }
     if way == "watch" { return watchBrowser(name) }
     guard let app = NSWorkspace.shared.frontmostApplication else { return say("\(name): no app") }
     let front = app.bundleIdentifier ?? "none"

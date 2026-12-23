@@ -75,12 +75,12 @@ end() { /usr/bin/pkill -x firefox; sleep 5; }
 go() { /usr/bin/open -a "$fox" "$1"; sleep 6; }
 shot() { /usr/sbin/screencapture -x "$p/$1.png" 2>/dev/null && c "picture:$1" "$p/$1.png"; }
 more() { "$fox/Contents/MacOS/firefox" -profile "$p/profile" "$@" > /dev/null 2>&1 & }
-spent() { ps -Ao time=,rss=,command= | /usr/bin/python3 -I -c '
+spent() { ps -Axww -o time=,rss=,command= | /usr/bin/python3 -I -c '
 import sys
 cpu = mem = 0
 for l in sys.stdin:
     t, m, c = l.split(None, 2)
-    if sys.argv[1] in c and "python" not in c:
+    if "/Firefox.app/Contents/" in c and "python" not in c.lower():
         a = t.split(":"); cpu += float(a[-1]) + 60 * int(a[-2]) + (3600 * int(a[-3]) if len(a) > 2 else 0); mem += int(m)
 print(f"{sys.argv[2]}: {cpu:.1f} s processor time, {mem // 1024} MB")' "$fox" "$1" >> "$results"; }
 get() {
@@ -89,49 +89,28 @@ get() {
   /usr/bin/hdiutil attach -quiet -nobrowse -readonly -mountpoint "$p/mount" "$p/$1.dmg" && cp -R "$p/mount/Firefox.app" "$p/apps/$1/"
   /usr/bin/hdiutil detach -quiet "$p/mount"; rm -f "$p/$1.dmg"
 }
-begin "$one"
-w "fresh, nobody asked" raw; sleep 5; w "fresh, nobody asked, again" raw
-w "fresh" recall; sleep 3; w "fresh, after Recall's request" raw
-sleep 45; w "after a minute" recall
-go "$two"; w "second page" recall; w "second page" raw
-sleep 100; w "after three minutes" recall
-shot first
-end; begin "$one"; w "after a restart" recall; w "after a restart" raw
-end; begin "$one"; w "role question" role; w "role question, at once" recall
-sleep 3; w "role question, 3 s" recall; sleep 7; w "role question, 10 s" recall; w "role question" raw
-go "$two"; w "role question, second page" recall; sleep 60; w "role question, a minute later" recall
-shot role
-end; begin "$one"; w "screen reader request" enhanced; w "screen reader request, at once" recall
-sleep 3; w "screen reader request, 3 s" recall; sleep 7; w "screen reader request, 10 s" recall; w "screen reader request" raw
-go "$two"; w "screen reader request, second page" recall
-w "request taken back" off; sleep 3; w "request taken back" recall
-shot second
-end; begin --private-window "$one"; w "third window, nobody asked" raw; w "third window" recall
-w "third window" enhanced; sleep 5; w "third window, after the request" recall; w "third window, after the request" raw
-shot third
-end; begin --private-window "$one"; w "fourth window" role; sleep 5; w "fourth window, after the role question" recall; w "fourth window, after the role question" raw
-go "$two"; w "fourth window, second page" recall
-end
-begin "$one"; w "parts ordinary" role; sleep 4; w "parts ordinary" parts
-more --private-window "$one"; w "first moments" watch; w "parts both" parts; w "both" recall
-more --private-window "http://127.0.0.1:8931/plain.html"; w "first moments, no page title" watch; w "no page title" recall
-more --private-window "http://127.0.0.1:8931/popup.html"; w "popup" watch; w "popup" recall; w "popup" parts
-more --private-window about:blank; w "empty" watch; w "empty" recall
-shot many
-end; begin "http://127.0.0.1:8931/popup.html"; w "ordinary popup" role; sleep 4; w "ordinary popup" recall; w "ordinary popup" parts
-end
-begin "http://127.0.0.1:8931/busy.html"; spent "busy page, not asked, start"; sleep 30; spent "busy page, not asked, 30 s later"
-end; begin "http://127.0.0.1:8931/busy.html"; w "busy page" role; spent "busy page, asked, start"; sleep 30; spent "busy page, asked, 30 s later"
-for _ in $(seq 1 8); do w "busy page" recall; sleep 2; done; spent "busy page, asked and read 8 times"
-end
+always() { echo 'user_pref("browser.privatebrowsing.autostart", true);' >> "$p/profile/user.js"; }
+usual() { sed -i '' '/autostart/d' "$p/profile/user.js"; echo 'user_pref("browser.privatebrowsing.autostart", false);' >> "$p/profile/user.js"; }
 base="$fox"
-for lang in de hu; do
-  get $lang || { echo "NO $lang" >> "$results"; continue; }
-  fox="$p/apps/$lang/Firefox.app"
-  begin "$one"; w "$lang ordinary" role; sleep 4; w "$lang ordinary" recall; w "$lang ordinary" parts
-  more --private-window "$one"; w "$lang second window" watch; w "$lang second window" recall; w "$lang second window" parts
-  shot "$lang"; end
+look() {
+  usual; begin "$one"; w "$1 usual, nobody asked" menu; w "$1 usual" role; sleep 3; w "$1 usual" menu; w "$1 usual" parts; w "$1 usual" recall
+  more --private-window "$one"; sleep 6; w "$1 second window" menu; w "$1 second window" parts; w "$1 second window" recall; end
+  always; begin "$one"; w "$1 always" role; sleep 3; w "$1 always" menu; w "$1 always" parts; w "$1 always" recall; shot "always$2"; end; usual
+}
+look now 1
+for round in 1 2; do
+  begin "http://127.0.0.1:8931/busy.html"; sleep 5; spent "$round busy page, not asked, start"; sleep 25; spent "$round busy page, not asked, 25 s later"
+  end; begin "http://127.0.0.1:8931/busy.html"; w "busy page" role; sleep 5; spent "$round busy page, asked, start"; sleep 25; spent "$round busy page, asked, 25 s later"
+  end; begin "$one"; sleep 5; spent "$round quiet page, not asked, start"; sleep 15; spent "$round quiet page, not asked, 15 s later"
+  w "quiet page" role; sleep 5; spent "$round quiet page, asked, start"; sleep 15; spent "$round quiet page, asked, 15 s later"; end
 done
+mkdir -p "$p/apps/esr"
+if curl -fsSL --max-time 200 -o "$p/esr.dmg" "https://download.mozilla.org/?product=firefox-esr-latest-ssl&os=osx&lang=en-US"; then
+  /usr/bin/hdiutil attach -quiet -nobrowse -readonly -mountpoint "$p/mount" "$p/esr.dmg" && cp -R "$p/mount/Firefox.app" "$p/apps/esr/"; /usr/bin/hdiutil detach -quiet "$p/mount"
+  fox="$p/apps/esr/Firefox.app"; /usr/bin/defaults read "$fox/Contents/Info" CFBundleShortVersionString >> "$results"
+  rm -rf "$p/profile2"; mkdir "$p/profile2"; cp "$p/profile/user.js" "$p/profile2/"; mv "$p/profile" "$p/profile1"; mv "$p/profile2" "$p/profile"
+  look esr 2
+fi
 fox="$base"; kill $web
 echo "CHECK_EXIT=$rc" >> "$results"
 ( cd "$p" && tar -czf results.tgz results.txt $(ls | grep 'png$') 2>/dev/null )
