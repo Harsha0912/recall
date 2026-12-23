@@ -5,6 +5,17 @@ import Testing
 
 @testable import RecallApp
 
+private let exitWatch: Void = {
+    _ = atexit {
+        var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
+        let count = backtrace(&frames, 64)
+        fputs("EXIT CALLED BY\n", stderr)
+        backtrace_symbols_fd(&frames, count, 2)
+    }
+}()
+
+private func mark(_ step: String) { fputs("STEP \(step)\n", stderr) }
+
 @MainActor
 private final class NotesStage {
     let fixture: PanelSearchFixture
@@ -14,6 +25,7 @@ private final class NotesStage {
     var finished = 0
 
     init() throws {
+        _ = exitWatch
         _ = NSApplication.shared
         fixture = try PanelSearchFixture()
         notes = MeetingNotesWindow(board: board, present: { $0.orderBack(nil) })
@@ -86,6 +98,7 @@ private final class NotesStage {
 private let isVirtualMac: Bool = {
     var value: Int32 = 0
     var size = MemoryLayout<Int32>.size
+    if ProcessInfo.processInfo.environment["RECALL_NOTES_REPEAT"] == "1" { return true }
     return sysctlbyname("kern.hv_vmm_present", &value, &size, nil, 0) == 0 && value == 1
 }()
 
@@ -174,6 +187,7 @@ struct MeetingNotesCloseTests {
         try await stage.wait("the notes to show") { notes(page) != nil }
         let text = try #require(notes(page))
         #expect(window.makeFirstResponder(text))
+        mark("insert")
         text.insertText("Order the ninety", replacementRange: text.selectedRange())
         try await Task.sleep(for: .milliseconds(100))
         #expect(model.draft.notes == "Order the ninety")
@@ -182,7 +196,9 @@ struct MeetingNotesCloseTests {
             ("z", .command, "Order the ninety"), ("z", [.command, .shift], ""),
             ("v", .command, "Order the ninety"),
         ] {
+            mark("\(key) \(flags.rawValue) undo level \(text.undoManager?.groupingLevel ?? -1)")
             #expect(try stage.key(key, flags, in: window))
+            mark("done")
             try await Task.sleep(for: .milliseconds(100))
             #expect(model.draft.notes == left)
         }
