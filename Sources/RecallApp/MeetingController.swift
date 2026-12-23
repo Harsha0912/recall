@@ -101,7 +101,10 @@ final class MeetingController {
         case over, unclear, late, paused, stopped, settings, refused
     }
 
-    private static let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "audio")
+    nonisolated private static let logger = Logger(
+        subsystem: "io.github.harsha0912.recall",
+        category: "audio"
+    )
     static let longestEnding: Duration = .seconds(5)
     static let longestSoundWait: TimeInterval = 3
 
@@ -147,6 +150,7 @@ final class MeetingController {
     private let clock: () -> ContinuousClock.Instant
     private let isMessageOpen: () -> Bool
     private let schedulesChecks: Bool
+    private let log: (String) -> Void
     private var consent = MeetingConsent()
     private var revision = UUID()
     private var outstanding: Check?
@@ -158,10 +162,12 @@ final class MeetingController {
     private var start: Date?
     private var lastSeen: Date?
     private var soundEnd = SoundEnd.refused
+    private var doubt: MeetingDoubt?
     private var sound = Sound.off {
         didSet {
             guard oldValue == .on, sound != .on else { return }
-            Self.logger.log("call sound ended: \(self.soundEnd.rawValue, privacy: .public)")
+            let why = soundEnd == .unclear ? doubt.map { "; \($0.rawValue)" } ?? "" : ""
+            log("call sound ended: \(soundEnd.rawValue)\(why)")
         }
     }
     private var hiddenCall: MeetingEndpoint?
@@ -197,7 +203,10 @@ final class MeetingController {
         now: @escaping () -> Date = Date.init,
         clock: @escaping () -> ContinuousClock.Instant = { .now },
         isMessageOpen: @escaping () -> Bool = { NSApp?.modalWindow != nil },
-        schedulesChecks: Bool = true
+        schedulesChecks: Bool = true,
+        log: @escaping (String) -> Void = { line in
+            MeetingController.logger.log("\(line, privacy: .public)")
+        }
     ) {
         self.preferences = preferences.filter { !$0.key.asksEveryTime || $0.value == .ask }
         self.eligible = eligible
@@ -216,6 +225,7 @@ final class MeetingController {
         self.clock = clock
         self.isMessageOpen = isMessageOpen
         self.schedulesChecks = schedulesChecks
+        self.log = log
     }
 
     private var enabled: Set<MeetingApp> {
@@ -286,11 +296,15 @@ final class MeetingController {
         guard let check = beginCheck() else { return }
         let access = access()
         let read = Task.detached(priority: .utility) {
-            MeetingSignalReader(access: access).read(enabled: check.enabled)
+            var doubt: MeetingDoubt?
+            let signal = MeetingSignalReader(access: access).read(enabled: check.enabled) {
+                doubt = $0
+            }
+            return (signal, doubt)
         }
         Task { [weak self] in
-            let answer = await read.value
-            self?.complete(check, signal: answer)
+            let (signal, doubt) = await read.value
+            self?.complete(check, signal: signal, doubt: doubt)
         }
     }
 
@@ -324,7 +338,7 @@ final class MeetingController {
         return check
     }
 
-    func complete(_ check: Check, signal: MeetingSignal) {
+    func complete(_ check: Check, signal: MeetingSignal, doubt: MeetingDoubt? = nil) {
         guard outstanding?.id == check.id else { return }
         outstanding = nil
         guard !closed else { return }
@@ -356,6 +370,12 @@ final class MeetingController {
             case .possible(let endpoint)
             where endpoint.app == .meet && endpoint == consent.active: .refused
             default: .unclear
+            }
+        self.doubt =
+            switch signal {
+            case .uncertain: doubt
+            case .possible: .missingSign
+            case .none, .confirmed: .otherCall
             }
         if case .possible(let endpoint) = signal, endpoint.app == .meet, sound == .off {
             sound = .refused
