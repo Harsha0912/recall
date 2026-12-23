@@ -253,13 +253,25 @@ struct MomentTimeline: View {
                 case .screenOff:
                     ContentUnavailableView {
                         Label(
-                            "Screen recording is off",
+                            "Screen video is off",
                             systemImage: "display.trianglebadge.exclamationmark"
                         )
                     } description: {
-                        Text("Recall is not saving the screen now.")
+                        Text("Recall is not saving pictures of the screen now.")
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.off")
+                case .screenFailed:
+                    ContentUnavailableView {
+                        Label(
+                            "Problem saving the screen",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                    } description: {
+                        Text(
+                            "New screens may not be saved right now. Settings → Status says why."
+                        )
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.problem")
                 case .withheld:
                     ContentUnavailableView {
                         Label("Screen not shown", systemImage: "eye.slash")
@@ -588,8 +600,10 @@ struct MomentTimeline: View {
                 case .paused:
                     Text("recording paused").font(.caption)
                 case .screenOff:
-                    Text("screen recording off").font(.caption)
-                case .recording, nil:
+                    Text("screen video off").font(.caption)
+                case .screenFailed where player.frameAge(at: now) == nil:
+                    Text("problem saving the screen").font(.caption)
+                case .recording, .screenFailed, nil:
                     if let age = player.frameAge(at: now), age >= RecentReplay.savingLag {
                         Text("screen \(TimelineClock.elapsed(age)) old")
                             .font(.caption.monospacedDigit())
