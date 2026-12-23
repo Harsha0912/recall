@@ -69,3 +69,18 @@ func callNotesNeverClaimSoundThatIsNotSaved(_ system: String) {
         #expect(state.meetingCaption == state.meeting.caption)
     }
 }
+
+@Test func aSkippedMicrophoneKeepsTheHelpForASilencedCall() {
+    let silenced = "system recording (silenced: a Safari window that could not be read)"
+    var state = recording(
+        "Audio: mic needs Microphone permission, " + silenced,
+        callMode: true
+    )
+    #expect(
+        words(MenuModel.entries(for: state)) == [
+            "Microphone Access Needed", "App sound isn’t recorded", "Quit Safari to record it",
+        ]
+    )
+    state.sourceLines.append("Visual record: stopped (needs Screen Recording permission)")
+    #expect(words(MenuModel.entries(for: state)) == ["Screen Access Needed"])
+}
