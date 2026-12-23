@@ -98,7 +98,7 @@ Read the message below the switch. If Recall needs to confirm this Mac is unlock
 3. Repeat your Fn gesture or choose **Stop and Copy**. This copies a command with start and end times. Nothing is sent automatically. On eligible signed builds with image sharing and a video trial enabled, copying can save the whole overlapping video segment, including frames outside those times. Pausing later leaves saved video in your history.
 4. If you have a [connected agent](../README.md#connect-an-ai-app), paste with Command-V. Check the times before sending. Ask which words it read on screen and which it heard. A connected agent may send retrieved content to its model provider.
 
-A copied range proves only that you marked the time. If speech is still processing, retry the same range. The free preview cannot share images over MCP. On eligible signed builds, a screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps on This Mac → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
+A copied range proves only that you marked the time. If speech is still processing, retry the same range. AI apps don’t get pictures from Recall yet, only text. That comes with a later update. The free preview cannot share images over MCP. On eligible signed builds, a screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps on This Mac → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
 
 ## 6. Check the deletion scope
 

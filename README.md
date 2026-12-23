@@ -635,7 +635,7 @@ Afterwards, delete the throwaway Keychain items in Keychain Access: search for t
 
 In a build with Remote MCP, open **Settings → Cloud AI Apps** and choose **Set Up…**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake, unlocked and running Recall with recording resumed. The local server setting is independent.
 
-1. Set up Tailscale on this Mac with Funnel available. Leave port 8443 free for Recall. Choose whether to include saved images. For images, first turn on **Screen Images for AI Apps**. Leave full image access off to review each request on the Mac.
+1. Set up Tailscale on this Mac with Funnel available. Leave port 8443 free for Recall. Choose whether to include saved images. They aren’t sent yet: that comes with a later update, and what you include takes effect then. For images, first turn on **Screen Images for AI Apps**. Leave full image access off to review each request on the Mac.
 2. Choose **Check Tailscale** and review the proposed address. Choose **Start Personal Funnel** to open the public HTTPS endpoint. When the route is ready, choose **Copy URL** or press **⌘C** on the Remote MCP page. Paste the full HTTPS address, including `:8443/mcp`, into the server URL field of a client that supports Streamable HTTP and custom headers. You can also copy the proposed address before starting or reopen Remote MCP to copy a verified address later.
 3. Choose **Copy Authorization** and paste the value into the client's **Authorization** header. It already includes the Bearer prefix. Keep it out of URLs, prompts and screenshots. Repeat these steps for another trusted client whenever the route is ready, even after reopening Remote MCP or restarting Recall.
 
@@ -753,6 +753,8 @@ It also offers one resource, `recall://context/current`, the same note `get_curr
 Start a new Codex session. This registers a local MCP server for your Codex user across projects. Codex can search the selected history, including screen text and transcripts, and send results to its model provider. Use `--data-dir "/path/to/history"` to select a specific folder. Running setup again leaves a matching entry alone and refuses to replace a different or disabled one. To disconnect, run `codex mcp remove recall` and restart Codex.
 
 #### Request a still or close-up from Codex
+
+**Not working yet: AI apps get text from Recall, but no pictures of your screen.** That comes with a later update. Recall keeps the choices below, so allow only what you want to share: they take effect with that update.
 
 The ordinary `recall` connection stays text-only. The optional `recall-visual` server works across projects for your Codex user. It also offers text tools. Screen text and transcripts can reach the model provider without per-image review. Only add it if you want that access across projects.
 
@@ -1066,6 +1068,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 
 ## Known limits
 
+- AI apps get text from Recall, but no pictures of your screen yet. That comes with a later update.
 - On macOS 15, Recall has only been tried on a virtual Mac with made-up data. Recording, search, saved pictures and a restart worked. Not tried there: turning permissions on in System Settings while Recall runs, updates, real calls and a real Mac.
 - In languages written without spaces, such as Chinese, Japanese and Thai, searching for a word in the middle of a sentence may not find it.
 - Apple Silicon only. Intel Macs are not supported.

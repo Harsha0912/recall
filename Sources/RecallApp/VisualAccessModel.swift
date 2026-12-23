@@ -383,7 +383,8 @@ final class VisualAccessModel {
         case .issued:
             "Test card sent when the app asked. It contains no recording. Not confirmed yet."
         case .confirmed:
-            "Test card confirmed. The app read a generated card. Whether it gets a real image still depends on what was recorded."
+            "Test card confirmed. The app read a generated card. Whether it gets a real image still depends on what was recorded. "
+                + ScreenImagesNotice.brief
         case .mismatched:
             "Test card not confirmed. The app’s answer didn’t match. It can ask for a new card."
         case .expired:
