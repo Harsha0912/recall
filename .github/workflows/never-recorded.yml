@@ -1,0 +1,55 @@
+name: Never recorded
+
+on:
+  push:
+    branches: [test/never-recorded]
+
+concurrency:
+  group: never-recorded
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+
+      - name: Use a fixed test key
+        run: |
+          python3 - <<'KEY'
+          p = "Sources/RecallKeychain/KeychainKeyStore.swift"
+          s = open(p).read()
+          line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
+          assert s.count(line) == 1
+          key = "        return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n    }\n\n    func savedKey(named name: KeyName) throws -> Data? {\n"
+          open(p, "w").write(s.replace(line, line + key))
+          KEY
+
+      - name: Build Recall.app
+        run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+
+      - name: Use the app
+        timeout-minutes: 40
+        run: scripts/try-never-recorded.sh "$PWD/build/Recall.app" "$PWD/pictures"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
