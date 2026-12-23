@@ -308,7 +308,7 @@ extension MenuState {
         return nil
     }
 
-    private static let microphoneAccessNeeded = "Microphone Access Needed"
+    static let microphoneAccessNeeded = "Microphone Access Needed"
     private static let screenAccessNeeded = "Screen Recording Access Needed"
 
     private var hasFailureBesidesPermission: Bool {
