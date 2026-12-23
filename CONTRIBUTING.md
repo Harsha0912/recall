@@ -178,6 +178,6 @@ It prints the file and line of every comment it finds. It reads `Sources`, `Test
 
 ## Decisions
 
-When you make a choice someone might later ask "why?" about, add a file to `docs/decisions/` in the same PR. Name it by date and a few words, like `2026-12-12-one-file-per-decision.md`. [`docs/decisions/README.md`](docs/decisions/README.md) says what goes in it.
+When you make a choice someone might later ask "why?" about, add a file to `docs/decisions/` in the same PR. Name it by date and a few words, like `2026-12-12-one-file-per-decision.md`. CI checks the name with `scripts/check-decision-names.sh`. [`docs/decisions/README.md`](docs/decisions/README.md) says what goes in it.
 
 Do not add to `DECISIONS.md`. It is the archive of the decisions written before the folder existed. It used to take a new entry from every pull request, so open pull requests kept conflicting there. Separate files do not.
