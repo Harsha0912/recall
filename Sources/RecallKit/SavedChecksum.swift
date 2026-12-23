@@ -19,12 +19,16 @@ enum SavedChecksum {
         let before = try stamp(of: file)
         let md5 = try DriveClient.md5(of: file)
         guard try stamp(of: file) == before else { throw CocoaError(.fileReadUnknown) }
-        let value = Array("\(before) \(md5)".utf8)
-        _ = setxattr(file.path, attribute, value, value.count, 0, XATTR_NOFOLLOW)
+        save(md5, for: file, stampedBefore: before)
         return md5
     }
 
-    private static func stamp(of file: URL) throws -> String {
+    static func save(_ md5: String, for file: URL, stampedBefore stamp: String) {
+        let value = Array("\(stamp) \(md5)".utf8)
+        _ = setxattr(file.path, attribute, value, value.count, 0, XATTR_NOFOLLOW)
+    }
+
+    static func stamp(of file: URL) throws -> String {
         var info = stat()
         guard lstat(file.path, &info) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

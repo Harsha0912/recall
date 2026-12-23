@@ -127,6 +127,11 @@ public struct DeletionReport: Equatable, Sendable {
         !fileErrors.isEmpty || !records.backupErrors.isEmpty
     }
 
+    package var isClean: Bool {
+        !hasFailures && records.purged && !records.mayHaveKeptOpenPage
+            && !records.backupCannotBeReached
+    }
+
     public var summary: String { summary(listingErrors: true) }
 
     public var plainSummary: String { summary(listingErrors: false) }

@@ -99,6 +99,52 @@ private let sessionAddress = "https://www.googleapis.com/upload/drive/v3/files?u
     #expect(drive.uploadedFiles == [file])
 }
 
+private final class Tokens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var number = 1
+    private var dropped: [String] = []
+
+    var refused: [String] { lock.withLock { dropped } }
+    func current() -> String { lock.withLock { "token-\(number)" } }
+
+    func refuse(_ token: String) {
+        lock.withLock {
+            dropped.append(token)
+            number += 1
+        }
+    }
+}
+
+@Test func anUploadAndADownloadGoOnWithANewToken() async throws {
+    let file = try temporaryFile("encrypted bytes")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let md5 = try DriveClient.md5(of: file)
+    let saved = #"{"id":"f1","name":"a.mov.enc","size":"15","md5Checksum":"\#(md5)"}"#
+    let drive = FakeDrive([
+        .init(status: 200, headers: ["Location": sessionAddress]), .init(status: 401),
+        .init(status: 200, body: saved), .init(status: 401, body: "no"),
+        .init(status: 200, body: "encrypted bytes"),
+    ])
+    let tokens = Tokens()
+    let client = DriveClient(
+        transport: drive,
+        accessToken: { tokens.current() },
+        refused: { tokens.refuse($0) }
+    )
+    let folder = try downloadFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let uploaded = try await client.upload(file, name: "a.mov.enc")
+    try await client.download(uploaded, to: folder.appendingPathComponent("a"))
+
+    #expect(tokens.refused == ["token-1", "token-2"])
+    #expect(try contents(of: folder) == ["a"])
+    #expect(
+        drive.recorded.map { $0.value(forHTTPHeaderField: "Authorization") }
+            == [1, 1, 2, 2, 3].map { "Bearer token-\($0)" }
+    )
+}
+
 @Test func anUploadThatDoesNotMatchTheFileIsDeletedAndFails() async throws {
     let file = try temporaryFile("encrypted bytes")
     defer { try? FileManager.default.removeItem(at: file) }
