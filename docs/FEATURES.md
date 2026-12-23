@@ -29,7 +29,7 @@ Your history stays on the Mac by default. Recall encrypts the database and media
 | Database | SQLCipher, encrypted with a random 256-bit key in your login Keychain |
 | Audio and video files | Encrypted with a second Keychain key before they touch the disk |
 | Password managers, Keychain Access, some banking and health sites | Excluded by default. Add your own with `excludedBundleIDs` and `excludedHosts` |
-| Private browser windows | Recall checks window titles. It can miss a private window. Only Chrome Incognito was checked on a real Mac |
+| Private browser windows | Recall checks window titles. It can miss a private window. Only Chrome Incognito was checked on a real Mac. Edge and Brave were checked once on a cloud Mac |
 | Browser page whose address Recall cannot read | Skipped, because it cannot be checked against blocked sites |
 | Password fields | Recall tries to exclude them. Visible text in a video frame can still reveal private information |
 | Recall’s own windows | Left out unless you choose While Marking or Always in **Settings… > Recording**. Menus, dialogs, approvals, Cloud AI Apps and Remote MCP are always left out |
@@ -148,7 +148,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
 - **Settings… > AI Apps on This Mac > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.
-- **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues. **Settings → Hidden from AI → Add App…** does the same for any other app.
+- **Hide [app] from AI** in the menu keeps an app's screens out of AI answers. **For 15 Minutes**, **For 1 Hour** and **Until Tomorrow** hide only what Recall saves during that time. AI apps can still find what was saved before, including a page that was already open. **Always** hides old and new screens for as long as it's on. Transcripts of speech aren't hidden. Recording continues. **Settings → Hidden from AI → Add App…** does the same for any other app.
 - Screen images don’t reach AI apps yet. AI apps get text only until a later update, and what you allow now takes effect then. Screen images are **opt-in**. Use a signed build of Recall and a supported signed launcher. Ad hoc builds cannot share images. Start with the [visual setup](../README.md#request-a-still-or-close-up-from-codex). Existing setups keep per-request review without a pairing code.
 - **Allow Full Access** lets every session with that setup and signed launcher request up to three eligible stills or a close-up without a popup. Raw pixels may include secrets. Other launchers cannot use the same setup while that grant is active. **Ask Before Sharing** returns to per-request review and keeps the setup. **Turn Off Images** removes the setup and its grant, so images need a new setup. Ending one session leaves other sessions and the saved grant alone.
 - An app with full access can ask to check Recall image access. It gets a generated test card with no recording on it and confirms the digits it reads. The row shows the result. The status itself is checked on the Mac and sends nothing.
@@ -186,7 +186,7 @@ After a fix, repeat the test. Wait for the new transcript and ask “**Recall co
 
 - The default budget is 50 GB (heavy) or 20 GB (light), and less on a Mac short of free space. Over budget, the oldest video goes first, then audio. The last 24 hours are never deleted for the budget. Text goes only with `storage.deleteOldTextWhenFull`. Recording never stops because of the budget.
 - `recall status` shows each store's size, growth and days left.
-- **Opt-in, Limited**: the Google Drive archive keeps old, still-encrypted video and audio in a hidden Drive folder. A source build needs your own Google OAuth client. Text and the database never leave the Mac.
+- **Opt-in, Limited**: the Google Drive archive keeps old, still-encrypted video and audio in a hidden Drive folder. A source build needs your own Google OAuth client. The archive uploads no text, database or search index.
 
 ## Export
 
