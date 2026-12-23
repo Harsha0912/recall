@@ -16,6 +16,7 @@ final class FullBackupSetup {
     var typed = ""
 
     let code: RecoveryCode
+    let hasOlderBackup: Bool
     private let signIn: () async throws -> Void
     private let turnOn: (RecoveryCode) async throws -> Void
     private let copyCode: (String) -> Bool
@@ -23,12 +24,14 @@ final class FullBackupSetup {
 
     init(
         code: RecoveryCode = RecoveryCode(),
+        hasOlderBackup: Bool = false,
         signIn: @escaping () async throws -> Void,
         turnOn: @escaping (RecoveryCode) async throws -> Void,
         copyCode: @escaping (String) -> Bool,
         accountName: @escaping () -> String? = { nil }
     ) {
         self.code = code
+        self.hasOlderBackup = hasOlderBackup
         self.signIn = signIn
         self.turnOn = turnOn
         self.copyCode = copyCode
@@ -133,10 +136,11 @@ struct FullBackupSetupView: View {
             Text("Save Your Recovery Code").font(.title2).bold()
             ConnectedLabel(account: model.account)
             text(
-                "This code is the only way to open your backup on a new Mac: Google can’t read it, "
+                "You need this code to open your backup on a new Mac. Google can’t read the backup, "
                     + "and Recall can’t show the code again. Save it in a password manager or on "
                     + "paper."
             )
+            if model.hasOlderBackup { text(FullBackupStatus.earlierCode) }
             text(
                 "Don’t save it in Notes or a document on this Mac: Recall may record it there. Don’t "
                     + "share your screen while it’s showing."

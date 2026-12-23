@@ -10,9 +10,9 @@ package enum RestoreText {
         var text =
             "Your history is back, up to \(when). Up to 5 minutes of video before that can be "
             + "missing. Only deletes that reached Google Drive were applied. "
-            + "Something you deleted while Recall couldn’t reach it can be back. Settings came "
-            + "from the backup too, so check Never Recorded and Hidden from AI in Settings before "
-            + "you record. What you excluded on this Mac earlier, or on the old Mac after that "
+            + "Something you deleted while Recall couldn’t reach it can be back. If the "
+            + "backup had settings, they replaced the ones here, so check Never Recorded and Hidden "
+            + "from AI in Settings before you record. What you excluded on this Mac earlier, or on the old Mac after that "
             + "backup, may not be there."
         if restored.damagedBackups > 0 {
             text += " A newer backup was damaged, so Recall used this one."

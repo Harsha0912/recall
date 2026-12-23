@@ -180,13 +180,18 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         AccessibilityNotification.Announcement(error).post()
     }
 
-    func startRecording() { finish(startRecording: true) }
+    func startAfterResuming() {
+        finish(startRecording: true, onlyIfResumed: true)
+        if let window, model?.startError != nil { Self.bringForward(window) }
+    }
 
-    private func finish(startRecording: Bool) {
+    private func finish(startRecording: Bool, onlyIfResumed: Bool = false) {
         guard let model, let window else { return }
         let startRecording = startRecording && !model.keepsRecording
         if startRecording {
-            guard model.startRecording(in: dataDirectory) else { return announceProblem() }
+            guard model.startRecording(in: dataDirectory, onlyIfResumed: onlyIfResumed) else {
+                return announceProblem()
+            }
         } else {
             guard model.skip(firstPauseSaved: firstPauseSaved, in: dataDirectory) else {
                 return announceProblem()

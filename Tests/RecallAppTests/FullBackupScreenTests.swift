@@ -623,28 +623,78 @@ private struct DriveErrorStandIn: Error {}
         #expect(states == [false, false])
     }
 
-    @MainActor @Test func startingFromTheMenuDoesWhatStartRecordingDoes() throws {
+    @MainActor private func withWelcome(
+        _ work: (URL, AppController, WelcomeResume, OnboardingWindow, NSWindow) async throws -> Void
+    ) async throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-resume-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let control = RecordingControl(dataDirectory: folder)
-        _ = try control.update { $0.paused = true }
+        let controller = AppController(control: RecordingControl(dataDirectory: folder))
+        let resume = WelcomeResume()
+        resume.choice = RestoreChoice(isWaiting: true)
+        controller.onChange = { resume.stateChanged($0) }
         let welcome = OnboardingWindow(dataDirectory: folder)
-        var choice = RestoreChoice(isWaiting: true)
-        var starts = 0
-        welcome.onClosed = { if choice.welcomeClosed() { starts += 1 } }
-        welcome.startRecording()
-        #expect(starts == 0 && OnboardingRecord.load(from: folder) == nil)
-        let window = welcome.makeWindow(
-            model: welcome.makeModel(returning: false, moved: false)
-        )
+        resume.start = { welcome.startAfterResuming() }
+        try controller.perform(.pause)
+        let window = welcome.makeWindow(model: welcome.makeModel(returning: false, moved: false))
         defer { window.close() }
-        welcome.startRecording()
-        welcome.startRecording()
-        #expect(starts == 1)
-        #expect(OnboardingRecord.load(from: folder) != nil)
-        #expect(try !control.read().paused)
+        try await work(folder, controller, resume, welcome, window)
+    }
+
+    @MainActor @Test(arguments: ["no pause", "a pause here", "a pause from outside"])
+    func aResumeStartsUnlessSomeonePausesAgain(between: String) async throws {
+        try await withWelcome { folder, controller, resume, welcome, _ in
+            var starts = 0
+            welcome.onClosed = { if resume.choice.welcomeClosed() { starts += 1 } }
+            try controller.perform(.resume)
+            let queued = try #require(resume.queued)
+            #expect(starts == 0)
+            switch between {
+            case "a pause here": try controller.perform(.pause)
+            case "a pause from outside":
+                _ = try RecordingControl(dataDirectory: folder).update { $0.paused = true }
+            default: break
+            }
+            await queued.value
+            let isPaused = between != "no pause"
+            #expect(starts == (isPaused ? 0 : 1))
+            #expect(try controller.control.read().paused == isPaused)
+            #expect((OnboardingRecord.load(from: folder) == nil) == isPaused)
+            guard isPaused else { return }
+            controller.controlChanged(try controller.control.read())
+            try controller.perform(.resume)
+            await resume.queued?.value
+            #expect(starts == 1)
+            #expect(try !controller.control.read().paused)
+        }
+    }
+
+    @MainActor @Test func aStartThatFailsAfterResumingShowsItsWindow() async throws {
+        try await withWelcome { folder, controller, resume, welcome, window in
+            var closed = 0
+            welcome.onClosed = { closed += 1 }
+            try FileManager.default.createDirectory(
+                at: OnboardingRecord.url(in: folder).appendingPathComponent("blocked"),
+                withIntermediateDirectories: true
+            )
+            #expect(!window.isVisible)
+            try controller.perform(.resume)
+            await resume.queued?.value
+            #expect(window.isVisible && closed == 0)
+            #expect(resume.choice.holdsStart)
+        }
+    }
+
+    @MainActor @Test func aResumeFromTheMenuIsHeldBackWhileARestoreIsOpen() {
+        let resume = WelcomeResume()
+        resume.choice = RestoreChoice(isWaiting: true)
+        #expect(!resume.holdsBack(.resume))
+        resume.choice.restoreOpened()
+        #expect(resume.holdsBack(.resume))
+        #expect(!resume.holdsBack(.pause))
+        resume.choice.historyIsBack()
+        #expect(!resume.holdsBack(.resume))
     }
 
     @Test func aMacWithAHistoryNeverWaits() {

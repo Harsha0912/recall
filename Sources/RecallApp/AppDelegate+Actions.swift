@@ -35,7 +35,7 @@ extension AppController {
 extension AppDelegate {
     func handle(_ action: MenuAction) {
         switch action {
-        case .control(.resume) where restoreChoice.isRestoring:
+        case .control(let change) where welcomeResume.holdsBack(change):
             fullBackupWindow.bringForward()
         case .control(let change):
             perform(change)

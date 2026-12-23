@@ -96,7 +96,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var recordingsTries = AppDelegate.recordingsSchedule
     var isCopyingRecordings = false
     var recordingsRoundEndedAt: Date?
-    var restoreChoice = RestoreChoice()
+    let welcomeResume = WelcomeResume()
+    var restoreChoice: RestoreChoice {
+        get { welcomeResume.choice }
+        set { welcomeResume.choice = newValue }
+    }
     let fullBackupWindow = FullBackupWindow()
     let secretClipboard = SecretClipboard()
     var todayReadAt: Date?
@@ -159,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
+        welcomeResume.start = { [weak window] in window?.startAfterResuming() }
         window.restore =
             restoreChoice.isWaiting ? { [weak self] in self?.showRestore() } : nil
         window.onClosed = { [weak self] in
@@ -401,17 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func startAfterResuming() {
-        guard restoreChoice.isWaiting, !restoreChoice.isRestoring,
-            !controller.state.control.paused
-        else { return }
-        OnboardingWindow.shared(for: dataDirectory).startRecording()
-    }
-
     private func stateChanged(_ state: MenuState) {
-        if restoreChoice.resumes(isPaused: state.control.paused) {
-            Task { startAfterResuming() }
-        }
+        welcomeResume.stateChanged(state)
         ownWindowScene.follow(state.control)
         updateRemoteAccess(state)
         meetings.refresh()

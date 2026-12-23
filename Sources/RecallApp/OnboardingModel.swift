@@ -120,12 +120,21 @@ final class OnboardingModel {
 
     func startRecording(
         in dataDirectory: URL,
+        onlyIfResumed: Bool = false,
         isRelease: Bool = SignedUpdateIdentity.isRelease
     ) -> Bool {
         do {
-            try OnboardingChoice.start(skipped: missing, isRelease: isRelease, in: dataDirectory)
+            try OnboardingChoice.start(
+                skipped: missing,
+                isRelease: isRelease,
+                onlyIfResumed: onlyIfResumed,
+                in: dataDirectory
+            )
             startError = nil
             return true
+        } catch is PausedAgain {
+            startError = nil
+            return false
         } catch {
             startError =
                 switch (error as? RecordingControlError)?.isUnsavedChange {

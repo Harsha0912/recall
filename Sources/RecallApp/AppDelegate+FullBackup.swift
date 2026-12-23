@@ -364,6 +364,7 @@ extension AppDelegate {
         let session = drive.session
         signsInAgain = false
         let model = FullBackupSetup(
+            hasOlderBackup: (try? context.database.restoredBackup() != nil) ?? true,
             signIn: { [weak self] in try await self?.connect(drive.client, session) },
             turnOn: { [weak self] code in
                 try await self?.turnOnFullBackup(code, context.database, session)
@@ -564,8 +565,9 @@ extension AppDelegate {
         alert.informativeText =
             "Recall removes the backup this history came from: its text, database, video and audio "
             + "on Google Drive. This Mac’s own backup stays, and Recall first copies any recording "
-            + "that’s missing from it. If another Mac made the older backup, that Mac isn’t touched. "
-            + "You can’t undo this."
+            + "that’s missing from it. If another Mac made the older backup, turn the backup off "
+            + "there first, or it sends everything again. Another Mac restored from the same backup "
+            + "can lose recordings it hasn’t copied yet. You can’t undo this."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Remove Backup").hasDestructiveAction = true
         guard show(alert) == .alertSecondButtonReturn else { return }
@@ -760,7 +762,7 @@ extension AppDelegate {
             + "The encrypted copy stays on Google Drive, and recordings that are only there can’t be "
             + "played any more. Someone with that Google account and your "
             + "recovery code could still restore it. After this you can turn the backup on again "
-            + "with a new code."
+            + "with a new code. The earlier code keeps working as long as that copy is on Google Drive."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Turn Off").hasDestructiveAction = true
         guard show(alert) == .alertSecondButtonReturn else { return }

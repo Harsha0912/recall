@@ -68,6 +68,7 @@ func backupScreensDrawOffscreen() async throws {
     try await drawSetup("2-not-connected", connecting)
     let setup = FullBackupSetup(
         code: code,
+        hasOlderBackup: true,
         signIn: {},
         turnOn: { _ in try await hang() },
         copyCode: { _ in true }

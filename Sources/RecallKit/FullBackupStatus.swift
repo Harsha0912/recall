@@ -161,6 +161,8 @@ package struct FullBackupStatus: Equatable, Sendable {
     package static let leavesToo =
         "This backup removes nothing from this Mac. What’s deleted here, by you or by a storage "
         + "limit, is deleted from Google Drive too."
+    package static let earlierCode =
+        "An earlier recovery code keeps working until the older backup is removed from Google Drive."
     package static let whatGoogleSees =
         "Google can’t read what’s in the files. It does see their number, sizes and dates, which are "
         + "video or audio, and when something is deleted."
