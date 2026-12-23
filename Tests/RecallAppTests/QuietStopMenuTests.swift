@@ -106,6 +106,44 @@ func theIconSaysTheQuietStopBeforeAnythingElseAboutRecording(part: QuietStop.Par
     #expect(state.menuWarning?.action == .settings(.permissions))
 }
 
+@Test func aStuckSoundRecorderAsksToWaitWhileRecallDeletesOrCleansUp() {
+    let reopen = "If this stays, reopen Recall."
+    let wait = "Recall is deleting or cleaning up. Reopen it only after that."
+    var state = stopped(.answering)
+    state.quietStop = nil
+    state.control.callMode = true
+    state.sourceLines[1] = "Audio: mic recording, system not answering"
+    #expect(state.soundRecorderIsStuck)
+    func advice() -> [String] {
+        SettingsSection.diagnostics.entries(for: state).compactMap {
+            guard case .info(let line) = $0, line == reopen || line == wait else { return nil }
+            return line
+        }
+    }
+    #expect(advice() == [reopen])
+    state.deletionsRunning = 1
+    #expect(advice() == [wait])
+    state.deletionsRunning = 0
+    state.isCleaningUp = true
+    #expect(advice() == [wait])
+    state.quietStop = QuietStop(part: .answering, since: Date())
+    #expect(advice().isEmpty)
+    state.quietStop = nil
+    state.sourceLines.append("Visual record: not answering after 10 s")
+    for (cleaning, line) in [(false, reopen), (true, wait)] {
+        state.isCleaningUp = cleaning
+        let shown = SettingsSection.diagnostics.entries(for: state).filter {
+            if case .info(let text) = $0 { text.contains(line) } else { false }
+        }
+        #expect(shown.count == 1)
+    }
+    state.isCleaningUp = false
+    state.sourceLines[2] =
+        "Visual record: stopped (the video encoder stopped answering too often, reopen Recall)"
+    #expect(state.videoNote.contains("Reopen Recall to fix it."))
+    #expect(advice().isEmpty)
+}
+
 @Test func aQuietStopIsNeverShownWhilePausedLockedOrAsleep() {
     var paused = stopped(.looking)
     paused.control.paused = true
@@ -175,6 +213,11 @@ func picturesAreExpectedOnlyWhileTheRecorderSaysItRecords(line: String, expected
     #expect(state.expectedWork.text)
     #expect(state.menuStatus == "Not Reading the Screen")
     #expect(StatusIconModel(state: state).glyph == .error)
+    #expect(state.statusPageLine == "Not Reading the Screen")
+    state.quietStop?.part = .answering
+    #expect(state.statusPageLine == "Recording Limited")
+    state.quietStop = nil
+    #expect(state.statusPageLine == "Starting…")
     state.isDatabaseOpen = false
     #expect(!state.expectedWork.text)
 }
