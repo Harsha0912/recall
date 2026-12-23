@@ -135,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        reopenMeetingNotes(atOnce: true)
         if meetingNotes.refusesToQuit() { return .terminateCancel }
         isQuitting = true
         PermissionGuide.shared.close()
@@ -373,6 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.logger.log(
                     "control.json changed: paused \(state.paused), call mode \(state.callMode)"
                 )
+                self?.meetingNotes.forgetDeleted()
                 self?.controller.controlChanged(state)
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
@@ -396,6 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .serverOn: setLocalServer(enabled: true)
         case .serverOff: setLocalServer(enabled: false)
         case .quit:
+            reopenMeetingNotes(atOnce: true)
             if meetingNotes.refusesToQuit() {
                 statusWriter.quitRefusedAt = request.requestedAt
                 statusWriter.write(controller.state)

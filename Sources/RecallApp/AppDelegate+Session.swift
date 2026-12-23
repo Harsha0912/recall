@@ -5,6 +5,9 @@ import RecallStorage
 
 extension AppDelegate {
     func attachLifecycle() {
+        meetingNotes.deleteRequest = { [weak self] in
+            try self?.controller.control.read().discardBuffersRequestedAt
+        }
         lifecycleCoordinator.onChange = { [weak self] status in self?.lifecycleChanged(status) }
         lifecycleCoordinator.attach(sessionWatcher)
     }
@@ -51,6 +54,7 @@ extension AppDelegate {
             statusWriter.write(controller.state)
         }
         refreshSourceLines()
+        reopenMeetingNotes()
     }
 
     func followSimulation(_ state: RecordingState) {
@@ -92,6 +96,7 @@ extension AppDelegate {
         checkForUpdate()
         checkLocalUpdate()
         appUpdater.tick()
+        reopenMeetingNotes()
     }
 
     func updateAppHides() {

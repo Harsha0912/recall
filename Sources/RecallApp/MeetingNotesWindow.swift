@@ -10,16 +10,140 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
     private var bounds: MeetingNotesRange?
     private let board: NSPasteboard
     private let present: @MainActor (NSWindow) -> Void
+    private let reappear: @MainActor (NSWindow) -> Void
+
+    private struct Opened {
+        weak var database: RecallDatabase?
+        let range: MeetingNotesRange
+        let noticed: Date?
+        let app: MeetingApp
+        let microphoneOnly: Bool
+        let soundLost: Bool
+        let soundCameLate: Bool
+        let isIncomplete: @MainActor () -> Bool
+        let deleteRequest: Date?
+    }
+
+    private struct Held {
+        let notes: HeldMeetingNotes
+        let opened: Opened
+        let frame: NSRect
+        let isMiniaturized: Bool
+    }
+
+    private var opened: Opened?
+    private var held: Held?
+    var holdsNotes: Bool { held != nil }
+    var deleteRequest: @MainActor () throws -> Date? = { throw CocoaError(.featureUnsupported) }
+    private let settle: Duration
+    private var openSince: ContinuousClock.Instant?
+    private var secondLook: Task<Void, Never>?
 
     init(
         board: NSPasteboard = .general,
         present: @escaping @MainActor (NSWindow) -> Void = { window in
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
-        }
+        },
+        reappear: @escaping @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() },
+        settle: Duration = .seconds(2)
     ) {
+        self.settle = settle
         self.board = board
         self.present = present
+        self.reappear = reappear
+    }
+
+    private func hold(_ notes: HeldMeetingNotes?) {
+        guard let notes, let opened, let window else { return }
+        forgetFirstLook()
+        held = Held(
+            notes: notes,
+            opened: opened,
+            frame: window.frame,
+            isMiniaturized: window.isMiniaturized
+        )
+    }
+
+    private func forgetFirstLook() {
+        openSince = nil
+        secondLook?.cancel()
+        secondLook = nil
+    }
+
+    private func looksSettled(again: @escaping @MainActor () -> Void) -> Bool {
+        let now = ContinuousClock.now
+        let since = openSince ?? now
+        openSince = since
+        if since.duration(to: now) >= settle { return true }
+        if secondLook == nil {
+            secondLook = Task { [weak self, settle] in
+                try? await Task.sleep(for: settle)
+                guard !Task.isCancelled else { return }
+                self?.secondLook = nil
+                again()
+            }
+        }
+        return false
+    }
+
+    func closeWhileAway() {
+        forgetFirstLook()
+        hold(model?.held())
+        close()
+    }
+
+    func forget() {
+        forgetFirstLook()
+        held = nil
+        close()
+    }
+
+    func forgetDeleted() {
+        guard let held, let request = try? deleteRequest() else { return }
+        if request != held.opened.deleteRequest { self.held = nil }
+    }
+
+    @discardableResult
+    func reopen(
+        context: CaptureContext,
+        atOnce: Bool = false,
+        isAway: @escaping @MainActor () -> Bool,
+        canAccess: @escaping @MainActor () -> Bool
+    ) -> Bool {
+        guard let held, window == nil else { return false }
+        guard !isAway(), canAccess() else {
+            forgetFirstLook()
+            return false
+        }
+        guard let database = held.opened.database, database === context.database else {
+            self.held = nil
+            return false
+        }
+        do {
+            guard try deleteRequest() == held.opened.deleteRequest else {
+                self.held = nil
+                return false
+            }
+        } catch {
+            forgetFirstLook()
+            return false
+        }
+        let settled = looksSettled { [weak self] in
+            self?.reopen(context: context, isAway: isAway, canAccess: canAccess)
+        }
+        guard settled || atOnce else { return false }
+        forgetFirstLook()
+        self.held = nil
+        open(
+            held.opened,
+            context: context,
+            held: held,
+            staysMiniaturized: held.isMiniaturized && !atOnce,
+            isAway: isAway,
+            canAccess: canAccess
+        )
+        return true
     }
 
     private func revealIfOpen(_ range: MeetingNotesRange, app: MeetingApp) -> Bool {
@@ -44,24 +168,50 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         soundLost: Bool,
         soundCameLate: Bool,
         isIncomplete: @escaping @MainActor () -> Bool,
+        isAway: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
         guard canAccess(), let range = MeetingNotesRange(start: start, end: end) else { return }
         if revealIfOpen(range, app: app) { return }
         close()
-        bounds = range
-        let model = MeetingNotesModel(
-            context: context,
+        let opened = Opened(
+            database: context.database,
             range: range,
-            app: app,
-            board: board,
             noticed: noticed,
+            app: app,
             microphoneOnly: microphoneOnly,
             soundLost: soundLost,
             soundCameLate: soundCameLate,
             isIncomplete: isIncomplete,
+            deleteRequest: (try? deleteRequest()) ?? nil
+        )
+        open(opened, context: context, held: nil, isAway: isAway, canAccess: canAccess)
+    }
+
+    private func open(
+        _ opened: Opened,
+        context: CaptureContext,
+        held: Held?,
+        staysMiniaturized: Bool = false,
+        isAway: @escaping @MainActor () -> Bool,
+        canAccess: @escaping @MainActor () -> Bool
+    ) {
+        self.opened = opened
+        bounds = opened.range
+        let model = MeetingNotesModel(
+            context: context,
+            range: opened.range,
+            app: opened.app,
+            board: board,
+            noticed: opened.noticed,
+            microphoneOnly: opened.microphoneOnly,
+            soundLost: opened.soundLost,
+            soundCameLate: opened.soundCameLate,
+            isIncomplete: opened.isIncomplete,
+            isAway: isAway,
             canAccess: canAccess
         )
+        if let held { model.restore(held.notes) }
         let window = ClosableWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 760),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -82,12 +232,20 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         window.contentMinSize = NSSize(width: 580, height: 480)
         self.model = model
         self.window = window
-        model.accessLost = { [weak self] in self?.close() }
+        model.accessLost = { [weak self] kept in
+            self?.hold(kept)
+            self?.close()
+        }
         accessTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.model?.checkCoverage() }
         }
-        window.center()
-        present(window)
+        if let held {
+            window.setFrame(held.frame, display: false)
+            if staysMiniaturized { window.miniaturize(nil) } else { reappear(window) }
+        } else {
+            window.center()
+            present(window)
+        }
         model.refresh()
     }
 
@@ -100,7 +258,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         return model.hasUncopiedEdits
     }
 
-    var blocksUpdates: Bool { model?.hasUncopiedEdits == true }
+    var blocksUpdates: Bool { held != nil || model?.hasUncopiedEdits == true }
 
     func refusesToQuit() -> Bool {
         guard holdsUncopiedEdits else { return false }
@@ -182,6 +340,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             sheet.orderOut(nil)
         }
         bounds = nil
+        opened = nil
         accessTimer?.invalidate()
         accessTimer = nil
         model?.clear()
@@ -253,11 +412,17 @@ final class MeetingNotesModel: ObservableObject {
         didSet { if feedback == Self.copiedNote, draft != oldValue { feedback = "" } }
     }
     private static let copiedNote = "Copied notes and edited fields."
+    private static let inviteNote =
+        "Calendar suggestions were left out. Choose Fill From Calendar to add them again."
+    private static let reloadNote =
+        "Your quotes haven’t loaded, so nothing was copied. Refresh, then copy again."
     private static let waitNote = "Still checking the transcript. Copy again in a moment."
     private var edited = false
     private var filled = false
     private var known = Set<Int64>()
     private var copied: (text: String, change: Int)?
+    private var awaited: HeldMeetingNotes?
+    private let isAway: @MainActor () -> Bool
     private let board: NSPasteboard
 
     private var hasEdits: Bool {
@@ -265,6 +430,7 @@ final class MeetingNotesModel: ObservableObject {
     }
 
     var hasUncopiedEdits: Bool {
+        if awaited != nil { return true }
         let text = draft.export
         guard hasEdits, !text.isEmpty else { return false }
         return copied?.text != text || copied?.change != board.changeCount
@@ -321,7 +487,7 @@ final class MeetingNotesModel: ObservableObject {
         didSet { if !loading, feedback == Self.waitNote { feedback = "" } }
     }
     @Published private(set) var concern: String?
-    var accessLost: (() -> Void)?
+    var accessLost: ((HeldMeetingNotes?) -> Void)?
     private var context: CaptureContext?
     private var canAccess: (@MainActor () -> Bool)?
     private let isIncomplete: @MainActor () -> Bool
@@ -345,10 +511,12 @@ final class MeetingNotesModel: ObservableObject {
         soundLost: Bool = false,
         soundCameLate: Bool = false,
         isIncomplete: @escaping @MainActor () -> Bool = { false },
+        isAway: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
         self.board = board
         self.isIncomplete = isIncomplete
+        self.isAway = isAway
         incomplete = isIncomplete()
         self.context = context
         self.range = range
@@ -364,11 +532,39 @@ final class MeetingNotesModel: ObservableObject {
     func checkAccess() -> Bool {
         guard canAccess?() == true, !draft.usedInvite || reader.authorized else {
             let lost = accessLost
+            let kept = isAway() ? held() : nil
             clear()
-            lost?()
+            lost?(kept)
             return false
         }
         return true
+    }
+
+    func held() -> HeldMeetingNotes? {
+        guard hasUncopiedEdits else { return nil }
+        let held = HeldMeetingNotes(draft, waitingFor: awaited, filled: filled)
+        guard edited || !held.draft.title.isEmpty || !held.draft.participants.isEmpty else {
+            return nil
+        }
+        return held
+    }
+
+    func restore(_ held: HeldMeetingNotes) {
+        draft = held.typed(calendarAllowed: reader.authorized)
+        edited = true
+        filled = held.filled
+        awaited = held.hasQuotes ? held : nil
+        if held.leftOutInvite { feedback = Self.inviteNote }
+    }
+
+    private func bringBackQuotes(of held: HeldMeetingNotes) {
+        awaited = nil
+        for section in MeetingNotesSection.allCases {
+            draft.sections[section] = held.placing(
+                held.quotes(allowedBy: lines, in: section),
+                in: draft.sections[section] ?? []
+            )
+        }
     }
 
     func checkCoverage() {
@@ -404,7 +600,14 @@ final class MeetingNotesModel: ObservableObject {
                 endsMidSpeech = preview.endsMidSpeech
                 missesSound = preview.missesSound
                 let present = Set(lines.compactMap(\.recordID))
-                if edited, filled {
+                if let held = awaited {
+                    bringBackQuotes(of: held)
+                    if held.hidesQuotes(allowedBy: lines) {
+                        let missing =
+                            "Some quotes are no longer available. Review your edited draft before copying."
+                        feedback = held.leftOutInvite ? "\(missing) \(Self.inviteNote)" : missing
+                    }
+                } else if edited, filled, !known.isEmpty {
                     let quoted = draft.sections.values.joined().compactMap(\.source?.recordID)
                     if !present.isSuperset(of: quoted) {
                         feedback =
@@ -530,8 +733,8 @@ final class MeetingNotesModel: ObservableObject {
     @discardableResult
     func copy(notes: Bool) -> Bool {
         guard checkAccess() else { return false }
-        if notes, loading, filled, !edited {
-            feedback = Self.waitNote
+        if notes, awaited != nil || (loading && filled && !edited) {
+            feedback = loading ? Self.waitNote : Self.reloadNote
             return false
         }
         let text = notes ? draft.export : contextText
@@ -568,6 +771,7 @@ final class MeetingNotesModel: ObservableObject {
         context = nil
         canAccess = nil
         accessLost = nil
+        awaited = nil
         draft = MeetingNotesDraft()
         edited = false
         filled = false

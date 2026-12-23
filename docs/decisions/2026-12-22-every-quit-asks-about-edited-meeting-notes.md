@@ -16,6 +16,6 @@ AppKit lets an app answer "later" and keep a logout waiting. From reading AppKit
 
 ## Limits
 
-Force Quit, a crash or a power cut still loses the notes. So does `scripts/uninstall.sh`, which stops Recall after 15 seconds. Locking the Mac clears them, as before. `recall quit` closes AI connections before it asks the app, so they are closed even when Recall refuses. If an update had already handed its restart to Sparkle, Recall keeps running, and the update installs at the next quit or retry.
+Force Quit, a crash or a power cut still loses the notes. So does `scripts/uninstall.sh`, which stops Recall after 15 seconds. Locking the Mac no longer loses them, except when Recall quits before the unlock: see [`2026-12-22-keep-edited-meeting-notes-while-locked.md`](2026-12-22-keep-edited-meeting-notes-while-locked.md). `recall quit` closes AI connections before it asks the app, so they are closed even when Recall refuses. If an update had already handed its restart to Sparkle, Recall keeps running, and the update installs at the next quit or retry.
 
 See `AppDelegate.applicationShouldTerminate`, `MeetingNotesWindow.refusesToQuit` and `Tests/RecallAppTests/MeetingNotesCloseTests.swift`.

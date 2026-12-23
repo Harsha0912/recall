@@ -108,6 +108,10 @@ struct MeetingNotesItem: Identifiable, Equatable {
         let time: Date
         let stream: String
         let quote: String
+
+        func saying(_ quote: String) -> Self {
+            Self(recordID: recordID, time: time, stream: stream, quote: quote)
+        }
     }
 
     private(set) var id = UUID()
@@ -162,20 +166,39 @@ struct MeetingNotesDraft: Equatable {
     var warning = ""
     private(set) var usedInvite = false
     private(set) var invitedNames = false
+    private var suggestedTitle: String?
+    private var suggestedNames: String?
 
     mutating func accept(_ invite: MeetingInvite, requestedAt: Edits? = nil) {
         let before = requestedAt ?? edits
         if let suggestion = invite.title, title.isEmpty, before.title == edits.title {
             title = suggestion
+            suggestedTitle = suggestion
             usedInvite = true
         }
         if participants.isEmpty && !invite.invited.isEmpty
             && before.participants == edits.participants
         {
             participants = invite.invited.joined(separator: ", ")
+            suggestedNames = participants
             invitedNames = true
             usedInvite = true
         }
+    }
+
+    mutating func dropInvite(keepingEdits: Bool) {
+        if let suggestedTitle {
+            let edited = title != suggestedTitle
+            if !keepingEdits || !edited { title = "" }
+            self.suggestedTitle = keepingEdits && edited ? "" : nil
+        }
+        if let suggestedNames {
+            let edited = participants != suggestedNames
+            if !keepingEdits || !edited { participants = "" }
+            self.suggestedNames = keepingEdits && edited ? "" : nil
+        }
+        invitedNames = suggestedNames != nil
+        usedInvite = suggestedTitle != nil || suggestedNames != nil
     }
 
     func context(range: MeetingNotesRange, micOnly: Bool) -> String {
