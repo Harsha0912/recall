@@ -581,10 +581,12 @@ def go_dark():
     recall.kill()
     time.sleep(3)
     drive.process.kill()
-    launch("whileMarking", "-AppleInterfaceStyle", "Dark")
+    subprocess.run(["/usr/bin/defaults", "write", "-g", "AppleInterfaceStyle", "Dark"])
+    launch("whileMarking")
     time.sleep(5)
     note("dark: marker works", enable_marker())
     scene("dark", "0 late", dark)
+    subprocess.run(["/usr/bin/defaults", "delete", "-g", "AppleInterfaceStyle"])
 
 
 def keep_pairs(this, number):
@@ -711,7 +713,7 @@ def moved(step):
             drive("drag", area[0] + area[2] / 2, area[1] + 6, area[0] + area[2] / 2 + 120, area[1] + 66)
     step("moved", pull, 3, kind="copper", query="copper lantern", repeats=True)
     step("pinned", lambda: note("pin pressed", drive("press", "Pin Quick Search")), 3, kind="copper", query="copper lantern", repeats=True)
-    step("another app in front", lambda: drive("click", 110, 760), 3, kind="copper", query="copper lantern", repeats=True)
+    step("another app in front", lambda: drive("click", 200, 600), 3, kind="copper", query="copper lantern", repeats=True)
     note("in front after the click", drive("front"), "Recall is", recall.pid, "panel", panel())
     step("back in the window", open_search, 3, kind="copper", query="copper lantern", repeats=True)
     note("unpin pressed", drive("press", "Unpin Quick Search"))
@@ -851,6 +853,8 @@ def collect(this, number):
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
     printed = table.lines(this, rows)
+    if this["name"] == "dark":
+        printed.append(f"DARK average brightness of Recall's window pictures {[s.get('average') for s in this['shots'] if s['windowOnly']]}")
     if this["name"] == "rest":
         keep_pairs(this, number)
     own = [s for s in this["shots"] if s["windowOnly"]]
