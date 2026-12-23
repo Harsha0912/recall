@@ -51,6 +51,12 @@ final class Stage: NSObject, NSApplicationDelegate {
             let box = parts[1...].compactMap(Double.init)
             window.setFrame(NSRect(x: box[0], y: box[1], width: box[2], height: box[3]), display: true)
         }
+        if parts[0] == "quiet" {
+            text.string = parts[1...].joined(separator: "\n")
+            print("CHANGED")
+            fflush(stdout)
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         print("SHOWN \(window.windowNumber)")

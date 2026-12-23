@@ -32,5 +32,5 @@ look)
         sleep 2
     done
     echo "NOT YET $(date +%s)"; tail -1 "$out" | cut -c1-200
-    grep -E "^(BUILT|SEEDED|TABLE|PART|POINTER|COST|WANDER|OPENED|BREAK|COVERED|STOPPED)|^  SUM|^  [0-9]|RESUME" "$out" | cut -c1-240 ;;
+    grep -E "^(BUILT|RESUMED|TRY|AGAIN|SEEDED|TABLE|PART|POINTER|COST|WANDER|OPENED|BREAK|COVERED|STOPPED)|^  SUM|^  [0-9]|RESUME" "$out" | cut -c1-240 ;;
 esac

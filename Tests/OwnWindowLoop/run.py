@@ -416,6 +416,153 @@ def resumes(step):
         cli("resume")
 
 
+def shape(path):
+    raw = pathlib.Path(path).read_bytes()
+    at = 2
+    while at + 9 < len(raw):
+        kind, size = raw[at + 1], int.from_bytes(raw[at + 2:at + 4], "big")
+        if kind in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(raw[at + 7:at + 9], "big") / max(1, int.from_bytes(raw[at + 5:at + 7], "big"))
+        at += 2 + size
+    return 0
+
+
+def line_of(now):
+    return next((x.strip() for x in now.get("sources") or [] if x.startswith("Recall windows")), "")
+
+
+def again(starts=6, tries=4):
+    global marking
+    marking = "always"
+    record = {"name": "again", "tries": [], "began": time.time()}
+    result["again"] = record
+    changing = threading.Event()
+    done = threading.Event()
+
+    def change():
+        count = 0
+        while not done.is_set():
+            if changing.is_set():
+                count += 1
+                notes.line(f"quiet|Counting along|number {count} of the made-up list|line {count * 7 % 97} and {count * 13 % 89}")
+            time.sleep(0.2)
+
+    def write(word):
+        if not panel():
+            open_search()
+            time.sleep(0.4)
+        drive("key", 0, "c")
+        drive("type", 0.08, word)
+
+    def shortcut():
+        drive("key", 15, "toc")
+
+    ways = {"command line": (lambda: cli("pause"), lambda: cli("resume")), "app": (shortcut, shortcut), "command line then app": (lambda: cli("pause"), shortcut)}
+    threading.Thread(target=change, daemon=True).start()
+    words = ["copper", "walnut", "amber", "violet"]
+    for start in range(starts):
+        drive.process.kill()
+        if recall.poll() is None:
+            cli("quit")
+            for _ in range(40):
+                if recall.poll() is not None:
+                    break
+                time.sleep(0.25)
+        if recall.poll() is None:
+            recall.kill()
+            time.sleep(2)
+        launch("always")
+        notes.line("place|10|90|265|640")
+        for number in range(tries):
+            way = "command line" if number < tries - 1 else ("app" if start % 2 else "command line then app")
+            stop, go = ways[way]
+            first, second, third = (words[(number + k) % 4] for k in range(3))
+            close()
+            write(first)
+            changing.set()
+            time.sleep(3)
+            row = {"start": start, "try": number, "way": way, "words": [first, second, third], "before": line_of(status())}
+            row["pause"] = time.time()
+            stop()
+            row["paused"] = time.time()
+            time.sleep(2.5)
+            row["wasPaused"] = json.loads((data / "control.json").read_text()).get("paused")
+            row["resume"] = time.time()
+            go()
+            row["resumed"] = time.time()
+            time.sleep(5)
+            now = status()
+            row["said"], row["saidAt"] = line_of(now), now.get("writtenAt")
+            row["isPaused"] = json.loads((data / "control.json").read_text()).get("paused")
+            row["same"] = time.time()
+            write(second)
+            time.sleep(2.5)
+            row["changed"] = time.time()
+            close()
+            time.sleep(0.4)
+            write(third)
+            time.sleep(2.5)
+            row["fresh"] = time.time()
+            changing.clear()
+            if row["said"].endswith("paused"):
+                control("off")
+                time.sleep(1.5)
+                control("always")
+                time.sleep(2)
+            record["tries"].append(row)
+            say("TRY", label, json.dumps({k: row[k] for k in ("start", "try", "way", "before", "wasPaused", "isPaused", "said")}))
+    done.set()
+    close()
+    time.sleep(14)
+    record["ended"] = time.time()
+    judge_again(record)
+
+
+def judge_again(record):
+    frames, texts, entries = [], [], []
+    folder = work / f"frames-{label}-again"
+    folder.mkdir(exist_ok=True)
+    for row in record["tries"]:
+        for frame in json.loads(ask("/v1/frames", since=stamp(row["pause"] - 3), until=stamp(row["fresh"] + 2), limit=1000) or b"{}").get("frames", []):
+            picture = ask("/v1/frame", id=frame["id"])
+            if picture:
+                path = folder / f"{frame['id']}.jpg"
+                path.write_bytes(picture)
+                frames.append((when(frame["capturedAt"]), abs(shape(path) - 720 / 490) < 0.05))
+        end = stamp(row["fresh"] + 2)
+        for _ in range(8):
+            page = json.loads(ask("/v1/timeline", since=stamp(row["pause"] - 3), until=end, limit=200) or b"{}")
+            for item in page.get("entries") or []:
+                begin = when(item["startedAt"])
+                entries.append((item.get("app"), begin, when(item.get("endedAt") or item["startedAt"]), item.get("text") or ""))
+            if not page.get("hasMore") or page.get("nextUntil") in (None, end):
+                break
+            end = page["nextUntil"]
+    frames, entries = sorted(set(frames)), sorted(set(entries), key=lambda e: e[1])
+    record["pictures"], record["entries"] = frames, entries
+    total = {}
+    for row in record["tries"]:
+        inside = (row["paused"] + 1, row["resume"] - 1)
+        saved = [f for f in frames if inside[0] <= f[0] <= inside[1]] + [e for e in entries if inside[0] <= e[1] <= inside[1]]
+        parts = {}
+        for name, begin, end, word in (("same", row["resumed"], row["same"], row["words"][0]), ("changed", row["same"], row["changed"], row["words"][1]), ("new", row["changed"], row["fresh"], row["words"][2])):
+            text = any(e[0] == "Recall" and e[2] >= begin and e[1] <= end and f"Search: {word}" in e[3] for e in entries)
+            parts[name] = [text, sum(own for at, own in frames if begin <= at + 0.5 and at <= end)]
+        ordinary = any(e[0] == "Garden Notes" and e[2] >= row["resumed"] + 1 and e[1] <= row["fresh"] for e in entries)
+        row.update(parts=parts, ordinary=ordinary, insidePause=len(saved))
+        off = not parts["changed"][0] and not parts["new"][0] and not parts["changed"][1] and not parts["new"][1]
+        row["off"] = off
+        kept = total.setdefault(row["way"], [0, 0, 0, 0])
+        kept[0] += 1
+        kept[1] += off
+        kept[2] += row["said"].endswith("paused")
+        kept[3] += len(saved)
+        say("AGAIN", label, row["start"], row["try"], row["way"], "text and pictures", json.dumps(parts), "ordinary text again", ordinary, "saved inside the pause", len(saved), "status", repr(row["said"]))
+    for way, (count, off, said, inside) in total.items():
+        say(f"RESUMED {label} {way}: tries {count} stayed off {off} status said paused {said} things saved inside a pause {inside}")
+    say(f"PART DONE again {label}")
+
+
 def dark(step):
     step("open", open_search, 2, kind="empty", title="Quick Search")
     step("type copper", lambda: drive("type", 0.17, "copper"), 3, kind="copper", query="copper")
@@ -826,6 +973,9 @@ try:
             result["seeded"] += [[row.get("app"), row.get("windowTitle"), row.get("startedAt"), row.get("endedAt")] for row in found]
             note("given to the recent page", lists_tool(secret_from, secret_to))
             scene("list-recent", "0 late", recent)
+        modes = []
+    if modes == ["again"]:
+        again()
         modes = []
     darkens = "dark" in modes
     breaking = "breaks" in modes
