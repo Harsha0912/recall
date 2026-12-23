@@ -1,4 +1,4 @@
-import collections, json, os, pathlib, random, signal, subprocess, sys, time
+import collections, json, os, pathlib, random, re, signal, subprocess, sys, time
 
 work, app, commit, plan, minutes = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4], float(sys.argv[5])
 WORK, HELPER, DISPLAY = str(work / "work"), str(work / "helper"), str(work / "display")
@@ -591,12 +591,14 @@ def checked(recall, before):
     code, text = recall.cli("debug", "crash-check", limit=300)
     counts["checked after a quit"] += 1
     counts["saved by the writer"] += written
-    total = int(text.split()[-1]) if code == 0 and "ROWS" in text else None
-    if code != 0 or not text.startswith("SOUND"):
-        problem("HISTORY DAMAGED", text[-400:])
+    found = re.search(r"SOUND ROWS (\d+)", text)
+    if code != 0 or not found:
+        damaged = any(word in text for word in ("DAMAGED", "malformed", "not a database", "wrongKey", "right key"))
+        problem("HISTORY DAMAGED" if damaged else "CHECK FAILED", text[-400:])
         return None
-    if before is not None and total < before + written:
-        problem("SAVED ROWS LOST", f"{before} and {written} written, now {total}")
+    total = int(found[1])
+    if before is not None and total not in (before + written, before + written + 1):
+        problem("SAVED ROWS LOST" if total < before + written else "TOO MANY ROWS", f"{before} and {written} written, now {total}")
     return total
 
 
@@ -607,6 +609,7 @@ def quits_while_writing(recall, length):
     total = checked(recall, None)
     while time.time() < end and len(problems) < 60:
         go.unlink(missing_ok=True)
+        (recall.data / "written").unlink(missing_ok=True)
         recall.start(wait=0)
         recall.opened()
         time.sleep(pick.uniform(0, 3))
@@ -619,7 +622,7 @@ def quits_while_writing(recall, length):
         read_reports()
         total = checked(recall, total)
         if total is None:
-            say("THE HISTORY IS DAMAGED, stopping this session")
+            say("THE HISTORY CANNOT BE CHECKED, stopping this session")
             return
     go.unlink(missing_ok=True)
     recall.env.pop("CRASH_WRITER")

@@ -7,6 +7,10 @@ public func crashCheck(_ history: RecallDatabase) throws -> String {
                 if let text = statement.string(at: 0), text != "ok" { found.append(text) }
             }
         }
-        return found.isEmpty ? "SOUND" : "DAMAGED " + found.joined(separator: " | ")
+        guard found.isEmpty else { return "DAMAGED " + found.joined(separator: " | ") }
+        let rows = try history.database.prepare(
+            "SELECT count(*) FROM moments WHERE bundle_id = 'test.example.writer'"
+        )
+        return "SOUND ROWS \(try rows.step() ? rows.int(at: 0) : -1)"
     }
 }

@@ -66,6 +66,6 @@ struct CrashCheckCommand: ParsableCommand {
         guard let database = try RecallDatabase.openExisting(in: directory) else {
             throw ValidationError("No history yet.")
         }
-        print(try crashCheck(database), "ROWS", try database.moments.count())
+        print(try crashCheck(database))
     }
 }
