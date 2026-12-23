@@ -2,6 +2,7 @@ import Foundation
 import RecallCore
 import RecallTestSupport
 import Testing
+import os
 
 @testable import RecallKit
 @testable import RecallStorage
@@ -438,4 +439,81 @@ func onlyTheNewHistorysOwnLeftoversGo(loss: HistoryLoss) throws {
     #expect(EarlierRecordingsNote(count: 1, since: found.since).text.contains(" isn’t in this "))
     let lines = StorageNotes.lines(in: history.folder, purgePending: false, database: database)
     #expect(lines.contains { $0.hasPrefix("Not listed:    6 recordings") })
+}
+
+@Test func aRetriedDeleteCoversEarlierRecordingsAndFilesThatStillWait() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    let end = history.now - day
+    let clicked = ContinuousClock.now
+    let period = DeletionPeriod(minutes: 2 * 24 * 60, now: end, instant: clicked)
+    let later = try history.record(day / 2, in: history.open())
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    let newer = try history.record(day / 4, .video, in: database)
+    func waiting(_ age: TimeInterval) throws -> String {
+        let file = try history.record(age, in: nil)
+        let at = history.now - age
+        try PendingMediaRows.keep(
+            .audio(
+                AudioSegment(stream: .mic, file: file, startedAt: at, endedAt: at + 30, bytes: 1)
+            ),
+            in: history.media.store()
+        )
+        let saved = history.now - day / 2
+        try FileManager.default.setAttributes(
+            [.creationDate: saved, .modificationDate: saved],
+            ofItemAtPath: history.mediaFolder.url(for: file).path
+        )
+        return file
+    }
+    let waitingInside = try waiting(1.5 * day)
+    let waitingLater = try waiting(0.6 * day)
+    let deleter = RecentDeleter(
+        database: database,
+        mediaFolder: history.mediaFolder,
+        mediaFiles: history.media
+    )
+    try database.pins.insert(Pin(time: history.now - 2 * day, app: "Notes", title: "Fixture"))
+    try database.database.execute(
+        """
+        CREATE TEMP TRIGGER stop_delete BEFORE DELETE ON pins
+        BEGIN SELECT RAISE(ABORT, 'fixture abort'); END
+        """
+    )
+    #expect(throws: StorageError.self) { try deleter.delete(period) }
+    #expect(history.left(paths + [later, newer, waitingInside, waitingLater]) == 10)
+    try database.database.execute("DROP TRIGGER stop_delete")
+
+    let report = try deleter.retry(period, now: end + 600, instant: clicked + .seconds(600))
+
+    #expect(report.earlierDeleted == 2)
+    #expect(report.fileErrors.isEmpty)
+    #expect(report.summary.contains("Also deleted 2 recordings from an earlier history."))
+    #expect(history.left(Array(paths.prefix(4))) == 4)
+    #expect(history.left(Array(paths.suffix(2))) == 0)
+    #expect(history.left([waitingInside]) == 0)
+    #expect(history.left([later, newer, waitingLater]) == 3)
+}
+
+@Test func removingEarlierRecordingsIsReported() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    _ = try history.fill()
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    let calls = OSAllocatedUnfairLock(initialState: 0)
+    func clean(_ policy: RetentionPolicy) throws {
+        _ = try RetentionJob(
+            database: database,
+            mediaFolder: history.mediaFolder,
+            policy: policy,
+            onRemoval: { calls.withLock { $0 += 1 } }
+        ).run(now: history.now)
+    }
+    try clean(RetentionPolicy(videoDays: 14, audioDays: 30))
+    #expect(calls.withLock { $0 } == 0)
+    try clean(RetentionPolicy(videoDays: 3, audioDays: 30))
+    #expect(calls.withLock { $0 } == 2)
 }

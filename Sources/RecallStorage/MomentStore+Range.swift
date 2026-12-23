@@ -161,8 +161,17 @@ extension MomentStore {
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> Int {
         try database.locked {
-            let statement = try database.prepare("DELETE FROM moments WHERE \(Self.overlapsSQL)")
+            let statement = try database.prepare(
+                """
+                DELETE FROM moments
+                WHERE \(Self.overlapsSQL) AND \(EmptiedPage.mayGoSQL(lead: "?3"))
+                """
+            )
             try TimeRange.bind(start, end, to: statement)
+            try statement.bind(
+                start == .distantPast ? Self.onScreenLimit : PinStore.longestPinLead,
+                at: 3
+            )
             _ = try statement.step()
             let deleted = database.changes
             try cutAway(from: start, to: end)
@@ -209,7 +218,8 @@ extension MomentStore {
 
     private func rowID(atOrBefore date: Date, where kept: String) throws -> Int64? {
         try database.locked {
-            let shown = try HiddenFunction.shownSQL(hidden, table: "", alsoAt: "?1")
+            var shown = try HiddenFunction.shownSQL(hidden, table: "", alsoAt: "?1")
+            if leavesOutEmptied { shown += " AND NOT \(EmptiedPage.sql("moments"))" }
             let statement = try database.prepare(
                 """
                 SELECT moment_rowid FROM (

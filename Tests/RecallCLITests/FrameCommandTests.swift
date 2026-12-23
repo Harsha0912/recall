@@ -139,3 +139,43 @@ import Testing
     #expect(try find(other.id.uuidString) == nil)
     #expect(try find(UUID().uuidString) == nil)
 }
+
+@Test func frameRefusesPicturesOfAPageThatWasDeleted() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try RecallDatabase.open(in: directory, keyStore: InMemoryKeyStore())
+    let time = Date(timeIntervalSince1970: 1_800_000_000)
+    let moment = Moment(
+        timestamp: time,
+        appName: "Notes",
+        bundleID: "test.notes",
+        windowTitle: "Diary",
+        text: "walrus diary entry",
+        source: .accessibility,
+        updatedAt: time.addingTimeInterval(120)
+    )
+    try database.moments.insert(moment)
+    _ = try database.insertVideo(
+        VideoSegment(
+            displayID: 2,
+            file: "video.mp4.enc",
+            startedAt: time,
+            endedAt: time.addingTimeInterval(10),
+            bytes: 10,
+            width: 4,
+            height: 3
+        ),
+        frames: [PendingFrame(capturedAt: time.addingTimeInterval(1), offsetMilliseconds: 1_000)]
+    )
+    let at = FrameTime.text(for: time)
+    let commands = try [["--moment", moment.id.uuidString], ["--at", at]].map {
+        try FrameCommand.parse($0 + ["--out", "frame.png"])
+    }
+    for command in commands { #expect(try command.findFrame(in: database) != nil) }
+
+    _ = try database.deleteRecords(from: time.addingTimeInterval(60), to: .distantFuture)
+
+    #expect(try database.video.frameCount() == 1)
+    for command in commands { #expect(try command.findFrame(in: database) == nil) }
+}

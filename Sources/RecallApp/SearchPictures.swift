@@ -223,12 +223,12 @@ actor SearchPictureReader {
         }
     }
 
-    private func isOwnWindow(_ frame: TimelineFrame) throws -> Bool {
+    private func isLeftOut(_ frame: TimelineFrame) throws -> Bool {
         let database = context.database
         guard let row = try database.moments.rowID(for: frame.momentID),
             let moment = try database.moments.moments(rowIDs: [row])[row]
         else { return true }
-        return OwnApp.isRecall(moment.bundleID)
+        return OwnApp.isRecall(moment.bundleID) || moment.isEmptied
     }
 
     private func frame(for item: SearchItem) async throws -> TimelineFrame? {
@@ -238,7 +238,9 @@ actor SearchPictureReader {
         }
         switch saved {
         case .screen(let moment):
-            guard TimelineEvidence.continues(saved, from: item.source) else { return nil }
+            guard TimelineEvidence.continues(saved, from: item.source), !moment.isEmptied else {
+                return nil
+            }
             let frames = try await MomentDetailSnapshot.frames(
                 for: moment,
                 database: context.database
@@ -257,7 +259,7 @@ actor SearchPictureReader {
                 during: RecentReplayWindow(start: record.startedAt, end: record.endedAt),
                 context: context
             )
-            guard let frame = screen.frame(at: record.startedAt), try !isOwnWindow(frame) else {
+            guard let frame = screen.frame(at: record.startedAt), try !isLeftOut(frame) else {
                 return nil
             }
             return frame

@@ -61,6 +61,7 @@ public actor ScreenTextSource: CaptureSource {
             onReport(.failed("\(error)"))
             throw error
         }
+        pipeline.expectReads(every: interval)
         task?.cancel()
         task = Task { await self.runLoop() }
     }
@@ -69,12 +70,14 @@ public actor ScreenTextSource: CaptureSource {
         task?.cancel()
         task = nil
         finishHeld()
+        pipeline.stopLooking()
         pipeline.resetMerge()
         lastLine = "stopped"
     }
 
     public func apply(_ state: RecordingState) async {
         paused = !state.recordsScreen
+        if paused { pipeline.stopLooking() }
         if let request = state.discardBuffersRequestedAt, request != lastDiscard {
             lastDiscard = request
             pipeline.forgetLastSaved()
@@ -134,11 +137,13 @@ public actor ScreenTextSource: CaptureSource {
     private func captureUnlessBlocked() -> Report {
         if paused || isPaused() || isAway() {
             finishHeld()
+            pipeline.stopLooking()
             pipeline.ocr?.reset()
             return .paused
         }
         guard isTrusted() else {
             finishHeld()
+            pipeline.couldNotSee()
             return .needsPermission
         }
         do {

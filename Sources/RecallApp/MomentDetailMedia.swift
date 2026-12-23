@@ -76,7 +76,7 @@ struct MomentDetailSnapshot: Sendable {
     }
 
     mutating func keep(_ present: PresentRows) {
-        moments.removeAll { !present.has($0.id) }
+        moments.removeAll { !present.has($0) }
         transcripts.removeAll { !present.has($0) }
     }
 
@@ -93,6 +93,9 @@ struct MomentDetailSnapshot: Sendable {
             to: moment.timestamp.addingTimeInterval(120)
         )
         if !frames.isEmpty, try database.moments.rowID(for: moment.id) != rowID {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        guard TimelineEvidence.isSaved(.screen(moment), database: database) else {
             throw CocoaError(.fileNoSuchFile)
         }
         return MomentDetailTimeline.frames(frames, near: moment.timestamp)

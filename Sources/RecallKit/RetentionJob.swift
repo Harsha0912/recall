@@ -9,6 +9,7 @@ public struct RetentionJob: Sendable {
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
     private let lastCleanup: CleanupMark?
+    private let onRemoval: @Sendable () -> Void
 
     public init(
         database: RecallDatabase,
@@ -18,7 +19,8 @@ public struct RetentionJob: Sendable {
         lastCleanup: CleanupMark? = nil,
         freeSpace: @escaping @Sendable (URL) -> Int64? = {
             DatabaseUpgrade.availableBytes(in: $0)
-        }
+        },
+        onRemoval: @escaping @Sendable () -> Void = {}
     ) {
         self.database = database
         self.mediaFolder = mediaFolder
@@ -26,6 +28,7 @@ public struct RetentionJob: Sendable {
         self.mediaFiles = mediaFiles
         self.lastCleanup = lastCleanup
         self.freeSpace = freeSpace
+        self.onRemoval = onRemoval
     }
 
     public func run(
@@ -38,6 +41,7 @@ public struct RetentionJob: Sendable {
         let copyVideoCutoff = OwnWindowReview.oldestVideo(videoDays: policy.videoDays, now: now)
         let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
         let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
+        if (local.expired?.removed ?? 0) > 0 { onRemoval() }
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
         var copyFiles: [String] = []
@@ -94,6 +98,12 @@ public struct RetentionJob: Sendable {
             }
             return report
         }
+        if !dryRun,
+            !report.audioSegments.isEmpty || !report.videoSegments.isEmpty
+                || report.textRecords > oldText.textRecords
+        {
+            onRemoval()
+        }
         let directory = mediaFolder.dataDirectory
         let earlier = EarlierHistory(database: database, folder: mediaFolder)
         func isPastItsAge(_ recording: EarlierRecording) -> Bool {
@@ -144,7 +154,7 @@ public struct RetentionJob: Sendable {
         noteEarlier(found)
         for recording in found?.filter(isPastItsAge) ?? [] {
             do {
-                _ = try earlier.remove(recording)
+                if try earlier.remove(recording) { onRemoval() }
             } catch {
                 report.fileErrors.append("\(recording.url.lastPathComponent): \(error)")
             }
@@ -159,6 +169,7 @@ public struct RetentionJob: Sendable {
             }
         }
         report.budget = storageBudget()?.enforce(now: now, keepsMedia: keepsMedia)
+        if report.budget?.removedRecordings == true { onRemoval() }
         return report
     }
 
@@ -168,6 +179,7 @@ public struct RetentionJob: Sendable {
         into report: inout RetentionReport
     ) throws {
         let copies = try database.deleteCopiesOfOldText(before: cutoff, copiesBefore: copyCutoff)
+        if copies.records > 0 || !copies.videoSegments.isEmpty { onRemoval() }
         report.videoSegments = copies.videoSegments
         report.frames = copies.frames
         do {
@@ -179,7 +191,9 @@ public struct RetentionJob: Sendable {
             report.fileErrors.append("copies on Google Drive: \(error)")
         }
         deleteFiles(of: &report)
-        report.textRecords = try copies.records + database.deleteText(startedBefore: cutoff)
+        report.textRecords =
+            try copies.records
+            + database.deleteText(startedBefore: cutoff, onRemoval: onRemoval)
     }
 
     private var coverage: CoverageRetention {

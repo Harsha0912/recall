@@ -29,6 +29,13 @@ public enum MediaRow: Codable, Equatable, Sendable {
         case .video(let segment, _): segment.bytes
         }
     }
+
+    func overlaps(from start: Date, to end: Date) -> Bool {
+        switch self {
+        case .audio(let segment): segment.startedAt < end && segment.endedAt > start
+        case .video(let segment, _): segment.startedAt < end && segment.endedAt > start
+        }
+    }
 }
 
 public struct MediaRecoveryReport: Equatable, Sendable {
@@ -122,17 +129,33 @@ public enum PendingMediaRows {
         writtenSince start: Date,
         before end: Date,
         deleting: Set<String>,
+        reading store: (() throws -> EncryptedFileStore)? = nil,
         remove: (URL) throws -> Bool,
         preserving savedFiles: () throws -> Set<String>
-    ) throws -> Int {
+    ) throws -> (removed: Int, unread: [String]) {
         let root = folder.dataDirectory.appendingPathComponent(
             MediaFolder.folderName,
             isDirectory: false
         )
         let files = try deletionFiles(under: root, writtenSince: start, before: end)
+        var recent = files.recent
+        var unread: [String] = []
+        let unclear = waiting(files.later, among: files.paths)
+        if let store, !unclear.isEmpty {
+            let encrypted = try store()
+            for (path, sidecar) in unclear {
+                do {
+                    if try note(at: sidecar, in: encrypted).overlaps(from: start, to: end) {
+                        recent.insert(path)
+                    }
+                } catch {
+                    if !isAbsent(sidecar, in: folder) { unread.append(path) }
+                }
+            }
+        }
         let targets = try discardTargets(
             paths: files.paths,
-            isRecent: files.recent.contains,
+            isRecent: recent.contains,
             deleting: deleting,
             validate: { siblings in
                 if siblings.count > 1 { throw POSIXError(.EINVAL) }
@@ -144,15 +167,28 @@ public enum PendingMediaRows {
         for path in targets {
             if try remove(root.appendingPathComponent(path)) { removed += 1 }
         }
-        return removed
+        return (removed, unread.sorted())
+    }
+
+    private static func waiting(_ later: Set<String>, among paths: [String])
+        -> [(path: String, sidecar: String)]
+    {
+        let prefix = "\(MediaFolder.folderName)/"
+        let pending = Set(paths.filter(isSidecar).map { prefix + $0 })
+        return later.compactMap { path in
+            guard !(path as NSString).lastPathComponent.hasPrefix(".") else { return nil }
+            let sidecar = sidecarPath(for: prefix + path)
+            return pending.contains(sidecar) ? (path, sidecar) : nil
+        }
     }
 
     private static func deletionFiles(under root: URL, writtenSince start: Date, before end: Date)
         throws
-        -> (paths: [String], recent: Set<String>, locked: Set<String>)
+        -> (paths: [String], recent: Set<String>, later: Set<String>, locked: Set<String>)
     {
         var paths: [String] = []
         var recent: Set<String> = []
+        var later: Set<String> = []
         var locked: Set<String> = []
         let protectedFlags = UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND)
         var remaining = [""]
@@ -161,7 +197,7 @@ public enum PendingMediaRows {
             var entry = stat()
             guard lstat(url.path, &entry) == 0 else {
                 let code = errno
-                if path.isEmpty && code == ENOENT { return ([], [], []) }
+                if path.isEmpty && code == ENOENT { return ([], [], [], []) }
                 throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
             }
             let kind = entry.st_mode & S_IFMT
@@ -177,14 +213,14 @@ public enum PendingMediaRows {
                 if entry.st_flags & protectedFlags != 0 { locked.insert(path) }
                 let stamp = entry.st_mtimespec
                 let time = Double(stamp.tv_sec) + Double(stamp.tv_nsec) / 1_000_000_000
-                if time >= start.timeIntervalSince1970
-                    && (end == .distantFuture || time < end.timeIntervalSince1970)
-                {
+                if end != .distantFuture && time >= end.timeIntervalSince1970 {
+                    later.insert(path)
+                } else if time >= start.timeIntervalSince1970 {
                     recent.insert(path)
                 }
             }
         }
-        return (paths, recent, locked)
+        return (paths, recent, later, locked)
     }
 
     private static func discardTargets(

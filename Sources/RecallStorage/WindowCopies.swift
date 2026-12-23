@@ -64,6 +64,7 @@ extension MomentStore {
                     WHERE \(TimeRange.overlapsSQL)
                 UNION ALL SELECT min(started_at) FROM audio_segments
                     WHERE \(TimeRange.overlapsSQL)
+                UNION ALL SELECT min(time) FROM pins WHERE time >= ?1 AND time < ?2
             )
             """
         )

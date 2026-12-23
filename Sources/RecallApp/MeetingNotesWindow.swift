@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 final class MeetingNotesWindow: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
     private var bounds: MeetingNotesRange?
 
     private func revealIfOpen(_ range: MeetingNotesRange, app: MeetingApp) -> Bool {
@@ -17,7 +17,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    private var model: MeetingNotesModel?
+    private(set) var model: MeetingNotesModel?
     private var accessTimer: Timer?
 
     func show(
