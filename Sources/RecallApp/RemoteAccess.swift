@@ -101,6 +101,7 @@ final class RemoteAccess: RemoteSetupModel {
     private var teardown: Task<Bool, Never>?
     @ObservationIgnored var openPage: @MainActor (_ asked: Bool) -> Void = { _ in }
     private let keys: RemoteAuthorizationStore
+    private let updateWatch: UpdateWatch
     private var activeGrant: OSAllocatedUnfairLock<RemoteGrant>?
     private var queries: (@MainActor () -> RecallQueries)?
     private var available: (@Sendable () -> Bool)?
@@ -139,8 +140,10 @@ final class RemoteAccess: RemoteSetupModel {
             try await RemoteFunnel.proposedHost()
         },
         keys: RemoteAuthorizationStore = .keychain,
-        clipboard: RemoteClipboard = RemoteClipboard()
+        clipboard: RemoteClipboard = RemoteClipboard(),
+        updateWatch: UpdateWatch? = nil
     ) {
+        self.updateWatch = updateWatch ?? UpdateWatch(dataDirectory: directory)
         self.makeRoute = makeRoute
         self.proposedHost = proposedHost
         self.keys = keys
@@ -332,6 +335,9 @@ final class RemoteAccess: RemoteSetupModel {
         return item.setString("Bearer " + token, forType: .string) ? item : nil
     }
 
+    static let waitingForUpdate =
+        "Waiting until the update is checked. This usually takes about 30 seconds."
+
     private func start() {
         guard !quitting, let grant, let available, endpoint == nil, !stopping,
             let queries = queries?()
@@ -382,6 +388,13 @@ final class RemoteAccess: RemoteSetupModel {
         endpoint = remote
         status = "Starting…"
         Task { [self] in
+            guard endpoint === remote else { return }
+            if updateWatch.isOn {
+                status = Self.waitingForUpdate
+                await updateWatch.end { self.endpoint === remote }
+                guard endpoint === remote else { return }
+                status = "Starting…"
+            }
             do {
                 let port = try await remote.start(port: 0)
                 guard endpoint === remote else { remote.stop(); return }

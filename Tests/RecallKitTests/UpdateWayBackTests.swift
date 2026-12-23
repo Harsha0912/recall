@@ -387,11 +387,13 @@ private final class Rig: @unchecked Sendable {
 
         rig.store.clearLeftover()
         #expect(rig.leftovers == ["Previous", "record.json"])
+        #expect(UpdateWatch(dataDirectory: rig.data).isOn)
 
         kill(guardian, SIGCONT)
         var status: Int32 = 0
         #expect(waitpid(guardian, &status, 0) == guardian)
         #expect(status == 2 << 8, "the guard didn't get to its own code")
+        #expect(!UpdateWatch(dataDirectory: rig.data).isOn)
         rig.store.clearLeftover()
         #expect(rig.leftovers.isEmpty)
     }
