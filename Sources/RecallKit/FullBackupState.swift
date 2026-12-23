@@ -1,5 +1,6 @@
 import Foundation
 import RecallStorage
+import os
 
 public struct FullBackupState: Codable, Equatable, Sendable {
     public static let fileName = "full-backup.json"
@@ -30,6 +31,7 @@ public struct FullBackupState: Codable, Equatable, Sendable {
     private(set) var recordingsStoppedBy: String?
     public var driveIsNearlyFull = false
     public var isTurningOff = false
+    package var isLeavingCopy: Bool?
     var isAskedFor: Bool?
     var lastFiles: [String: Int64]?
     var missingSince: Date?
@@ -37,6 +39,20 @@ public struct FullBackupState: Codable, Equatable, Sendable {
     var sentDeletion: String?
     var deletionProblem: String?
     var deletionProblemIsRetried: Bool?
+
+    private static let unsavedChoices = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
+
+    package var leavesCopy: Bool {
+        isTurningOff && (isLeavingCopy == true || Self.unsavedChoices.withLock { $0.contains(id) })
+    }
+
+    static func chooseToLeaveCopy(of id: UUID) {
+        _ = unsavedChoices.withLock { $0.insert(id) }
+    }
+
+    static func forgetUnsavedChoice(of id: UUID) {
+        _ = unsavedChoices.withLock { $0.remove(id) }
+    }
 
     var stop: BackupStop? {
         get { stoppedBy.flatMap { BackupStop(rawValue: $0) } }

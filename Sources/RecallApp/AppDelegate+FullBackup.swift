@@ -102,10 +102,12 @@ extension AppDelegate {
             do {
                 let due = try await Task.detached(priority: .utility) {
                     () -> (backup: FullBackup, isTurningOff: Bool)? in
-                    guard let state = try FullBackupState.load(in: directory),
-                        FullBackup.deletes(in: database, state) != .damaged,
-                        try await session.isSignedIn()
-                    else { return nil }
+                    guard let state = try FullBackupState.load(in: directory) else { return nil }
+                    if !state.leavesCopy {
+                        guard FullBackup.deletes(in: database, state) != .damaged,
+                            try await session.isSignedIn()
+                        else { return nil }
+                    }
                     let backup = try FullBackup.live(
                         database: database,
                         dataDirectory: directory,
@@ -752,8 +754,12 @@ extension AppDelegate {
             } catch {
                 backupRemovals -= 1
                 await refreshFullBackup()
-                let isTurningOff = fullBackupState?.isTurningOff == true
-                let answer = TurnOffAnswer(error, isTurningOff: isTurningOff)
+                let state = fullBackupState
+                let answer = TurnOffAnswer(
+                    error,
+                    isTurningOff: state?.isTurningOff == true,
+                    leaving: state
+                )
                 await RunLoopCall.answer { self.showTurnOff(answer) }
             }
         }

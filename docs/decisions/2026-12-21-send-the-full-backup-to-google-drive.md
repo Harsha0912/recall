@@ -53,7 +53,7 @@ Restoring does not turn the backup on for the new Mac. The person has to choose 
 
 ## What the app does
 
-- It tries again to turn off while "turning off" is saved.
+- It tries again to turn off while "turning off" is saved. If the person chose to leave the copy, it finishes that instead.
 - It uses a sign-in that is pinned with `pinnedToken`.
 - "Turn Off, Delete Copies" for recordings leaves this backup alone.
 - After a restore it asks whether this Mac should back up too. Until it does, deletions wait, and the older backup still holds what was deleted.
@@ -80,9 +80,13 @@ Code: `DriveBackupStore.swift`, `FullBackup.swift` and `FullBackupState.swift` i
 
 ## A copy that Recall doesn't remove any more
 
-A backup can stay on Google Drive without Recall looking after it: when the person turns the backup off and leaves the copy there, when Recall can't find it or can't read its own settings, when a restored history goes to another account or turns its own backup off again, and when a restore replaces an earlier backup on the same Mac. In each of these cases Recall writes the date to `full-backup-left` before it forgets the backup. If the date can't be written, nothing is turned off.
+A backup can stay on Google Drive without Recall looking after it: when the person turns the backup off and leaves the copy there, when Recall can't find it or can't read its own settings, when a restored history goes to another account or turns its own backup off again, and when a restore replaces an earlier backup on the same Mac. In each of these cases Recall writes the date to `full-backup-left` before it forgets the backup. If the date can't be written, Recall doesn't forget the backup and tries again.
 
-From then on, a delete that reaches back before that date says that the copy may still hold it, Settings says how to delete it by hand, and the setup window says that an earlier recovery code still works. Recall can't see when someone deletes the copy in the browser, so it says "may".
+**The choice to leave the copy is saved first,** as `isLeavingCopy` next to "turning off" in `full-backup.json`. From then on every try to turn off, automatic or by button, finishes leaving it. `turnOff` itself checks this, so no caller can remove the copy by mistake. Finishing needs no Google sign-in and also runs with damaged tables. A removal that is already running stops within about a second, and what is still there then stays. Without this, a busy backup, a full disk or a quit in between left only "turning off" saved, and the next automatic try removed the copy, with recordings that were nowhere else.
+
+A file without `isLeavingCopy` means removal, as before. Turning the backup on again starts a new file, so an old choice never holds up a later removal. If the choice can't be saved, for example on a full disk, Recall keeps to it until it quits, and says that it isn't saved. After that, a removal that had already begun can go on. Until turning off is finished, Settings says that nothing more is removed, and offers "Try Turning Off Again".
+
+While Recall is still leaving a copy, every delete says that the copy may still hold it. Once the date is written, so does a delete that reaches back before that date. While a restored Mac is leaving its own copy, a delete that reaches back before the restore names the older backup too. Once that is finished, Recall no longer knows which backup the history came from, and the one sentence stands for both. Settings says how to delete it by hand, and the setup window says that an earlier recovery code still works. Recall can't see when someone deletes the copy in the browser, so it says "may".
 
 A restored history also remembers when it was restored. Until its older backup is removed, a delete that reaches back before then says that the older backup can still hold it, whether the backup on this Mac is on or off. "Removal from your full backup is pending" only appears while Back Up Everything is on.
 
