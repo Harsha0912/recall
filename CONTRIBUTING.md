@@ -18,6 +18,7 @@ You need an Apple Silicon Mac with Xcode 26 or newer. The package needs Swift 6.
 swift build                                                        # compile everything
 swift format lint --strict --recursive Sources Tests Package.swift # check style
 scripts/check-no-comments.sh                                       # check for code comments
+scripts/check-test-waits.sh                                        # check for tests that wait on a short clock
 swift test                                                         # run the tests
 /usr/bin/python3 scripts/test_measure_resources.py                 # test the resource measurement math
 RECALL_SIGN_IDENTITY=- scripts/build-app.sh                        # build Recall.app, signed ad hoc
@@ -175,6 +176,22 @@ scripts/check-no-comments.sh
 ```
 
 It prints the file and line of every comment it finds. It reads `Sources`, `Tests`, `scripts`, `bench`, `.github`, `Package.swift` and `.gitignore`. CI runs it, and runs `scripts/check-no-comments.sh --self-test` too, which checks the cases it is meant to catch and the ones it must leave alone.
+
+## Waiting in tests
+
+A test that gives up after a few seconds fails on a busy Mac even when Recall is right. Use the shared waits in `Tests/RecallProcessTestSupport/Waiting.swift`:
+
+- `try await waitUntil("the microphone to stop") { !mic.isRunning }` waits for something to happen. It returns as soon as it does, and fails with the place and the text after three minutes.
+- `try waitOnThisThread("the file") { ... }` is the same for a test that cannot use `await`.
+- `#expect(try await staysFalse { mic.isRunning })` is for something that must not happen. It watches for a moment and then moves on.
+
+`scripts/check-test-waits.sh` looks for new sleeps right before a check, new limits under 60 seconds and new private loops that wait. It knows the usual ways to write them, not every one. The ones we already had are listed in `scripts/test-waits-known.txt`. When you remove or change one, update the list:
+
+```sh
+scripts/check-test-waits.sh --list > scripts/test-waits-known.txt
+```
+
+Add a new one to the list only when the short time is what the test is about, such as a lock that must give up, or when the check is wrong about it. Say so in the pull request.
 
 ## Decisions
 

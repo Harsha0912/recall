@@ -1,0 +1,166 @@
+1	own-wait	Tests/RecallAppTests/KeptMainLoop.swift	for _ in 0..<12_000 where !KeptMainLoop.isKept {
+1	own-wait	Tests/RecallAppTests/KeptMainLoop.swift	for _ in 0..<12_000 where KeptMainLoop.stops == before {
+1	own-wait	Tests/RecallAppTests/MeetingNotesCloseTests.swift	while !KeptMainLoop.isKept { try await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallAppTests/MeetingNotesLockTests.swift	while !KeptMainLoop.isKept { try await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallAppTests/OpenMessageTests.swift	while waiting > 0, ContinuousClock.now < end {
+1	own-wait	Tests/RecallAppTests/PanelPagingTests.swift	private func settle(
+1	own-wait	Tests/RecallAppTests/RemoteAccessTests.swift	while held { try? await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallAppTests/ResultsWhileTypingTests.swift	while !open.contains(text) { try await Task.sleep(for: .milliseconds(2)) }
+1	own-wait	Tests/RecallAppTests/SearchDetailReturnTests.swift	for _ in 0..<40 where !(stage.window.firstResponder is NSTextView) {
+1	own-wait	Tests/RecallAppTests/SearchDetailReturnTests.swift	private func layoutCost(_ host: NSView, after action: () -> Bool, spins: Int = 12) async throws
+1	own-wait	Tests/RecallAppTests/SearchLatestRenewTests.swift	while model.items.first?.rowKey != .audio(row.id) {
+1	own-wait	Tests/RecallAppTests/TimelineFlowTests.swift	while waiting { try? await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallAppTests/TimelineOpeningTests.swift	while !started {
+1	own-wait	Tests/RecallAudioTests/FakeAudioInput.swift	while !lock.withLock({ released }) {
+1	own-wait	Tests/RecallAudioTests/FakeAudioInput.swift	while lookup.withLock({ $0.hangs }), Date() < deadline {
+1	own-wait	Tests/RecallAudioTests/LostSoundTests.swift	while !state.withLock({ $0.isReleased }) {
+1	own-wait	Tests/RecallAudioTests/PauseDeletesTheLastMinuteTests.swift	while !held.withLock({ $0 }), Date() < end { Thread.sleep(forTimeInterval: 0.005) }
+1	own-wait	Tests/RecallAudioTests/PauseDropsQueueTests.swift	while !lock.withLock({ released }) {
+1	own-wait	Tests/RecallBench/VideoBench.swift	for _ in 0..<400 where !input.isReadyForMoreMediaData {
+1	own-wait	Tests/RecallKitTests/FilesBeforeScrubTests.swift	while paths.allSatisfy(present), Date() < deadline { usleep(200) }
+1	own-wait	Tests/RecallKitTests/IndexerRests.swift	func until(
+1	own-wait	Tests/RecallKitTests/NeverRecordedTests.swift	while !slow.isSet { try await Task.sleep(for: .milliseconds(20)) }
+1	own-wait	Tests/RecallKitTests/OwnWindowRecorderTests.swift	while try rig.copies().count < 3, typed < 300 {
+1	own-wait	Tests/RecallScreenTests/SegmentCopyLifetimeTests.swift	while segments.copies().isEmpty, ContinuousClock.now < deadline {
+1	own-wait	Tests/RecallScreenTests/StuckEncoderTests.swift	while state.withLock({ $0.time }) < end { try await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallServerTests/ConnectionReleaseTests.swift	while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallServerTests/ConnectionReleaseTests.swift	while true {
+1	own-wait	Tests/RecallServerTests/MCPVisualCoverageTests.swift	while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
+2	own-wait	Tests/RecallServerTests/MCPVisualTests.swift	while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+2	own-wait	Tests/RecallServerTests/RemoteMCPTests.swift	while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallServerTests/RequestLanesTests.swift	while !opened.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallServerTests/RequestLanesTests.swift	while state.withLock({ $0.held }), ContinuousClock.now < end { usleep(5_000) }
+2	own-wait	Tests/RecallServerTests/VisualEndpointsTests.swift	while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+1	own-wait	Tests/RecallStorageTests/StoppedDeletionTests.swift	private func waitUpTo(_ seconds: Double, until isTrue: () throws -> Bool) rethrows -> Bool {
+1	own-wait	Tests/RecallTestHelper/main.swift	while !FileManager.default.fileExists(atPath: goFile) {
+1	short-limit	Tests/RecallAppTests/CapturedTextTests.swift	#expect(clock.measure { _ = CapturedText(text) } < .seconds(3))
+1	short-limit	Tests/RecallAppTests/DemoSyncTests.swift	if finished.wait(timeout: .now() + 1) == .timedOut && task.isRunning {
+1	short-limit	Tests/RecallAppTests/MarkedRecallWindowTests.swift	let isBrief = ContinuousClock.now - shown < .milliseconds(600)
+1	short-limit	Tests/RecallAppTests/OnboardingTests.swift	try ProcessLock.withControlLock(in: directory, timeout: 1) {
+1	short-limit	Tests/RecallAppTests/SearchLatestRenewTests.swift	#expect(clock.now - saved < .seconds(5))
+1	short-limit	Tests/RecallAppTests/VisualShareCoordinatorTests.swift	#expect(Date().timeIntervalSince(pressed) < 0.2)
+1	short-limit	Tests/RecallAudioTests/MeetingEndTests.swift	database.waitUntilHeld(atMost: 5)
+1	short-limit	Tests/RecallKitTests/PeerTransportTests.swift	return PeerSocket.release(sender, reply, within: .milliseconds(200))
+1	short-limit	Tests/RecallKitTests/RecordingControlLockTests.swift	try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 1) {
+5	short-limit	Tests/RecallKitTests/RecordingControlLockTests.swift	try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 1) { () throws in
+1	short-limit	Tests/RecallKitTests/RecordingControlLockTests.swift	try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 1) { try change() }
+2	short-limit	Tests/RecallKitTests/RecordingControlRepairTests.swift	try ProcessLock.withControlLock(in: rig.control.dataDirectory, timeout: 1) {
+1	short-limit	Tests/RecallKitTests/TestProcessTests.swift	let error = await #expect(throws: ProcessTookTooLong.self) { try await slow.finish(within: 2) }
+1	short-limit	Tests/RecallServerTests/RESTEndpointTests.swift	try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 5) {
+1	short-limit	Tests/RecallStorageTests/KeyStoreTests.swift	#expect(Date().timeIntervalSince(start) < 5)
+1	short-limit	Tests/RecallStorageTests/KeyStoreTests.swift	timeout: 0.2,
+1	short-limit	Tests/RecallStorageTests/NewFileTests.swift	timeout: 0.1
+1	short-limit	Tests/RecallTestHelper/ControlChanges.swift	try ProcessLock.withControlLock(in: folder, timeout: 5) {
+1	sleep-then-check	Tests/RecallAppTests/DateJumpMenuTests.swift	try await Task.sleep(for: .milliseconds(200)) | let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+1	sleep-then-check	Tests/RecallAppTests/KeptMainLoop.swift	try await Task.sleep(for: .milliseconds(5)) | #expect(KeptMainLoop.stops > before)
+1	sleep-then-check	Tests/RecallAppTests/KeptMainLoop.swift	try await Task.sleep(for: .milliseconds(5)) | try #require(KeptMainLoop.isKept)
+1	sleep-then-check	Tests/RecallAppTests/MeetingNotesCloseTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(stage.finished == 0)
+1	sleep-then-check	Tests/RecallAppTests/MeetingNotesCloseTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(stage.finished == 0)
+1	sleep-then-check	Tests/RecallAppTests/MeetingNotesLockTests.swift	try await Task.sleep(for: .milliseconds(1_500)) | #expect(stage.notes.window == nil)
+1	sleep-then-check	Tests/RecallAppTests/MeetingNotesLockTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(stage.notes.window == nil)
+1	sleep-then-check	Tests/RecallAppTests/OwnWindowDrawingTests.swift	try await Task.sleep(for: .milliseconds(1_200)) | #expect(model.detail != nil)
+1	sleep-then-check	Tests/RecallAppTests/OwnWindowDrawingTests.swift	try await Task.sleep(for: .milliseconds(1_200)) | #expect(model.settings != nil)
+1	sleep-then-check	Tests/RecallAppTests/OwnWindowDrawingTests.swift	try await Task.sleep(for: .milliseconds(1_800)) | #expect((model.detail != nil) == (kind == "opened"))
+1	sleep-then-check	Tests/RecallAppTests/OwnWindowDrawingTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(kept.all.count == turn - 1)
+3	sleep-then-check	Tests/RecallAppTests/OwnWindowSceneTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(!windows.isApproved(id))
+1	sleep-then-check	Tests/RecallAppTests/PanelPagingTests.swift	try await Task.sleep(for: .milliseconds(5)) | #expect(!model.loadingMore)
+2	sleep-then-check	Tests/RecallAppTests/PanelPagingTests.swift	try await Task.sleep(for: .milliseconds(5)) | #expect(model.items.count == 40)
+1	sleep-then-check	Tests/RecallAppTests/RecentReplaySurfaceTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(count.entries == [[at(10)...at(15)]])
+1	sleep-then-check	Tests/RecallAppTests/RecentReplaySurfaceTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(held != nil)
+1	sleep-then-check	Tests/RecallAppTests/RemoteClipboardTests.swift	try await Task.sleep(for: .milliseconds(30)) | #expect(clipboard.urlStatus.contains("unavailable"))
+1	sleep-then-check	Tests/RecallAppTests/RemotePageTests.swift	try await Task.sleep(for: .milliseconds(10)) | let host = try #require(page.window.contentView)
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(model.completed?.query == "")
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(model.completed?.query == "violet invoice")
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(20)) | #expect(model.completed == nil)
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(!model.loading)
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(!model.searching)
+2	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(model.completed == early)
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(model.completed?.query == "vio")
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(model.items == shown)
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(model.searching)
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(model.completed?.query == "violet")
+1	sleep-then-check	Tests/RecallAppTests/ResultsWhileTypingTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(model.loading)
+1	sleep-then-check	Tests/RecallAppTests/ScreenImagesNoticeTests.swift	try await Task.sleep(for: .milliseconds(10)) | let nodes = SetupNode(object: try #require(window.contentView)).descendants
+1	sleep-then-check	Tests/RecallAppTests/SearchDragTests.swift	try await Task.sleep(for: .milliseconds(150)) | #expect(stage.offset == offset)
+1	sleep-then-check	Tests/RecallAppTests/SearchLatestRenewTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(model.items.first?.rowKey != .audio(hidden.id))
+1	sleep-then-check	Tests/RecallAppTests/SearchLatestRenewTests.swift	try await Task.sleep(for: .milliseconds(5)) | #expect(clock.now - saved < .seconds(5))
+1	sleep-then-check	Tests/RecallAppTests/SettingsFocusTests.swift	try await Task.sleep(for: .milliseconds(10)) | #expect(spare >= 0, "The list is \(-spare) points too tall")
+1	sleep-then-check	Tests/RecallAppTests/SpokenFrameSavesTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(log.ranges.isEmpty)
+1	sleep-then-check	Tests/RecallAppTests/TimelineFlowTests.swift	try await Task.sleep(for: .milliseconds(400)) | #expect(model.held != nil && model.frameLoading)
+1	sleep-then-check	Tests/RecallAppTests/TimelineFrameRequestTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(saves.entries == [[at(0)...at(30)], [at(100)...at(130)], [at(130)...at(131)]])
+1	sleep-then-check	Tests/RecallAppTests/TimelineFrameRequestTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(saves.entries == [[at(0)...at(30)], [at(30)...at(36), at(50)...at(51)]])
+1	sleep-then-check	Tests/RecallAppTests/TimelineFrameRequestTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(saves.entries == [[at(0)...at(30)]])
+1	sleep-then-check	Tests/RecallAppTests/TimelineFrameRequestTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(saves.entries.count == 1)
+2	sleep-then-check	Tests/RecallAppTests/TimelineFrameSavesTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(log.entries.isEmpty)
+1	sleep-then-check	Tests/RecallAppTests/TimelineFrameStageTests.swift	try await Task.sleep(for: .milliseconds(80)) | #expect(model.frame == nil && model.frameStage == .saving)
+1	sleep-then-check	Tests/RecallAppTests/TimelineOpeningTests.swift	try await Task.sleep( | #expect(session.player.opening?.shouldAdvance == false)
+1	sleep-then-check	Tests/RecallAppTests/TimelinePlayerTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(model.image == nil && model.frame == nil && !model.frameLoading)
+1	sleep-then-check	Tests/RecallAppTests/TimelineSpeechWatchTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(model.evidence == nil)
+1	sleep-then-check	Tests/RecallAppTests/TimelineSpeechWatchTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(model.evidence?.saving.contains(0) == false)
+1	sleep-then-check	Tests/RecallAppTests/TimelineZoomTests.swift	try await Task.sleep(for: .milliseconds(150)) | #expect(stage.player.offset == released)
+1	sleep-then-check	Tests/RecallAppTests/VisualAccessModelTests.swift	try? await Task.sleep(for: .milliseconds(300)) | #expect(reads == quiet)
+1	sleep-then-check	Tests/RecallAudioTests/AudioRobustnessTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(mic.permissionChecks == checks)
+1	sleep-then-check	Tests/RecallAudioTests/AudioSleepTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(mic.isRunning)
+1	sleep-then-check	Tests/RecallAudioTests/CatchUpTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(await pipeline.queuedCount() == 1)
+1	sleep-then-check	Tests/RecallAudioTests/MeetingEndTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(call.reports.withLock { $0.isEmpty })
+1	sleep-then-check	Tests/RecallAudioTests/ModelRetryTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(tries.withLock { $0 } == 0)
+1	sleep-then-check	Tests/RecallAudioTests/ModelRetryTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(await engine.calls == before)
+1	sleep-then-check	Tests/RecallAudioTests/ModelRetryTests.swift	try await Task.sleep(for: .seconds(wait + 1)) | #expect(await engine.calls == before)
+1	sleep-then-check	Tests/RecallAudioTests/PauseDeletesTheLastMinuteTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(rig.files() == [spoken.file])
+1	sleep-then-check	Tests/RecallAudioTests/SpeechCheckTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(await check.asked == 1)
+1	sleep-then-check	Tests/RecallAudioTests/SpeechCheckTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(await check.asked == 2)
+1	sleep-then-check	Tests/RecallAudioTests/SpeechCheckTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(rig.segments.isEmpty)
+1	sleep-then-check	Tests/RecallAudioTests/SystemAudioRecoveryTests.swift	try await Task.sleep(for: .milliseconds(200)) | try #require(source.startCount == moment.starts)
+1	sleep-then-check	Tests/RecallKitTests/FilesBeforeScrubTests.swift	while paths.allSatisfy(present), Date() < deadline { usleep(200) } | try #require(!paths.allSatisfy(present), "no file was removed")
+1	sleep-then-check	Tests/RecallKitTests/LateChangeTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(try rig.audio.saved() == 0)
+1	sleep-then-check	Tests/RecallKitTests/LateChangeTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(rig.audio.input.isOn)
+1	sleep-then-check	Tests/RecallKitTests/LateChangeTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(rig.audio.input.startCount == starts)
+1	sleep-then-check	Tests/RecallKitTests/LiveSourcesEarlySaveTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(await source.calls == ["discard started"])
+1	sleep-then-check	Tests/RecallKitTests/LiveSourcesSpeechRequestTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(await source.calls == ["discard started"])
+3	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(150)) | #expect(!rig.isRecording)
+1	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(150)) | #expect(try rig.copies().last?.updatedAt == ended)
+1	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(1_200)) | #expect(!rig.isRecording)
+1	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(2)) | #expect(try rig.copies().count == copies)
+3	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(!rig.isRecording)
+1	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(await rig.recorder.statusLine() != "off")
+1	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(rig.isRecording)
+1	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .milliseconds(5)) | #expect(try rig.copies().isEmpty)
+1	sleep-then-check	Tests/RecallKitTests/OwnWindowRecorderTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(try rig.copies().isEmpty)
+1	sleep-then-check	Tests/RecallKitTests/RecallSessionsTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(heard.withLock { $0 } == 0)
+1	sleep-then-check	Tests/RecallKitTests/RecallSessionsTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(heard.withLock { $0 } == [first])
+1	sleep-then-check	Tests/RecallKitTests/RecallSessionsTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(heard.withLock { $0 }.isEmpty)
+1	sleep-then-check	Tests/RecallKitTests/RecordingControlRepairTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(!FileManager.default.fileExists(atPath: rig.control.fileURL.path))
+1	sleep-then-check	Tests/RecallKitTests/RecordingControlRepairTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(rig.changes.all.isEmpty)
+1	sleep-then-check	Tests/RecallKitTests/RecordingControlRepairTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(!FileManager.default.fileExists(atPath: rig.control.dataDirectory.path))
+1	sleep-then-check	Tests/RecallKitTests/StartRetryTests.swift	try await Task.sleep(for: .milliseconds(1_200)) | #expect(await rig.source.recorded.isEmpty)
+1	sleep-then-check	Tests/RecallKitTests/StartRetryTests.swift	try await Task.sleep(for: .milliseconds(1_200)) | #expect(await rig.source.starts == 1)
+1	sleep-then-check	Tests/RecallKitTests/StuckAudioTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(try rig.saved() == 0)
+2	sleep-then-check	Tests/RecallKitTests/StuckAudioTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(!rig.input.isOn)
+1	sleep-then-check	Tests/RecallKitTests/StuckAudioTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(rig.input.isOn)
+1	sleep-then-check	Tests/RecallKitTests/StuckStartTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(await later.lastApplied?.paused == false)
+1	sleep-then-check	Tests/RecallKitTests/StuckStartTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(await rig.coordinator.isPausing)
+1	sleep-then-check	Tests/RecallKitTests/StuckStartTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(await source.starts == 1)
+1	sleep-then-check	Tests/RecallKitTests/StuckStartTests.swift	try await Task.sleep(for: .seconds(1)) | #expect(try store.count() == after)
+1	sleep-then-check	Tests/RecallKitTests/StuckStartTests.swift	try await Task.sleep(for: .seconds(3)) | #expect(try store.count() <= soonAfter + 1)
+1	sleep-then-check	Tests/RecallKitTests/UnsavedPauseTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(rig.changes == [held])
+1	sleep-then-check	Tests/RecallScreenTests/DisplayTeardownTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(fresh.counts.retirements == 0)
+1	sleep-then-check	Tests/RecallScreenTests/DisplayTeardownTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(reports.withLock { $0 } == ["macOS stopped answering"])
+1	sleep-then-check	Tests/RecallScreenTests/DisplayTeardownTests.swift	try await Task.sleep(for: .seconds(2)) | #expect(slow.counts.retirements == 0)
+1	sleep-then-check	Tests/RecallScreenTests/EarlySaveTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(log.finishes == 0)
+2	sleep-then-check	Tests/RecallScreenTests/EarlySaveTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(try savedFrames(test).count == 1)
+1	sleep-then-check	Tests/RecallScreenTests/EarlySaveTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(try savedFrames(test).count == 4)
+1	sleep-then-check	Tests/RecallScreenTests/EarlySaveTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(try savedFrames(test).isEmpty)
+1	sleep-then-check	Tests/RecallScreenTests/FrameRestartTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(await source.startCount == 1)
+1	sleep-then-check	Tests/RecallScreenTests/OwnWindowCameraTests.swift	try await Task.sleep(for: .milliseconds(1_800)) | #expect(studio.asked == 1)
+1	sleep-then-check	Tests/RecallScreenTests/OwnWindowCameraTests.swift	try await Task.sleep(for: .milliseconds(700)) | #expect(studio.kept.isEmpty)
+1	sleep-then-check	Tests/RecallScreenTests/OwnWindowCameraTests.swift	try await Task.sleep(for: .milliseconds(80)) | #expect(studio.asked == 0)
+1	sleep-then-check	Tests/RecallScreenTests/PauseUndoBusyTests.swift	try await Task.sleep(for: .milliseconds(400)) | #expect(await rig.recorder.removals != nil)
+1	sleep-then-check	Tests/RecallScreenTests/RestartBackoffTests.swift	try await Task.sleep(for: .milliseconds(500)) | #expect(await run.source.starts == 1)
+1	sleep-then-check	Tests/RecallScreenTests/SegmentCopyLifetimeTests.swift	try await Task.sleep(for: .milliseconds(1)) | try #require(!segments.copies().isEmpty, "round \(round) made no copy")
+1	sleep-then-check	Tests/RecallScreenTests/SegmentCopyLifetimeTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(segments.copies() == [copy.lastPathComponent])
+1	sleep-then-check	Tests/RecallServerTests/ListenerRecoveryTests.swift	try await Task.sleep(for: .milliseconds(200)) | #expect(await stage.server.statusLine() == line)
+1	sleep-then-check	Tests/RecallServerTests/ListenerRecoveryTests.swift	try await Task.sleep(for: .milliseconds(300)) | #expect(await stage.server.statusLine().hasPrefix(turnsOff ? "off" : "stopped"))
+1	sleep-then-check	Tests/RecallServerTests/LocalServerTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(await server.statusLine().hasSuffix("trying again in 2 s"))
+1	sleep-then-check	Tests/RecallServerTests/MCPVisualCheckTests.swift	try await Task.sleep(for: .milliseconds(800)) | #expect(changes.value == before)
+1	sleep-then-check	Tests/RecallServerTests/RequestActivityTests.swift	try await Task.sleep(for: .milliseconds(100)) | #expect(!server.hasActiveRequests)
+1	sleep-then-check	Tests/RecallServerTests/RequestActivityTests.swift	try await Task.sleep(for: .milliseconds(50)) | #expect(server.hasActiveRequests)
