@@ -175,6 +175,31 @@ private func drops(_ flow: FrameFlow) -> [FrameDrop: Int] { flow.ledger.snapshot
     #expect(flow.held.count == 1)
 }
 
+@Test func aFillStaysWhenOnlyASpinnerMovedInAnOrdinaryApp() async throws {
+    let scene = Scene()
+    let flow = makeFlow(scene)
+    await flow.started(plan: plan(), displays: [1])
+
+    scene.set([shown(400, "⠋ codex", pid: 10)])
+    let spinning = flow.fillTicket(onDisplay: 1, at: left)
+    scene.set([shown(400, "⠙ codex", pid: 10)])
+    let kept = try frame(spinning, at: 0)
+    #expect(!flow.arrived(kept, onDisplayAt: left))
+    #expect(flow.held.count == 1)
+
+    scene.set([shown(400, "⠙ payroll", pid: 10)])
+    let renamed = try frame(spinning, at: 0)
+    #expect(flow.arrived(renamed, onDisplayAt: left))
+    scene.set([shown(400, "⠙ codex", pid: 10, x: 150)])
+    let moved = try frame(spinning, at: 0)
+    #expect(flow.arrived(moved, onDisplayAt: left))
+    scene.set([shown(401, "⠙ codex", pid: 10)])
+    let other = try frame(spinning, at: 0)
+    #expect(flow.arrived(other, onDisplayAt: left))
+    #expect(drops(flow)[.unjudgedWindow] == 3)
+    #expect(flow.held.count == 1)
+}
+
 @Test func aFillThatArrivesAfterItsTicketsLifetimeIsDropped() async throws {
     let scene = Scene()
     scene.set([docs])

@@ -496,7 +496,15 @@ private func frontVerdict(
         frontVerdict(
             "Docs",
             read: docs,
-            arrived: FrontWindowStamp(windowID: 71, title: "Docs"),
+            arrived: FrontWindowStamp(
+                OnScreenWindow(
+                    windowID: 71,
+                    processID: browser.processID,
+                    title: "Docs",
+                    frame: front
+                ),
+                ordinary: []
+            ),
             unreadAddress: trial
         ) == .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: "Chrome"))
     )
