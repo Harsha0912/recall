@@ -44,7 +44,7 @@ struct MeetingReview: Equatable {
 
 enum MeetingNotice: String {
     case audioStopped =
-        "Meeting audio stopped for this call. Check recording access and exclusions. If a browser is open, quit and reopen it before the next call."
+        "Meeting audio stopped for this call. Check recording access and exclusions. If a browser is open, quit it before the next call."
     case notConfirmed = "Call not confirmed. Meeting audio stayed off."
     case microphone = "These notes need a working microphone."
 
