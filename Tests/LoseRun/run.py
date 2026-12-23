@@ -1,4 +1,4 @@
-import json, os, pathlib, random, shutil, signal, subprocess, sys, threading, time
+import fcntl, json, os, pathlib, random, shutil, signal, struct, subprocess, sys, threading, time
 
 work, plan, arm = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 if os.environ.get("RECALL_CLOUD_JOB") != "1":
@@ -242,19 +242,46 @@ def long_video():
     home.quit()
 
 
-def image(name, size):
-    file, mount = work / f"{name}.dmg", work / f"mount-{name}"
+def fill(folder):
+    filler = folder / "filler"
+    with open(filler, "wb") as out:
+        piece = 1 << 30
+        while piece >= 4096:
+            try:
+                fcntl.fcntl(out.fileno(), 42, struct.pack("=Iiqqq", 4, 3, 0, piece, 0))
+            except OSError:
+                piece //= 4
+    with open(folder / "filler-rest", "wb") as out:
+        piece = 1 << 20
+        while piece >= 4096:
+            try:
+                os.write(out.fileno(), b"\1" * piece)
+            except OSError:
+                piece //= 4
+    return filler
+
+
+def image(name, raw=False):
+    mount = work / f"mount-{name}"
     mount.mkdir()
-    code, out = run("/usr/bin/hdiutil", "create", "-quiet", "-size", size, "-fs", "APFS", "-layout", "GPTSPUD", "-type", "UDIF", "-volname", name, file)
-    if code:
-        raise SystemExit(f"NO IMAGE {out}")
-    attach(file, mount)
-    return file, mount
+    for kind, size in ([("UDIF", "24g"), ("UDIF", "1500m")] if raw else [("SPARSE", "24g")]):
+        file = work / f"{name}-{size}{'.dmg' if raw else '.sparseimage'}"
+        code, out = run("/usr/bin/hdiutil", "create", "-quiet", "-size", size, "-fs", "APFS", "-layout", "GPTSPUD", "-type", kind, "-volname", name, file, seconds=180)
+        used = file.stat().st_blocks * 512 if file.exists() else 0
+        say(f"  IMAGE {name}: {size} {kind}, exit {code}, uses {used >> 20} MB")
+        if code == 0 and used < 4 << 30:
+            attach(file, mount, raw)
+            if not os.path.ismount(mount):
+                raise SystemExit("THE IMAGE DID NOT OPEN")
+            return file, mount
+        file.unlink(missing_ok=True)
+    raise SystemExit("NO IMAGE")
 
 
-def attach(file, mount):
+def attach(file, mount, raw=True):
     mount.mkdir(exist_ok=True)
-    return run("/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-owners", "on", "-imagekey", "diskimage-class=CRawDiskImage", "-mountpoint", mount, file)
+    kind = ["-imagekey", "diskimage-class=CRawDiskImage"] if raw else []
+    return run("/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-owners", "on", *kind, "-mountpoint", mount, file)
 
 
 def detach(mount):
@@ -262,19 +289,11 @@ def detach(mount):
 
 
 def full():
-    size = "900m" if arm == "owner" else "400m"
-    _, mount = image("full", size)
+    _, mount = image("full")
     home = Home("full", data=mount / "data")
     seeded(home)
     warm(home)
-    filler = mount / "filler"
-    with open(filler, "wb") as out:
-        piece = 4 << 20
-        while piece >= 4096:
-            try:
-                os.write(out.fileno(), b"\1" * piece)
-            except OSError:
-                piece //= 4
+    filler = fill(mount)
     before = home.list()
     free = shutil.disk_usage(mount).free
     say(f"  FILLED, {free // 1024} KB free")
@@ -306,7 +325,7 @@ def full():
 
 
 def power(times=14):
-    file, mount = image("power", "1500m" if arm == "owner" else "500m")
+    file, mount = image("power", raw=True)
     home = Home("power", data=mount / "data")
     seeded(home)
     warm(home)
