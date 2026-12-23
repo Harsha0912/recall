@@ -202,7 +202,7 @@ class Watch(threading.Thread):
             try:
                 self.tick(now - last)
                 recall = self.recall
-                if recall and now - self.told >= 300:
+                if recall and now - self.told >= 270:
                     self.told = now
                     self.real_memory(recall.pid)
                 if recall and now - self.ten.began >= 600:
@@ -409,8 +409,16 @@ def hourly_lows(sizes, since, until):
         for before, after in zip(whole, whole[1:]):
             now = now + 1 if after > before * 1.02 else 0
             most = max(most, now)
+        higher = len(whole) >= 5 and whole[-1] > whole[2] * 1.05
+        if len(whole) < 5:
+            verdict = "NOT TESTED, under five full hours"
+        elif higher:
+            verdict = "HIGHER AT THE END than in the third hour" + (", and RISING three hours in a row" if most >= 3 else "")
+            problems["memory: higher in the last full hour than in the third"] += 1
+        else:
+            verdict = "not higher at the end" + (", but rose three hours in a row before, look at the numbers" if most >= 3 else ", never rose three hours in a row")
         rising = rising or most >= 3
-        say("MEMORY lowest of each full hour, MB", [round(low, 1) for low in whole], "pid", pid, "rises in a row", most, "| VERDICT", "RISING three hours in a row" if most >= 3 else "not rising three hours in a row" if len(whole) >= 4 else "NOT TESTED, under four full hours")
+        say("MEMORY lowest of each full hour, MB", [round(low, 1) for low in whole], "pid", pid, "rises in a row", most, "| VERDICT", verdict)
     if not runs:
         say("MEMORY NOT TESTED, nothing was measured")
     if rising:
