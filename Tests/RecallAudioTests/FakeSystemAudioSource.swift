@@ -190,6 +190,12 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         return true
     }
 
+    private var duringStart: (@Sendable () -> Void)?
+
+    func onNextStart(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { duringStart = action }
+    }
+
     func failStartOnce() {
         lock.withLock { failNextStart = true }
     }
@@ -253,7 +259,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
         if await waitWhileHeld(), !authorized() { throw CancellationError() }
-        try lock.withLock {
+        let action = try lock.withLock {
             startCount += 1
             if failNextStart {
                 failNextStart = false
@@ -264,7 +270,10 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
             leftOut = Self.leftOut(by: filter, among: apps)
             self.onSamples = onSamples
             self.onStop = onStop
+            defer { duringStart = nil }
+            return duringStart
         }
+        action?()
     }
 
     private var leftOut: [ListedApp] = []
