@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -280,7 +281,7 @@ struct MissedOfferTests {
         #expect(controller.status.active == nil)
         #expect(fixture.events.filter { $0 == "start" }.count == 1)
         fixture.reports[0](true)
-        for _ in 0..<50 { await Task.yield() }
+        try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         #expect(controller.incompleteReviews == [first.id])
         try fixture.answer(true)
         try fixture.see(call, times: 4)
@@ -288,8 +289,8 @@ struct MissedOfferTests {
         let second = try #require(controller.status.previous)
         #expect(second.start > first.end)
         fixture.reports[1](true)
-        for _ in 0..<500 where controller.incompleteReviews.contains(second.id) {
-            await Task.yield()
+        try await waitUntil("the second review to be complete") {
+            !controller.incompleteReviews.contains(second.id)
         }
         #expect(controller.incompleteReviews == [first.id])
     }
@@ -320,7 +321,7 @@ struct MissedOfferTests {
         let second = try #require(controller.status.previous)
         #expect(second.id != first.id)
         fixture.reports[1](true)
-        for _ in 0..<50 { await Task.yield() }
+        try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         #expect(controller.incompleteReviews == [first.id, second.id])
     }
 

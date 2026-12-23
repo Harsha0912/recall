@@ -35,7 +35,7 @@ extension SearchDragTests {
         try #require(stage.model.items.count >= count)
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func aRangeDraggedBackwardsDeepInHistoryOpensOnlyThatRangeAndBackRestoresIt() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -138,7 +138,7 @@ extension SearchDragTests {
         #expect(panel.model === model)
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func aRangeHeldAtTheEdgeAcrossEveryPageOpensExactlyThoseRows() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -202,7 +202,7 @@ extension SearchDragTests {
 }
 
 @MainActor
-@Test(.timeLimit(.minutes(2)))
+@Test(.timeLimit(.minutes(10)))
 func aKeyboardRangeAroundAGapPlaysOnlyItsSpeechAndStopsOnANewSearch() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }

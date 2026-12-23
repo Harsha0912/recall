@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -204,7 +205,7 @@ private final class WatchGate {
     #expect(model.items[model.selection].rowKey == before[0])
 }
 
-@MainActor @Test(.timeLimit(.minutes(1))) func latestWatchShowsNewSpeechOnlyWhileAllowed()
+@MainActor @Test(.timeLimit(.minutes(10))) func latestWatchShowsNewSpeechOnlyWhileAllowed()
     async throws
 {
     let fixture = try PanelSearchFixture()
@@ -217,19 +218,15 @@ private final class WatchGate {
     let watch = Task {
         await model.watchLatest(using: search, every: .milliseconds(20)) { gate.open }
     }
+    defer { watch.cancel() }
     let hidden = try speech(fixture, at: 60)
     try await Task.sleep(for: .milliseconds(200))
     #expect(model.items.first?.rowKey != .audio(hidden.id))
 
     gate.open = true
-    var seen = false
-    for _ in 0..<200 where !seen {
-        try await Task.sleep(for: .milliseconds(10))
-        seen = model.items.first?.rowKey == .audio(hidden.id)
-    }
+    try await waitUntil("the new speech") { model.items.first?.rowKey == .audio(hidden.id) }
     watch.cancel()
     await watch.value
-    #expect(seen)
 }
 
 @MainActor

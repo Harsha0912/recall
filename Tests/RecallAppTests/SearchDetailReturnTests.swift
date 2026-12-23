@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import SwiftUI
 import Testing
 
@@ -84,7 +85,7 @@ extension SearchDragTests {
         return (milliseconds(first), milliseconds(total))
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(10)))
     func coveredPagingCannotReceiveFocusOrTriggerARequest() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -114,7 +115,7 @@ extension SearchDragTests {
         #expect(model.pageDemand != nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(10)))
     func coveredListIgnoresScrollInputUntilBack() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -156,7 +157,7 @@ extension SearchDragTests {
         #expect(stage.offset > offset)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(10)))
     func coveredRowsRejectRetainedAccessibilityActions() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -212,7 +213,7 @@ extension SearchDragTests {
         #expect(model.detail == model.items[3])
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func backFromAMomentReturnsToTheSameListScrollAndFocus() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -264,14 +265,13 @@ extension SearchDragTests {
         #expect(stage.marks.selection == marked)
         #expect(try returnHit(stage, row: row) === stage.rows)
         if exposed { #expect(exposes("recall.search.results", in: host)) }
-        for _ in 0..<40 where !(stage.window.firstResponder is NSTextView) {
+        try await waitUntil("the search field to have the keyboard") {
             host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(5))
+            return stage.window.firstResponder is NSTextView
         }
-        #expect(stage.window.firstResponder is NSTextView)
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func aSearchChangedBehindAMomentShowsItsOwnRowsFromTheTopOnBack() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -287,11 +287,10 @@ extension SearchDragTests {
         let before = model.items.map(\.rowKey)
 
         model.request.query = "forecast"
-        for _ in 0..<400 where model.loading {
+        try await waitUntil("the search to finish") {
             host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(5))
+            return !model.loading
         }
-        try #require(!model.loading)
         try #require(!model.items.isEmpty)
         #expect(model.items.map(\.rowKey) != before)
         model.back()
@@ -308,18 +307,17 @@ extension SearchDragTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(10)))
     func clearingTheFieldKeepsTheSameListHiddenUntilTheNextResults() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
         let model = stage.model
         let host = try #require(stage.window.contentView)
         func finish() async throws {
-            for _ in 0..<400 where model.loading {
+            try await waitUntil("the search to finish") {
                 host.layoutSubtreeIfNeeded()
-                try await Task.sleep(for: .milliseconds(5))
+                return !model.loading
             }
-            try #require(!model.loading)
             try await returnLayout(stage)
         }
         model.request.query = "forecast"

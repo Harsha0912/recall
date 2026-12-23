@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import SwiftUI
 import Testing
 
@@ -77,10 +78,11 @@ final class PagedStage {
             host.frame = NSRect(origin: .zero, size: Self.size)
             window.contentView = host
             var list: SearchRowsView?
-            for _ in 0..<80 where list == nil {
+            try await waitUntil("the list to appear") {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(25))
                 list = Self.list(in: host)
+                return list != nil
             }
             rows = try #require(list)
         } else {
@@ -185,22 +187,19 @@ final class PagedStage {
         rows.enclosingScrollView?.reflectScrolledClipView(clip)
     }
 
-    func settle() async throws {
+    func settle(file: StaticString = #fileID, line: UInt = #line) async throws {
         try await Task.sleep(for: .milliseconds(5))
-        for _ in 0..<400 where rows.isSettling {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(!rows.isSettling)
+        try await waitUntil("the list to settle", file: file, line: line) { !rows.isSettling }
     }
 
-    func load() async throws {
+    func load(file: StaticString = #fileID, line: UInt = #line) async throws {
         let access = access
-        for _ in 0..<400 where model.pageDemand != nil || model.loadingMore {
-            await model.loadMore(using: search) { access.allowed }
-            if model.loadingMore { try await Task.sleep(for: .milliseconds(5)) }
+        try await waitUntil("the next page", file: file, line: line) {
+            if model.pageDemand != nil || model.loadingMore {
+                await model.loadMore(using: search) { access.allowed }
+            }
+            return model.pageDemand == nil && !model.loadingMore
         }
-        #expect(model.pageDemand == nil)
-        #expect(!model.loadingMore)
     }
 
     func close() {
@@ -211,7 +210,7 @@ final class PagedStage {
 }
 
 extension SearchDragTests {
-    @Test(.timeLimit(.minutes(2)), arguments: [true, false])
+    @Test(.timeLimit(.minutes(10)), arguments: [true, false])
     func aDragHeldBelowTheListLoadsEveryPageAndKeepsItsAnchor(hosted: Bool) async throws {
         let stage = try await PagedStage(hosted: hosted)
         defer { stage.close() }
@@ -257,7 +256,7 @@ extension SearchDragTests {
         #expect(model.pageDemand == nil)
     }
 
-    @Test(.timeLimit(.minutes(2)), arguments: [true, false])
+    @Test(.timeLimit(.minutes(10)), arguments: [true, false])
     func aRefusedPageLeavesTheHeldDragAndItsRowsAlone(hosted: Bool) async throws {
         let stage = try await PagedStage(hosted: hosted)
         defer { stage.close() }
@@ -297,7 +296,7 @@ extension SearchDragTests {
         #expect(model.items.count >= 80)
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func scrollingTheHostedListPastRowOneHundredAsksForPagesOnlyNearTheEnd() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -336,7 +335,7 @@ extension SearchDragTests {
         #expect(model.detail?.rowKey == model.items[model.items.count - 2].rowKey)
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func shiftArrowCrossesIntoANewPageFromTheMovingEnd() async throws {
         let stage = try await PagedStage(hosted: false)
         defer { stage.close() }

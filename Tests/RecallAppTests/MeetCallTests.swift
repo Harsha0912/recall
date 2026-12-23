@@ -1,6 +1,7 @@
 import Foundation
 import IOKit.pwr_mgt
 import RecallCore
+import RecallProcessTestSupport
 import RecallScreen
 import RecallStorage
 import Testing
@@ -659,10 +660,9 @@ struct MeetNotesTests {
         #expect(fixture.starts == [review.start])
         #expect(controller.incompleteReviews == [review.id])
         fixture.reports[0](true)
-        while !controller.incompleteReviews.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil("the review to be complete") {
+            controller.incompleteReviews.isEmpty
         }
-        #expect(controller.incompleteReviews.isEmpty)
         controller.suspend()
         #expect(fixture.withdrawn == 0)
     }
@@ -969,7 +969,7 @@ struct MeetNotesTests {
                 canAccess: { true }
             )
             model.refresh()
-            while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+            try await waitUntil("the notes to load") { !model.loading }
             let warns = silent && app == .meet && !microphoneOnly
             #expect(model.missesSound == warns)
             #expect(model.warnings.contains(MeetingNotesModel.silentNote) == warns)
@@ -1008,7 +1008,7 @@ struct MeetNotesTests {
                 canAccess: { true }
             )
             model.refresh()
-            while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+            try await waitUntil("the notes to load") { !model.loading }
             return model
         }
         try insert(.mic, 4, 6, "I will send the drawing.")

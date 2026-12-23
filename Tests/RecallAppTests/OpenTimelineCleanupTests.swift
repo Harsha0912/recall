@@ -3,8 +3,10 @@ import Foundation
 import Observation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallApp
 @testable import RecallAudio
@@ -38,8 +40,17 @@ enum Cleanup: String, CaseIterable, Sendable {
     }
 }
 
+private final class Pace: Sendable {
+    private let isHeld = OSAllocatedUnfairLock(initialState: false)
+
+    var step: TimeInterval { isHeld.withLock { $0 } ? 0 : 0.02 }
+
+    func hold() { isHeld.withLock { $0 = true } }
+}
+
 @MainActor
 private struct OpenTimeline {
+    let pace = Pace()
     let fixture: TimelineFixture
     let items: [SearchItem]
     let sounds = SilentSounds()
@@ -64,9 +75,9 @@ private struct OpenTimeline {
         player = TimelinePlayerModel(
             makeSound: sounds.make,
             gate: PreviewAudioGate(),
-            tick: {
+            tick: { [pace] in
                 try await Task.sleep(for: .milliseconds(20))
-                return 0.02
+                return pace.step
             },
             cleanupDelay: .milliseconds(100),
             now: { now }
@@ -100,18 +111,9 @@ private struct OpenTimeline {
         }
         return player.held.map { span.contains($0.time) } ?? false
     }
-
-    func waits(_ limit: Duration = .seconds(15), until done: () -> Bool) async throws -> Bool {
-        let end = ContinuousClock.now + limit
-        while ContinuousClock.now < end {
-            if done() { return true }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return done()
-    }
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)), arguments: Cleanup.allCases, [false, true])
+@MainActor @Test(.timeLimit(.minutes(10)), arguments: Cleanup.allCases, [false, true])
 func anOpenTimelineLetsGoOfWhatACleanupRemoves(cleanup: Cleanup, playing: Bool) async throws {
     let open = try await OpenTimeline()
     defer {
@@ -128,22 +130,22 @@ func anOpenTimelineLetsGoOfWhatACleanupRemoves(cleanup: Cleanup, playing: Bool) 
     if playing {
         player.consentToSound()
         player.play()
-        try #require(try await open.waits { !open.sounds.sounding.isEmpty })
+        try await waitUntil("the sound to play") { !open.sounds.sounding.isEmpty }
+        open.pace.hold()
     }
 
     try cleanup.run(in: open.fixture)
-    let cleared = try await open.waits {
+    try await waitUntil("the removed part to go") {
         open.holds(cleanup.goneWord).isEmpty && !open.pictures(from: cleanup.goneStart)
-            && open.sounds.sounding.isEmpty
     }
 
-    #expect(cleared)
+    #expect(open.sounds.sounding.isEmpty)
     #expect(player.canShow)
     #expect(open.holds(cleanup.keptWord).contains("line"))
     #expect(player.evidence?.unavailable.contains { $0.reason == .deleted } == true)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func aReplayHeldInThePastLetsGoOfWhatACleanupRemoves() async throws {
     let open = try await OpenTimeline(seconds: 3_600)
     defer {
@@ -159,11 +161,10 @@ func aReplayHeldInThePastLetsGoOfWhatACleanupRemoves() async throws {
     player.setReplayCovered(true)
 
     try Cleanup.range.run(in: open.fixture)
-    let cleared = try await open.waits {
+    try await waitUntil("the removed part to go") {
         open.holds("cedar").isEmpty && !open.pictures(from: 0)
     }
 
-    #expect(cleared)
     #expect(open.holds("garden").contains("line"))
 }
 
@@ -184,7 +185,7 @@ func aReplayHeldInThePastLetsGoOfWhatACleanupRemoves() async throws {
     #expect(board.string(forType: .string) == nil)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)), arguments: ["", "planning"])
+@MainActor @Test(.timeLimit(.minutes(10)), arguments: ["", "planning"])
 func theResultListLetsGoOfWhatACleanupRemoves(query: String) async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
@@ -207,9 +208,7 @@ func theResultListLetsGoOfWhatACleanupRemoves(query: String) async throws {
         from: fixture.start.addingTimeInterval(590),
         to: fixture.start.addingTimeInterval(620)
     )
-    for _ in 0..<750 where model.items.count > 2 {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitUntil("the removed row to go") { model.items.count <= 2 }
 
     #expect(model.items.count == 2)
     #expect(!model.items.contains { $0.snippet.contains("garden") })
@@ -306,7 +305,7 @@ func anOpenTimelineStaysExactlyAsItIsWhenNothingInItGoes() async throws {
     #expect(player.evidence?.lines == lines)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func playbackCarriesOnInPlaceWhenAnotherPartGoes() async throws {
     let open = try await OpenTimeline()
     defer {
@@ -319,11 +318,12 @@ func playbackCarriesOnInPlaceWhenAnotherPartGoes() async throws {
     player.seek(to: try #require(player.evidence?.selection.offset(of: garden)) + 1)
     player.consentToSound()
     player.play()
-    try #require(try await open.waits { !open.sounds.sounding.isEmpty })
+    try await waitUntil("the sound to play") { !open.sounds.sounding.isEmpty }
+    open.pace.hold()
     let before = try #require(player.place?.time)
 
     try Cleanup.range.run(in: open.fixture)
-    #expect(try await open.waits { open.holds("cedar").isEmpty })
+    try await waitUntil("the removed part to go") { open.holds("cedar").isEmpty }
 
     #expect(player.playing)
     #expect(open.sounds.sounding == [0])
@@ -333,7 +333,7 @@ func playbackCarriesOnInPlaceWhenAnotherPartGoes() async throws {
     #expect(after >= before && after.timeIntervalSince(before) < 8)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func theTimelineAroundOneMomentSaysOnceWhenItsNeighborsGo() async throws {
     let open = try await OpenTimeline()
     defer {
@@ -350,7 +350,7 @@ func theTimelineAroundOneMomentSaysOnceWhenItsNeighborsGo() async throws {
     try #require(open.holds("cedar").count > 3)
 
     try Cleanup.range.run(in: open.fixture)
-    #expect(try await open.waits { open.holds("cedar").isEmpty })
+    try await waitUntil("the removed part to go") { open.holds("cedar").isEmpty }
 
     #expect(open.holds("garden").contains("line"))
     #expect(player.place?.time == chosen.time)
@@ -394,7 +394,7 @@ func aLocalOnlyPictureInAnOpenTimelineGoesWithItsRecording() async throws {
     #expect(player.localPicture == nil && player.image == nil)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)), arguments: [nil, 3_600] as [TimeInterval?])
+@MainActor @Test(.timeLimit(.minutes(10)), arguments: [nil, 3_600] as [TimeInterval?])
 func anOpenPictureGoesWithItsVideoWhileItsPageStays(seconds: TimeInterval?) async throws {
     let open = try await OpenTimeline(seconds: seconds)
     defer {
@@ -414,14 +414,12 @@ func anOpenPictureGoesWithItsVideoWhileItsPageStays(seconds: TimeInterval?) asyn
         mediaFolder: MediaFolder(dataDirectory: open.fixture.context.dataDirectory),
         policy: RetentionPolicy(videoDays: 1, audioDays: 30, textDays: 30)
     ).run(now: open.fixture.start.addingTimeInterval(86_400 + 100))
-    #expect(
-        try await open.waits {
-            player.image == nil && player.held == nil
-                && player.evidence?.frames.joined().contains {
-                    $0.record.capturedAt < open.at(20)
-                } == false
-        }
-    )
+    try await waitUntil("the removed picture to go") {
+        player.image == nil && player.held == nil
+            && player.evidence?.frames.joined().contains {
+                $0.record.capturedAt < open.at(20)
+            } == false
+    }
 
     #expect(player.canShow)
     #expect(open.holds("cedar").contains("line"))

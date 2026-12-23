@@ -1,5 +1,6 @@
 import AppKit
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -47,12 +48,10 @@ struct AIAppsWindowTests {
             images: images,
             room: OnboardingWindow.contentHeight(in: visible)
         )
-        for _ in 0..<100 {
+        try await waitUntil("the window to be \(wanted) points high") {
             window.contentView?.layoutSubtreeIfNeeded()
-            if window.contentLayoutRect.height == wanted { break }
-            try await Task.sleep(for: .milliseconds(10))
+            return window.contentLayoutRect.height == wanted
         }
-        #expect(window.contentLayoutRect.height == wanted)
         #expect(window.frame.height <= visible.height)
         #expect(!window.isVisible)
     }

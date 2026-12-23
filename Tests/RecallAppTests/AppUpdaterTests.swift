@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -758,9 +759,7 @@ struct AppUpdaterTests {
             #expect(rig.installs == 0)
             instant += .seconds(1)
         }
-        for _ in 0..<200 where meetings.savingCallEnd {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil("the end of the call to be saved") { !meetings.savingCallEnd }
         updater.tick()
         #expect(updater.waitingFor == nil)
         #expect(rig.installs == 1)

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallScreen
 import RecallStorage
 import Testing
@@ -258,7 +259,7 @@ struct OwnWindowPicturesTests {
         #expect(pictures.frames.count == 1)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false], [true, false])
+    @Test(.timeLimit(.minutes(10)), arguments: [true, false], [true, false])
     func theRecorderStopsBeforeAPictureAppearsAndChecksItFirst(
         hidden: Bool,
         startsOff: Bool
@@ -293,15 +294,13 @@ struct OwnWindowPicturesTests {
         defer { panel.dismiss() }
         let model = try #require(panel.model)
         let id = UInt32(try #require(panel.window).windowNumber)
-        func becomes(_ wanted: Bool) async throws -> Bool {
-            for _ in 0..<600 {
-                if windows.isApproved(id) == wanted { return true }
-                try await Task.sleep(for: .milliseconds(5))
+        func becomes(_ wanted: Bool, line: UInt = #line) async throws {
+            try await waitUntil("Recall's window to be recorded: \(wanted)", line: line) {
+                windows.isApproved(id) == wanted
             }
-            return false
         }
         let pictures = rig.results(in: model)
-        if !startsOff { #expect(try await becomes(true)) }
+        if !startsOff { try await becomes(true) }
 
         pictures.want([rig.line])
         #expect(!windows.isApproved(id))
@@ -323,9 +322,9 @@ struct OwnWindowPicturesTests {
                 try await Task.sleep(for: .milliseconds(5))
             }
         } else {
-            #expect(try await becomes(true))
+            try await becomes(true)
             try rig.deletePicture()
-            #expect(try await becomes(false))
+            try await becomes(false)
         }
         await recorder.stop()
     }

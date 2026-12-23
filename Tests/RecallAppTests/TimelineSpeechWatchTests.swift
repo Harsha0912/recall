@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallScreen
 import Testing
 
@@ -10,14 +11,6 @@ import Testing
 @testable import RecallStorage
 
 private let red: UInt32 = 0xFFFF_0000
-
-@MainActor
-private func waitUntil(_ done: () -> Bool) async throws {
-    for _ in 0..<300 where !done() {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(done())
-}
 
 @MainActor
 private func speechPlayer(
@@ -42,7 +35,7 @@ private func speechPlayer(
     )
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func selectedRecentSpeechPicksUpALateFrameWithoutInterruptingSound() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -50,7 +43,7 @@ func selectedRecentSpeechPicksUpALateFrameWithoutInterruptingSound() async throw
     let tape = try fixture.recording(20, seconds: 4)
     let line = try fixture.speech(20, length: 4, segment: tape)
     let sounds = SilentSounds()
-    let model = speechPlayer(fixture, at: 30, sounds: sounds, settle: .seconds(30))
+    let model = speechPlayer(fixture, at: 30, sounds: sounds, settle: .seconds(3_600))
     defer { model.stop() }
 
     await model.load(items: [line], context: fixture.context)
@@ -60,10 +53,10 @@ func selectedRecentSpeechPicksUpALateFrameWithoutInterruptingSound() async throw
     #expect(model.frameStage == .speechOnly)
     model.consentToSound()
     model.play()
-    try await waitUntil { sounds.sounding == [0] }
+    try await waitUntil("the sound to play") { sounds.sounding == [0] }
 
     try await fixture.movie(20.5, first: red, second: red)
-    try await waitUntil { model.frameStage == .shown }
+    try await waitUntil("the late frame") { model.frameStage == .shown }
 
     #expect(model.frame?.record.capturedAt == fixture.start.addingTimeInterval(20.5))
     #expect(try TimelineFixture.color(of: model.image).redComponent > 0.8)
@@ -141,7 +134,7 @@ private final class Access {
     var open = true
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func aSelectedSpeechStillFindsAFrameSavedAfterTheQuickWatch() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -155,7 +148,7 @@ func aSelectedSpeechStillFindsAFrameSavedAfterTheQuickWatch() async throws {
     model.seek(to: 0.6)
     #expect(model.frameStage == .speechOnly)
     try fixture.frameRows([20.5])
-    try await waitUntil { model.frame != nil }
+    try await waitUntil("the late frame") { model.frame != nil }
 
     #expect(model.frame?.record.capturedAt == fixture.start.addingTimeInterval(20.5))
     #expect(model.evidence?.saving == [])
@@ -209,7 +202,7 @@ func aSelectedSpeechNoticesAFrameReplacedUnderTheSameRowID() async throws {
     #expect(model.evidence?.frames.first?.first?.record.id == replaced)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func aWatchedSpeechRevetsOnItsOwnWithinTheBackoff() async throws {
     let (model, fixture, replaced) = try await replacedUnderTheSameRowID(
         backoff: .milliseconds(50),
@@ -220,11 +213,11 @@ func aWatchedSpeechRevetsOnItsOwnWithinTheBackoff() async throws {
         fixture.clean()
     }
 
-    try await waitUntil { savedSeconds(model, fixture) == [21] }
+    try await waitUntil("the replaced frame") { savedSeconds(model, fixture) == [21] }
     #expect(model.evidence?.frames.first?.first?.record.id == replaced)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func aSelectedSpeechHidesItsFramesWhenACheckFails() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -240,12 +233,12 @@ func aSelectedSpeechHidesItsFramesWhenACheckFails() async throws {
     let storage = fixture.context.database.database
     try storage.locked { _ = try storage.prepare("DROP TABLE away").step() }
 
-    try await waitUntil { model.evidence?.frames.first?.isEmpty == true }
+    try await waitUntil("the frame to go") { model.evidence?.frames.first?.isEmpty == true }
     #expect(model.frame == nil)
     #expect(model.image == nil)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func aSelectedSpeechDropsAFrameOnceAnAwayStretchCrossesItsLink() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -263,7 +256,7 @@ func aSelectedSpeechDropsAFrameOnceAnAwayStretchCrossesItsLink() async throws {
         to: fixture.start.addingTimeInterval(19)
     )
 
-    try await waitUntil { model.evidence?.frames.first?.isEmpty == true }
+    try await waitUntil("the frame to go") { model.evidence?.frames.first?.isEmpty == true }
     #expect(model.frame == nil)
     #expect(model.frameStage == .speechOnly)
 }

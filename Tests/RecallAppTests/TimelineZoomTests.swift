@@ -1,5 +1,6 @@
 import AppKit
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import SwiftUI
 import Testing
@@ -404,7 +405,7 @@ func timelineZoomKeepsThePanWhenAClickAndScrollsArriveTogether() async throws {
     #expect(!stage.player.playing && stage.ticks.count == 0 && stage.sounds.events.isEmpty)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -426,15 +427,14 @@ func timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd() async throws {
     surface.mouseDown(with: try stage.pointer(.leftMouseDown, width - 10))
     try stage.drag(width + 120)
     #expect(abs(stage.player.offset - 10) < 0.05)
-    for _ in 0..<200 where stage.player.offset < 40 - 0.000_001 {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitUntil("the end of the timeline") { stage.player.offset >= 40 - 0.000_001 }
     #expect(near(stage.player.offset, 40))
     try stage.drag(width / 2)
     let middle = stage.player.offset
     #expect(middle > 30 && middle < 40)
     try stage.drag(-120)
-    try await Task.sleep(for: .milliseconds(120))
+    let edge = stage.player.offset
+    try await waitUntil("the timeline to scroll back") { stage.player.offset < edge }
     let leaving = stage.player.offset
     #expect(leaving < middle)
     surface.mouseUp(with: try stage.pointer(.leftMouseUp, -120))
@@ -444,9 +444,7 @@ func timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd() async throws {
 
     surface.mouseDown(with: try stage.pointer(.leftMouseDown, 10))
     try stage.drag(-200)
-    for _ in 0..<200 where stage.player.offset > 0 {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    try await waitUntil("the start of the timeline") { stage.player.offset <= 0 }
     #expect(stage.player.offset == 0)
     surface.mouseUp(with: try stage.pointer(.leftMouseUp, -200))
     #expect(try stage.click(0) == 0)

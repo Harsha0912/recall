@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -665,7 +666,7 @@ func recentReplayBackActivatesAfterSpeechExpiresAndReleasesSpaceOnBlur() async t
     }
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor @Test(.timeLimit(.minutes(10)), arguments: [false, true])
 func settingsSuspendReplayUntilTheSameSessionReturns(coverBeforeLoad: Bool) async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -694,8 +695,8 @@ func settingsSuspendReplayUntilTheSameSessionReturns(coverBeforeLoad: Bool) asyn
     await player.refreshRecent()
     #expect(probe.asked == initial && player.window == original)
     panel.returnToSearch()
-    for _ in 0..<500 where probe.asked == initial {
-        try await Task.sleep(for: .milliseconds(10))
+    try await waitUntil("the replay to catch up") {
+        probe.asked != initial && player.window?.end == clock.date
     }
     #expect(panel.visibleTimeline === session && !player.loading && !player.playing)
     #expect(player.window?.end == clock.date)

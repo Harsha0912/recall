@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -48,14 +49,6 @@ private final class MovableNow: @unchecked Sendable {
 @MainActor
 private final class Showing {
     var on = true
-}
-
-@MainActor
-private func waitUntil(_ done: @MainActor () async -> Bool) async throws {
-    for _ in 0..<500 {
-        if await done() { return }
-        try await Task.sleep(for: .milliseconds(10))
-    }
 }
 
 private let base = Date(timeIntervalSince1970: 1_800_000_000)
@@ -138,7 +131,7 @@ private func speech(
             await live.saveBuffered(capturedIn: $0, isWanted: $1)
         }
     )
-    try await waitUntil { await !source.asked.isEmpty }
+    try await waitUntil("the early save") { await !source.asked.isEmpty }
     try await Task.sleep(for: .milliseconds(50))
 
     let speechStart = fixture.start.addingTimeInterval(10)
@@ -188,7 +181,7 @@ private func speech(
             log.add($0, $1)
         }
     )
-    try await waitUntil { !log.ranges.isEmpty }
+    try await waitUntil("the early save") { !log.ranges.isEmpty }
     let isWanted = try #require(log.checks.first)
     #expect(await isWanted())
 
@@ -230,7 +223,7 @@ private func speech(
             now: { now }
         ) { log.add($0, $1) }
     )
-    try await waitUntil { !log.ranges.isEmpty }
+    try await waitUntil("the early save") { !log.ranges.isEmpty }
     let isWanted = try #require(log.checks.first)
     #expect(await isWanted())
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -51,17 +52,8 @@ private final class NotesStage {
         return (try #require(notes.window), try #require(notes.model))
     }
 
-    func wait(_ what: String, until done: () -> Bool) async throws {
-        for _ in 0..<4_800 {
-            if done() { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        Issue.record("Timed out waiting: \(what)")
-        throw CancellationError()
-    }
-
     func sheet(on window: NSWindow) async throws -> NSWindow {
-        try await wait("the question to appear") { window.attachedSheet != nil }
+        try await waitUntil("the question to appear") { window.attachedSheet != nil }
         return try #require(window.attachedSheet)
     }
 
@@ -117,7 +109,7 @@ struct MeetingNotesCloseTests {
         defer { stage.clean() }
         try stage.fixture.audio(2)
         let (window, model) = try stage.open()
-        try await stage.wait("the transcript to load") { !model.draft.sections.isEmpty }
+        try await waitUntil("the transcript to load") { !model.draft.sections.isEmpty }
         #expect(!model.hasUncopiedEdits)
         window.performClose(nil)
         #expect(window.attachedSheet == nil)
@@ -142,7 +134,7 @@ struct MeetingNotesCloseTests {
         #expect(window.isVisible)
         #expect(model.draft == typed)
         try stage.press(1)
-        try await stage.wait("the question to go") { window.attachedSheet == nil }
+        try await waitUntil("the question to go") { window.attachedSheet == nil }
         #expect(window.isVisible)
         #expect(model.draft == typed)
         #expect(stage.notes.window === window)
@@ -156,7 +148,7 @@ struct MeetingNotesCloseTests {
         #expect(try stage.key("w", .command, in: window))
         _ = try await stage.sheet(on: window)
         try stage.press(1)
-        try await stage.wait("the question to go") { window.attachedSheet == nil }
+        try await waitUntil("the question to go") { window.attachedSheet == nil }
         model.draft.title = ""
         #expect(try stage.key("w", .command, in: window))
         #expect(!window.isVisible)
@@ -172,7 +164,7 @@ struct MeetingNotesCloseTests {
         let (window, model) = try stage.open()
         model.draft.title = "Lantern review"
         let page = try #require(window.contentView)
-        try await stage.wait("the title to show") { field(page, "Lantern review") != nil }
+        try await waitUntil("the title to show") { field(page, "Lantern review") != nil }
         #expect(window.makeFirstResponder(field(page, "Lantern review")))
         let editor = try #require(window.firstResponder as? NSTextView)
         #expect(editor.selectedRange() == NSRange(location: 14, length: 0))
@@ -187,12 +179,12 @@ struct MeetingNotesCloseTests {
         defer { stage.clean() }
         let (window, model) = try stage.open()
         let page = try #require(window.contentView)
-        try await stage.wait("the notes to show") { notes(page) != nil }
+        try await waitUntil("the notes to show") { notes(page) != nil }
         let text = try #require(notes(page))
         #expect(window.makeFirstResponder(text))
         text.insertText("Order the ninety", replacementRange: text.selectedRange())
         try await Task.sleep(for: .milliseconds(100))
-        #expect(model.draft.notes == "Order the ninety")
+        try await waitUntil("the typed words") { model.draft.notes == "Order the ninety" }
         for (key, flags, left) in [
             ("a", NSEvent.ModifierFlags.command, "Order the ninety"), ("x", .command, ""),
             ("z", .command, "Order the ninety"), ("z", [.command, .shift], ""),
@@ -200,7 +192,7 @@ struct MeetingNotesCloseTests {
         ] {
             #expect(try stage.key(key, flags, in: window))
             try await Task.sleep(for: .milliseconds(100))
-            #expect(model.draft.notes == left)
+            try await waitUntil("the notes after \(key)") { model.draft.notes == left }
         }
     }
 
@@ -213,7 +205,7 @@ struct MeetingNotesCloseTests {
         window.performClose(nil)
         _ = try await stage.sheet(on: window)
         try stage.press(0)
-        try await stage.wait("the window to close") { stage.notes.window == nil }
+        try await waitUntil("the window to close") { stage.notes.window == nil }
         #expect(stage.board.string(forType: .string) == "Lantern review\nOrder the ninety")
         #expect(!window.isVisible)
         #expect(model.draft.notes.isEmpty)
@@ -231,7 +223,7 @@ struct MeetingNotesCloseTests {
         let press = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: true))
         press.flags = .maskCommand
         #expect(sheet.performKeyEquivalent(with: try #require(NSEvent(cgEvent: press))))
-        try await stage.wait("the window to close") { stage.notes.window == nil }
+        try await waitUntil("the window to close") { stage.notes.window == nil }
         #expect(stage.board.string(forType: .string) == "Something else")
         #expect(model.draft.notes.isEmpty)
     }
@@ -286,7 +278,7 @@ struct MeetingNotesCloseTests {
             sheet = try await stage.sheet(on: window)
         }
         stage.allowed = false
-        try await stage.wait("the draft to clear") { stage.notes.window == nil }
+        try await waitUntil("the draft to clear") { stage.notes.window == nil }
         #expect(model.draft.notes.isEmpty)
         #expect(window.contentView == nil)
         #expect(!window.isVisible)
@@ -303,7 +295,7 @@ struct MeetingNotesCloseTests {
         _ = try await stage.sheet(on: window)
         stage.allowed = false
         try stage.press(0)
-        try await stage.wait("the window to close") { stage.notes.window == nil }
+        try await waitUntil("the window to close") { stage.notes.window == nil }
         #expect(stage.board.string(forType: .string) == nil)
         #expect(stage.finished == 0)
         #expect(model.draft.notes.isEmpty)
@@ -341,14 +333,14 @@ struct MeetingNotesCloseTests {
         #expect(stage.notes.refusesToQuit())
         #expect(window.level == .floating)
         try stage.press(1)
-        try await stage.wait("the question to go") { window.attachedSheet == nil }
+        try await waitUntil("the question to go") { window.attachedSheet == nil }
         #expect(window.level == .normal)
         #expect(model.draft.notes == "Order the ninety")
         stage.notes.askBeforeDiscarding(.quitting) { stage.finished += 1 }
         _ = try await stage.sheet(on: window)
         #expect(stage.notes.refusesToQuit())
         try stage.press(0)
-        try await stage.wait("the notes to close") { stage.notes.window == nil }
+        try await waitUntil("the notes to close") { stage.notes.window == nil }
         try await Task.sleep(for: .milliseconds(200))
         #expect(stage.finished == 0)
         #expect(stage.board.string(forType: .string) == "Order the ninety")
@@ -368,13 +360,13 @@ struct MeetingNotesCloseTests {
         _ = try await stage.sheet(on: window)
         stage.notes.askBeforeDiscarding { stage.finished += 1 }
         try stage.press(1)
-        try await stage.wait("the question to go") { window.attachedSheet == nil }
+        try await waitUntil("the question to go") { window.attachedSheet == nil }
         #expect(stage.finished == 2)
         #expect(model.draft.notes == "Order the ninety")
         stage.notes.askBeforeDiscarding { stage.finished += 1 }
         _ = try await stage.sheet(on: window)
         try stage.press(2)
-        try await stage.wait("the quit to go on") { stage.finished == 3 }
+        try await waitUntil("the quit to go on") { stage.finished == 3 }
         #expect(stage.notes.window == nil)
     }
 }

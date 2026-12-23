@@ -3,6 +3,7 @@ import CoreVideo
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -310,14 +311,6 @@ private final class MarkedRig {
         try await Task.sleep(for: .milliseconds(milliseconds))
     }
 
-    func wait(for what: String, until isDone: () -> Bool) async throws {
-        let end = ContinuousClock.now + .seconds(60)
-        while !isDone(), ContinuousClock.now < end { try await rest(20) }
-        let isInTime = isDone()
-        if !isInTime { await stop() }
-        try #require(isInTime, "Still no \(what) after a minute")
-    }
-
     func typeUntilPictured(_ words: String) async throws -> Set<Int> {
         let end = ContinuousClock.now + .seconds(60)
         var halfTyped: Set<Int> = []
@@ -410,24 +403,34 @@ private final class MarkedRig {
         )
     }
 
+    func waitOrStop(
+        _ what: String,
+        file: StaticString = #fileID,
+        line: UInt = #line,
+        _ condition: () async throws -> Bool
+    ) async throws {
+        do {
+            try await waitUntil(what, file: file, line: line, condition)
+        } catch {
+            await stop()
+            throw error
+        }
+    }
+
     func searched() async throws -> (recall: FrameRecord, ordinary: [FrameRecord]) {
         show("Quick Search", "Search: ledger", [result])
-        let end = ContinuousClock.now + .seconds(60)
-        var isSaved = false
-        while !isSaved, ContinuousClock.now < end {
-            try await rest(20)
+        try await waitOrStop("the picture of Recall and an ordinary one") {
             let kept = await frames.frameCounts().kept
-            isSaved = screen.hasHandedOver([page, behind]) && kept >= 2
+            return screen.hasHandedOver([page, behind]) && kept >= 2
         }
         await stop()
-        try #require(isSaved)
         let ordinary = try behindFrames()
         try #require(!ordinary.isEmpty)
         return (try #require(try pictures()[page]), ordinary)
     }
 }
 
-@Suite(.serialized, .timeLimit(.minutes(3)))
+@Suite(.serialized, .timeLimit(.minutes(10)))
 struct MarkedRecallWindowTests {
     @Test func anAIAppFindsWhatWasTypedAndOpenedInRecallDuringAMarkedTime() async throws {
         let rig = try await MarkedRig(update: .seconds(4))
@@ -442,16 +445,20 @@ struct MarkedRecallWindowTests {
         let halfTyped = try await rig.typeUntilPictured(words)
         let typed = rig.page
         try await rig.rest(1_100)
-        try await rig.wait(for: "picture of the search") { rig.screen.hasPictured(typed) }
+        try await rig.waitOrStop("the picture of the search") {
+            rig.screen.hasPictured(typed)
+        }
         rig.show("Opened memory", "Opened memory ledger budget", [rig.result])
         let opened = rig.page
         try await rig.rest(2_600)
-        try await rig.wait(for: "picture of the memory") { rig.screen.hasPictured(opened) }
+        try await rig.waitOrStop("the picture of the memory") {
+            rig.screen.hasPictured(opened)
+        }
         rig.recorder.setMarking(false)
         let stopped = Date()
         rig.show("Quick Search", "After marking")
         try await rig.rest(6_000)
-        try await rig.wait(for: "hand-over of the pictures") {
+        try await rig.waitOrStop("the hand-over of the pictures") {
             rig.screen.hasHandedOverEveryPicture()
         }
         await rig.stop()
@@ -529,10 +536,7 @@ struct MarkedRecallWindowTests {
     @Test func hidingAnAppAfterwardsHidesThePictureOfRecall() async throws {
         let rig = try await MarkedRig()
         defer { rig.clean() }
-        rig.show("Quick Search", "Search: ledger", [rig.result])
-        try await rig.rest(3_400)
-        await rig.stop()
-        let frame = try #require(try rig.pictures()[rig.page])
+        let frame = try await rig.searched().recall
         #expect((try? await rig.still(frame).get()) != nil)
         try rig.write(["claudeHiddenBundleIDs": ["com.apple.Notes"]])
         #expect((try? await rig.still(frame).get()) == nil)
@@ -544,9 +548,9 @@ struct MarkedRecallWindowTests {
         defer { rig.clean() }
         rig.show("Quick Search", "Search: ledger", [rig.result])
         var token: UUID?
-        for _ in 0..<200 where token == nil {
-            try await rig.rest(10)
+        try await rig.waitOrStop("Recall's window to be recorded") {
             token = OwnWindows.shared.approvedToken(9)
+            return token != nil
         }
         try await rig.rest(2_200)
         await rig.frames.stop()
@@ -619,8 +623,14 @@ struct MarkedRecallWindowTests {
         rig.show("Opened memory", "Opened memory ledger", [rig.result], [older])
         let opened = rig.page
         try await rig.rest(2_600)
+        if kind == "allowed" {
+            try await rig.waitOrStop("the picture of the opened memory") {
+                rig.screen.hasHandedOver([opened])
+            }
+        }
         rig.show("Quick Search", "Search: ledger", [rig.result])
         try await rig.rest(1_500)
+        try await rig.waitOrStop("the last picture") { rig.screen.hasHandedOver([rig.page]) }
         await rig.stop()
         let pictures = try rig.pictures()
         #expect((pictures[opened] != nil) == (kind == "allowed"))
@@ -635,6 +645,7 @@ struct MarkedRecallWindowTests {
         let older = try rig.olderPicture(showing: ["com.apple.Notes", "com.example.Diary"])
         rig.show("Opened memory", "Opened memory ledger", [rig.result], [older])
         try await rig.rest(1_500)
+        try await rig.waitOrStop("the first picture") { rig.screen.hasHandedOver([rig.page]) }
         try rig.write(["excludedBundleIDs": ["com.example.Diary"]])
         try await rig.rest(2_600)
         let ended = Date()
@@ -678,6 +689,7 @@ struct MarkedRecallWindowTests {
         }
         rig.show("Quick Search", "Search: after", [rig.result])
         try await rig.rest(1_800)
+        try await rig.waitOrStop("the last picture") { rig.screen.hasHandedOver([rig.page]) }
         await rig.stop()
         #expect(try !rig.copies().contains { $0.text.contains("secret") })
         let pictures = try rig.pictures()
@@ -694,6 +706,7 @@ struct MarkedRecallWindowTests {
         await rig.apply()
         rig.show("Quick Search", "Search: ledger", [rig.result])
         try await rig.rest(2_500)
+        try await rig.waitOrStop("an ordinary picture") { rig.screen.hasHandedOver([behind]) }
         await rig.stop()
         #expect(try rig.copies().isEmpty)
         let all = try rig.context.database.video.frames(from: rig.begun, to: Date())

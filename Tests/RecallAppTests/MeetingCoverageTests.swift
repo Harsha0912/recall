@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -58,13 +59,6 @@ struct MeetingCoverageTests {
         func incomplete() throws -> Bool {
             controller.incompleteReviews.contains(try #require(controller.status.previous).id)
         }
-
-        func settles(_ expected: Bool) async throws -> Bool {
-            for _ in 0..<6000 where try incomplete() != expected {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            return try incomplete() == expected
-        }
     }
 
     private func inCall(_ fixture: Fixture) throws {
@@ -81,9 +75,9 @@ struct MeetingCoverageTests {
             #expect(fixture.events == ["finish"])
             #expect(try fixture.incomplete())
             fixture.reports[0](true)
-            #expect(try await fixture.settles(false))
+            try await waitUntil("the review to be complete") { try !fixture.incomplete() }
             fixture.reports[0](false)
-            #expect(try await fixture.settles(true))
+            try await waitUntil("the review to be incomplete") { try fixture.incomplete() }
         }
     }
 
@@ -152,7 +146,7 @@ struct MeetingCoverageTests {
         try inCall(fixture)
         try fixture.see(.none)
         fixture.reports[0](true)
-        #expect(try await fixture.settles(false))
+        try await waitUntil("the review to be complete") { try !fixture.incomplete() }
         fixture.controller.suspend()
         #expect(fixture.events == ["finish"])
         #expect(try !fixture.incomplete())
@@ -169,7 +163,7 @@ struct MeetingCoverageTests {
         #expect(fixture.events == ["wait"])
         #expect(try fixture.incomplete())
         fixture.reports[0](true)
-        #expect(try await fixture.settles(false))
+        try await waitUntil("the review to be complete") { try !fixture.incomplete() }
     }
 
     enum MicrophoneLoss: CaseIterable, Sendable {
@@ -192,7 +186,7 @@ struct MeetingCoverageTests {
         try fixture.see(.none)
         if loss == .afterTheEnd { lose(2, 4) }
         fixture.reports[0](true)
-        while fixture.controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the end of the call to be saved") { !fixture.controller.savingCallEnd }
         #expect(try fixture.incomplete() == (loss == .during || loss == .afterTheEnd))
         if loss == .afterTheReport { lose(2, 4) }
         #expect(try fixture.incomplete() == (loss != .before))
@@ -220,7 +214,7 @@ struct MeetingCoverageTests {
         #expect(try fixture.incomplete())
         if loss == .afterTheEnd { fixture.controller.audioLost(lost) }
         fixture.reports[0](true)
-        while fixture.controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the end of the call to be saved") { !fixture.controller.savingCallEnd }
         #expect(try fixture.incomplete() == (loss != .none))
     }
 
@@ -253,7 +247,7 @@ struct MeetingCoverageTests {
         #expect(try fixture.incomplete())
         if gap == .reportedLate { controller.microphoneMissed(range(4, 9)) }
         fixture.reports[0](true)
-        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         let lost = [.during, .openAtTheEnd, .reportedLate].contains(gap)
         #expect(try fixture.incomplete() == lost)
     }
@@ -285,7 +279,7 @@ struct MeetingCoverageTests {
             canAccess: { true }
         )
         model.refresh()
-        while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the notes to load") { !model.loading }
         let expected =
             (silent ? [MeetingNotesModel.silentNote] : [])
             + (incomplete ? [MeetingNotesModel.incompleteNote] : [])
@@ -312,9 +306,6 @@ struct MeetingCoverageTests {
             isIncomplete: { missing },
             canAccess: { true }
         )
-        func settled() async throws {
-            while model.loading { try await Task.sleep(for: .milliseconds(10)) }
-        }
         try fixture.context.database.transcripts.insert(
             TranscriptRecord(
                 stream: .system,
@@ -324,13 +315,13 @@ struct MeetingCoverageTests {
             )
         )
         model.refresh()
-        try await settled()
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(model.incomplete)
         #expect(model.draft.export.contains("Only part of the transcript was available."))
         #expect(model.contextText.hasSuffix(MeetingNotesModel.incompleteNote))
         missing = false
         model.checkCoverage()
-        try await settled()
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(!model.incomplete)
         #expect(!model.draft.export.contains("Only part of the transcript was available."))
         #expect(!model.contextText.contains(MeetingNotesModel.incompleteNote))

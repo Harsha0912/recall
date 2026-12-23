@@ -1,6 +1,7 @@
 import AppKit
 import CoreTransferable
 import RecallKit
+import RecallProcessTestSupport
 import RecallServer
 import RecallTestSupport
 import SwiftUI
@@ -134,10 +135,7 @@ struct OnboardingGuidanceTests {
             #expect(welcome.contains("asks before replacing it") == (command != nil))
             if command != nil {
                 try press("Connect", in: window)
-                for _ in 0..<80 where !text(in: window).contains("Setup couldn’t finish") {
-                    try await Task.sleep(for: .milliseconds(10))
-                    window.contentView?.layoutSubtreeIfNeeded()
-                }
+                try await wait(for: "Setup couldn’t finish", in: window)
                 let failed = text(in: window)
                 #expect(failed.contains("For a new entry only"))
                 #expect(failed.contains("Control-click and choose Copy"))
@@ -238,12 +236,15 @@ struct OnboardingGuidanceTests {
         )
     }
 
-    private func wait(for words: String, in window: NSWindow) async throws {
-        for _ in 0..<80 where !text(in: window).contains(words) {
-            try await Task.sleep(for: .milliseconds(10))
+    private func wait(
+        for words: String,
+        in window: NSWindow,
+        line: UInt = #line
+    ) async throws {
+        try await waitUntil("“\(words)” in the window", line: line) {
             window.contentView?.layoutSubtreeIfNeeded()
+            return text(in: window).contains(words)
         }
-        #expect(text(in: window).contains(words))
     }
 
     @Test func completionOpensTheGuideWithoutConnectingAClient() async throws {
@@ -263,7 +264,7 @@ struct OnboardingGuidanceTests {
         #expect(done.contains("compare its answer with a local result"))
         #expect(done.contains("Settings → Status"))
         try press(FirstSearchCheck.title, in: window)
-        for _ in 0..<40 where actions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the button to act") { !actions.isEmpty }
         #expect(actions == [.settings(.aiApps)])
         let settings = SettingsModel(
             login: LoginItem(service: FakeLoginItemService()),
@@ -340,7 +341,7 @@ struct OnboardingGuidanceTests {
             #expect(OnboardingAccess.line(for: permission).hasPrefix(permission.title))
         }
         try press("Review Permissions…", in: window)
-        for _ in 0..<40 where actions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the button to act") { !actions.isEmpty }
         #expect(actions == [.settings(.permissions)])
     }
 
@@ -431,13 +432,12 @@ struct OnboardingGuidanceTests {
             onDone: {}
         )
         let window = host(view)
-        for _ in 0..<500 where polls == 0 { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(polls > 0)
+        try await waitUntil("the first look at access") { polls > 0 }
         #expect(text(in: window).contains("Recall can’t record yet"))
         current = allAllowed
-        for _ in 0..<1000 where text(in: window).contains("Access needed") {
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil("the granted access to show") {
             window.contentView?.layoutSubtreeIfNeeded()
+            return !text(in: window).contains("Access needed")
         }
         #expect(text(in: window).contains("Recording requested"))
         #expect(!text(in: window).contains("Access needed"))
@@ -478,9 +478,7 @@ struct OnboardingGuidanceTests {
                 )
             )
             #expect(window.performKeyEquivalent(with: event))
-            for _ in 0..<40 where actions.isEmpty && dismissed == 0 {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            try await waitUntil("the key to act") { !actions.isEmpty || dismissed > 0 }
             #expect(actions == wanted)
             #expect(dismissed == (code == 53 ? 1 : 0))
         }

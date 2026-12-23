@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallScreen
 import RecallStorage
 import Testing
@@ -386,41 +387,34 @@ private final class ClosedRemote: RemoteSetupModel {
     defer { panel.dismiss() }
     let window = try #require(panel.window)
     let id = UInt32(window.windowNumber)
-    func becomes(_ wanted: Bool) async throws -> Bool {
-        for _ in 0..<400 {
-            if windows.isApproved(id) == wanted { return true }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        return false
-    }
     try await Task.sleep(for: .milliseconds(100))
     #expect(!windows.isApproved(id))
     scene.setMarking(true)
-    #expect(try await becomes(true))
+    try await waitUntil("the window to be recorded") { windows.isApproved(id) }
     panel.model?.settings?.section = .hiddenApps
     #expect(!windows.isApproved(id))
     try await Task.sleep(for: .milliseconds(100))
     #expect(!windows.isApproved(id))
     panel.model?.settings?.section = .general
-    #expect(try await becomes(true))
+    try await waitUntil("the window to be recorded") { windows.isApproved(id) }
     panel.model?.settings?.section = .diagnostics
     #expect(!windows.isApproved(id))
     control.ownWindowsMore = true
     scene.follow(control)
-    #expect(try await becomes(true))
+    try await waitUntil("the window to be recorded") { windows.isApproved(id) }
     control.ownWindowsMore = false
     scene.follow(control)
     #expect(!windows.isApproved(id))
     try await Task.sleep(for: .milliseconds(100))
     #expect(!windows.isApproved(id))
     panel.model?.settings?.section = .general
-    #expect(try await becomes(true))
+    try await waitUntil("the window to be recorded") { windows.isApproved(id) }
     focused = false
     scene.refresh()
     #expect(!windows.isApproved(id))
     focused = true
     scene.refresh()
-    #expect(try await becomes(true))
+    try await waitUntil("the window to be recorded") { windows.isApproved(id) }
     scene.setMarking(false)
     #expect(!windows.isApproved(id))
 }
@@ -459,14 +453,7 @@ private final class ClosedRemote: RemoteSetupModel {
         if let window = panel.window { ids.insert(UInt32(window.windowNumber)) }
         return ids.contains { windows.isApproved($0) }
     }
-    func begins() async throws -> Bool {
-        for _ in 0..<2_000 {
-            if isRecording() { return true }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        return false
-    }
-    #expect(try await begins())
+    try await waitUntil("the window to be recorded") { isRecording() }
     let title = "Settings: AI Apps on This Mac"
     for _ in 0..<4 {
         model.openRemote()
@@ -483,7 +470,7 @@ private final class ClosedRemote: RemoteSetupModel {
             try await Task.sleep(for: .milliseconds(3))
         }
         model.section = .aiApps
-        #expect(try await begins())
+        try await waitUntil("the window to be recorded") { isRecording() }
     }
     model.openRemote()
     model.closePage()

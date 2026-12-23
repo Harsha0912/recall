@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallScreen
 import RecallStorage
 import Testing
@@ -62,12 +63,6 @@ private func speech(_ offset: TimeInterval) -> SearchItem {
     )
 }
 
-private func waitForEntries(_ count: Int, in log: SaveLog) async throws {
-    for _ in 0..<500 where log.entries.count < count {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-}
-
 private let wholeHour: TimelineFrameSaves.Ranges = { _ in [at(0)...at(3_600)] }
 
 @Test func theNewestMomentReachesOnlyAsFarAsAFrameCanStillLinkToIt() {
@@ -117,7 +112,7 @@ private let wholeHour: TimelineFrameSaves.Ranges = { _ in [at(0)...at(3_600)] }
         isShowing: { true },
         save: { log.add($0, $1) }
     )
-    try await waitForEntries(1, in: log)
+    try await waitUntil("save 1") { log.entries.count >= 1 }
 
     let entry = try #require(log.entries.first)
     #expect(log.entries.count == 1)
@@ -169,14 +164,14 @@ private let wholeHour: TimelineFrameSaves.Ranges = { _ in [at(0)...at(3_600)] }
         isShowing: { showing },
         save: { log.add($0, $1) }
     )
-    try await waitForEntries(1, in: log)
+    try await waitUntil("save 1") { log.entries.count >= 1 }
     saves.timelineOpened(
         [screen(90)],
         ranges: wholeHour,
         isShowing: { showing },
         save: { log.add($0, $1) }
     )
-    try await waitForEntries(2, in: log)
+    try await waitUntil("save 2") { log.entries.count >= 2 }
 
     try #require(log.entries.count == 2)
     let first = log.entries[0].isWanted

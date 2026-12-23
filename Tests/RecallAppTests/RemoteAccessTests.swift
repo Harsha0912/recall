@@ -2,6 +2,7 @@ import AppKit
 import RecallKit
 import SwiftUI
 import Foundation
+import RecallProcessTestSupport
 @testable import RecallServer
 import Testing
 
@@ -129,10 +130,6 @@ extension RemoteAccessTests {
             )
             return access
         }
-        func waitFor(_ condition: () -> Bool) async throws {
-            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-            try #require(condition())
-        }
         func render(_ access: RemoteAccess, _ name: String) throws {
             guard let folder = ProcessInfo.processInfo.environment["RECALL_REMOTE_RENDER_DIR"]
             else { return }
@@ -163,14 +160,14 @@ extension RemoteAccessTests {
         keys.writable = true
         await first.checkRoute()?.value
         first.pair(images: true, full: false)
-        try await waitFor { route.attempts == 1 }
+        try await waitUntil("start 1 of the route") { route.attempts == 1 }
         let failed = first.server
         #expect(failed == nil)
         try render(first, "02-recovery")
         first.retry()
         let retrying = first.server
         #expect(retrying == nil)
-        try await waitFor { route.attempts == 2 }
+        try await waitUntil("start 2 of the route") { route.attempts == 2 }
         let ready = first.server
         #expect(ready == proposed)
         try render(first, "03-ready")
@@ -204,7 +201,7 @@ extension RemoteAccessTests {
         let saved = try #require(first.grant)
         route.held = true
         first.retry()
-        try await waitFor { route.stops == 2 }
+        try await waitUntil("stop 2 of the route") { route.stops == 2 }
         let closing = first.shutdown()
         route.held = false
         #expect(await closing.value)
@@ -212,7 +209,7 @@ extension RemoteAccessTests {
         #expect(route.attempts == 2)
         let previousReads = keys.reads
         let second = launch()
-        try await waitFor { route.attempts == 3 }
+        try await waitUntil("start 3 of the route") { route.attempts == 3 }
         #expect(second.grant == saved)
         #expect(second.server == proposed)
         #expect(keys.reads == previousReads)
@@ -235,7 +232,7 @@ extension RemoteAccessTests {
             #expect(code == 401)
         }
         #expect(second.server == nil)
-        try await waitFor { !second.stopping }
+        try await waitUntil("the route to stop") { !second.stopping }
         #expect(route.stops == 3)
         #expect(RemoteGrant.load(in: directory) == nil)
         try render(second, "07-stopped")
@@ -249,7 +246,7 @@ extension RemoteAccessTests {
         )
         try legacy.save(in: directory)
         let upgraded = launch()
-        try await waitFor { upgraded.ready }
+        try await waitUntil("the route to be ready") { upgraded.ready }
         let live = try #require(upgraded.endpoint)
         let existing = "Bearer " + token
         var setup = clientRequest(existing)
@@ -301,7 +298,7 @@ extension RemoteAccessTests {
         #expect(await upgraded.shutdown().value)
         keys.readable = false
         let restored = launch()
-        try await waitFor { restored.ready }
+        try await waitUntil("the route to be ready") { restored.ready }
         let endpoint = try #require(restored.endpoint)
         let version = board.changeCount
         restored.copyAuthorization(for: original.id)
@@ -325,7 +322,7 @@ extension RemoteAccessTests {
             let code = await clientStatus(header, at: endpoint)
             #expect(code == 401)
         }
-        try await waitFor { !restored.stopping }
+        try await waitUntil("the route to stop") { !restored.stopping }
         #expect(keys.values.isEmpty)
         #expect(RemoteGrant.load(in: directory) == nil)
     }
@@ -407,8 +404,7 @@ extension RemoteAccessTests {
         )
         await access.checkRoute()?.value
         access.pair(images: false, full: false)
-        for _ in 0..<500 where !access.ready { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(access.ready)
+        try await waitUntil("the route to be ready") { access.ready }
         access.copyAuthorization(for: try #require(access.grant?.pairing.id))
         let header = try #require(board.string(forType: .string))
         let endpoint = try #require(access.endpoint)
@@ -463,7 +459,7 @@ extension RemoteAccessTests {
         let last = try SetupPanel(access, frame: "page-ready")
         try #require(last.press("Stop and Revoke"))
         #expect(await clientStatus(header, at: endpoint) == 401)
-        for _ in 0..<500 where access.stopping { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the route to stop") { !access.stopping }
         #expect(RemoteGrant.load(in: directory) == nil && keys.values.isEmpty)
         last.controller.dismiss()
     }

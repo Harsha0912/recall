@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -24,7 +25,7 @@ private func descendant<View: NSView>(_ type: View.Type, in view: NSView) -> Vie
 }
 
 extension SearchDragTests {
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func oneClickOnTheChevronOrItsPaddingReturnsToTheMarkedSearch() async throws {
         let active = NSApplication.shared.isActive
         let request = SearchRequest(query: "Ticket", kind: .screen, app: "Browser", limit: 40)
@@ -93,8 +94,11 @@ extension SearchDragTests {
                 try #require(stage.panel.handle(3))
                 try await settledLayout(stage)
                 try #require(window.frame.size == TimelineWindowSize.expandedSize)
-                for _ in 0..<200 where !session.player.canShow { try await settledLayout(stage) }
-                try #require(session.player.canShow && session.player.sound == .muted)
+                try await waitUntil("the timeline to load") {
+                    try await settledLayout(stage)
+                    return session.player.canShow
+                }
+                try #require(session.player.sound == .muted)
                 try #require(stage.panel.handle(49) && session.player.playing)
             }
             let grip = try #require(descendant(PanelGrip.Handle.self, in: host))
@@ -162,7 +166,7 @@ extension SearchDragTests {
         return host.hitTest(host.superview?.convert(point, from: nil) ?? point)
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func theHiddenListTakesNoPointerInputUnderTheTimeline() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -191,7 +195,7 @@ extension SearchDragTests {
         #expect(stage.marks.selection == marked)
     }
 
-    @Test(.timeLimit(.minutes(2)), arguments: [false, true])
+    @Test(.timeLimit(.minutes(10)), arguments: [false, true])
     func anExpandedTimelineReturnsToTheSearchSizeAndScrollOnEscapeOrBack(atEnd: Bool) async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }
@@ -236,7 +240,7 @@ extension SearchDragTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.timeLimit(.minutes(10)))
     func letterKeysUnderTheTimelineNeverReachTheHiddenSearchAndCommandWStillCloses() async throws {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }

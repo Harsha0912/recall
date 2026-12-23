@@ -1,4 +1,5 @@
 import AppKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -33,15 +34,15 @@ struct SettingsFocusTests {
 
     private func settles(
         _ panel: SearchPanelController,
+        _ what: String,
+        line: UInt = #line,
         _ wanted: (NSResponder?) -> Bool
-    ) async throws -> Bool {
+    ) async throws {
         var steady = 0
-        for _ in 0..<200 {
+        try await waitUntil(what, line: line) {
             steady = wanted(panel.window?.firstResponder) ? steady + 1 : 0
-            if steady == 25 { return true }
-            try await Task.sleep(for: .milliseconds(20))
+            return steady == 50
         }
-        return false
     }
 
     private func isField(_ responder: NSResponder?) -> Bool {
@@ -61,20 +62,23 @@ struct SettingsFocusTests {
             if fromSearch {
                 panel.show(search: fixture.search, state: state) { _ in true }
                 panel.keepOpen.on = true
-                #expect(try await settles(panel, isField), "search")
+                try await settles(panel, "the search field to have the keyboard, search", isField)
             }
             let model = settings()
             panel.show(search: fixture.search, state: state, settings: model) { _ in true }
             panel.keepOpen.on = true
-            #expect(
-                try await settles(panel) { $0 is NSTableView },
-                "from search \(fromSearch): \(String(describing: panel.window?.firstResponder))"
-            )
+            try await settles(panel, "the list to have the keyboard, from search \(fromSearch)") {
+                $0 is NSTableView
+            }
             model.focusSearch()
-            #expect(try await settles(panel, isField), "Command-F")
+            try await settles(panel, "the search field to have the keyboard, Command-F", isField)
             model.query = "mic"
             model.query = ""
-            #expect(try await settles(panel, isField), "clearing the search")
+            try await settles(
+                panel,
+                "the search field to have the keyboard, clearing the search",
+                isField
+            )
         }
     }
 
@@ -95,20 +99,19 @@ struct SettingsFocusTests {
         panel.show(search: nil, state: MenuState(), settings: model) { _ in false }
         panel.keepOpen.on = true
         defer { panel.dismiss() }
-        #expect(try await settles(panel) { $0 is NSTableView })
+        try await settles(panel, "the list to have the keyboard") { $0 is NSTableView }
         model.query = "hotkey"
         model.openMatch()
         #expect(model.section == .shortcuts)
         model.focusSearch()
-        #expect(try await settles(panel, isField))
+        try await settles(panel, "the search field to have the keyboard", isField)
         let window = try #require(panel.window)
         let field = try #require((window.firstResponder as? NSTextView)?.delegate as? NSTextField)
         shortcut.startListening()
-        let left = try await settles(panel) { !isField($0) }
-        #expect(left)
+        try await settles(panel, "the search field to lose the keyboard") { !isField($0) }
         #expect(shortcut.listening && !model.isTyping)
         #expect(window.makeFirstResponder(field))
-        #expect(try await settles(panel, isField))
+        try await settles(panel, "the search field to have the keyboard", isField)
         #expect(!shortcut.listening && model.isTyping)
     }
 
@@ -136,7 +139,7 @@ struct SettingsFocusTests {
         panel.show(search: nil, state: MenuState(), settings: model) { _ in false }
         panel.keepOpen.on = true
         defer { panel.dismiss() }
-        #expect(try await settles(panel) { $0 is NSTableView })
+        try await settles(panel, "the list to have the keyboard") { $0 is NSTableView }
         let content = try #require(panel.window?.contentView)
         let list = try #require(
             scrollers(in: content).first { $0.documentView is NSTableView }
@@ -167,19 +170,27 @@ struct SettingsFocusTests {
             panel.show(search: nil, state: MenuState(), settings: model) { _ in false }
             panel.keepOpen.on = true
             defer { panel.dismiss() }
-            #expect(try await settles(panel) { $0 is NSTableView })
+            try await settles(panel, "the list to have the keyboard") { $0 is NSTableView }
             if onPage {
                 model.openRemote()
-                #expect(try await settles(panel) { !($0 is NSTableView) })
+                try await settles(panel, "the list to lose the keyboard") { !($0 is NSTableView) }
             }
             let before = panel.window
             model.focusSearch()
-            #expect(try await settles(panel, isField), "on the page: \(onPage)")
+            try await settles(
+                panel,
+                "the search field to have the keyboard, on the page: \(onPage)",
+                isField
+            )
             model.query = "open at login"
             #expect(panel.handle(36))
             #expect(model.section == .general && model.page == nil)
             #expect((panel.window !== before) == onPage)
-            #expect(try await settles(panel, isField), "from the page: \(onPage)")
+            try await settles(
+                panel,
+                "the search field to have the keyboard, from the page: \(onPage)",
+                isField
+            )
             #expect(model.isTyping && model.query == "open at login")
         }
     }
@@ -215,7 +226,7 @@ struct SettingsFocusTests {
             #expect(model.matches.first == item)
             model.openMatch()
             var steady = 0
-            for _ in 0..<100 where steady < 10 {
+            try await waitUntil("\(item.title) to be in view") {
                 window.contentView?.layoutSubtreeIfNeeded()
                 if let anchor = anchor(in: window.contentView), anchor.mark == model.mark,
                     anchor.mark?.isInView == true,
@@ -225,9 +236,8 @@ struct SettingsFocusTests {
                     let seen = scroll.documentVisibleRect.insetBy(dx: -1, dy: -1)
                     steady = seen.contains(place) && place.height > 10 ? steady + 1 : 0
                 }
-                try await Task.sleep(for: .milliseconds(20))
+                return steady == 20
             }
-            #expect(steady == 10, "\(item.title) is out of view")
         }
     }
 
@@ -241,15 +251,20 @@ struct SettingsFocusTests {
         let window = try #require(panel.window)
         window.setContentSize(NSSize(width: 720, height: 490))
         var spare: CGFloat = -1_000
-        for _ in 0..<100 {
+        func measure() -> Bool {
             window.contentView?.layoutSubtreeIfNeeded()
-            if let list = scrollers(in: window.contentView)
-                .first(where: { $0.documentView is NSTableView }),
+            guard
+                let list = scrollers(in: window.contentView)
+                    .first(where: { $0.documentView is NSTableView }),
                 let table = list.documentView as? NSTableView,
                 table.numberOfRows >= SettingsSection.allCases.count
-            {
-                spare = list.contentView.bounds.height - table.frame.height
-            }
+            else { return false }
+            spare = list.contentView.bounds.height - table.frame.height
+            return true
+        }
+        try await waitUntil("every section to be in the list") { measure() }
+        for _ in 0..<100 {
+            _ = measure()
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(spare >= 0, "The list is \(-spare) points too tall")

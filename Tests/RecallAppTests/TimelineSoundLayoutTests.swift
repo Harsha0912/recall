@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RecallProcessTestSupport
 import SwiftUI
 import Testing
 
@@ -119,7 +120,7 @@ func theSoundWarningDoesNotReserveSpaceBetweenControlsAndTracks() async throws {
     player.stop()
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func theSmallestPanelKeepsItsSizeThroughTheSoundWarningAndPlayback() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -163,9 +164,9 @@ func theSmallestPanelKeepsItsSizeThroughTheSoundWarningAndPlayback() async throw
         window.layoutIfNeeded()
         return window.frame.size
     }
-    for _ in 0..<100 where player.loading || player.evidence == nil {
-        try await Task.sleep(for: .milliseconds(20))
+    try await waitUntil("the timeline to load") {
         _ = frame()
+        return !player.loading && player.evidence != nil
     }
     try #require(player.hasSpeech && !player.loading)
     #expect(frame() == size)

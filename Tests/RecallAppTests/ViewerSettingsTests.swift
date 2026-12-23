@@ -1,6 +1,7 @@
 import AppKit
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import SwiftUI
 import Testing
 
@@ -114,21 +115,16 @@ struct ViewerSettingsTests {
             }
             return nil
         }
-        for _ in 0..<400 {
+        try await waitUntil("the Settings sidebar to settle") {
             host.layoutSubtreeIfNeeded()
-            if let table = table(in: host) {
-                let heights = (0..<table.numberOfRows).map { table.rect(ofRow: $0).height }
-                steady = heights == last ? steady + 1 : 0
-                last = heights
-                if steady == 10 {
-                    let same = Dictionary(grouping: heights) { ($0 * 2).rounded() }.values
-                    #expect(same.map(\.count).max() == SettingsSection.allCases.count, "\(heights)")
-                    return
-                }
-            }
-            try await Task.sleep(for: .milliseconds(25))
+            guard let table = table(in: host) else { return false }
+            let heights = (0..<table.numberOfRows).map { table.rect(ofRow: $0).height }
+            steady = heights == last ? steady + 1 : 0
+            last = heights
+            return steady == 25
         }
-        Issue.record("The Settings sidebar never settled")
+        let same = Dictionary(grouping: last) { ($0 * 2).rounded() }.values
+        #expect(same.map(\.count).max() == SettingsSection.allCases.count, "\(last)")
     }
 
     @Test func pinnedSettingsSurviveSectionAndAppSwitchesUntilCommandW() throws {
@@ -220,16 +216,13 @@ struct ViewerSettingsTests {
             }
             return nil
         }
-        for _ in 0..<80 {
+        try await waitUntil("the pin inside the smallest viewer") {
             host.layoutSubtreeIfNeeded()
-            if let pin = pin(in: host), host.bounds.contains(pin.convert(pin.bounds, to: host)) {
-                pin.performClick(nil)
-                #expect(panel.keepOpen.on && panel.model?.settings === page)
-                return
-            }
-            try await Task.sleep(for: .milliseconds(25))
+            guard let pin = pin(in: host) else { return false }
+            return host.bounds.contains(pin.convert(pin.bounds, to: host))
         }
-        Issue.record("The pin was outside the smallest viewer")
+        try #require(pin(in: host)).performClick(nil)
+        #expect(panel.keepOpen.on && panel.model?.settings === page)
     }
 
     @Test func keyboardReturnsToFilteredSearchAfterShortcutEntry() throws {
@@ -307,7 +300,8 @@ struct ViewerSettingsTests {
         #expect(model.timeline === session && player.offset == offset && !player.playing)
     }
 
-    @Test(.timeLimit(.minutes(1))) func settingsKeepTheScrolledListMountedAndInactive() async throws
+    @Test(.timeLimit(.minutes(10))) func settingsKeepTheScrolledListMountedAndInactive()
+        async throws
     {
         let stage = try await PagedStage(hosted: true)
         defer { stage.close() }

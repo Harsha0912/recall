@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -129,43 +130,36 @@ private final class LinkDouble: FunnelLifetime {
     }
 }
 
-@MainActor
-private func eventuallyFunnel(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<400 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return condition()
-}
-
 @MainActor @Test
-func funnelWaitsForTheOwnerAndRecoversAfterDisconnect() async {
+func funnelWaitsForTheOwnerAndRecoversAfterDisconnect() async throws {
     let fixture = LinkDouble()
     fixture.record.withLock { $0.conflict = true }
     let link = RemoteFunnel(driver: fixture.driver())
     var messages: [String] = []
     link.start(port: 55001) { messages.append($0) }
-    #expect(await eventuallyFunnel { messages.contains(FunnelProblem.occupied.message) })
+    try await waitUntil("the busy address to be reported") {
+        messages.contains(FunnelProblem.occupied.message)
+    }
     #expect(link.host == nil && !fixture.running)
     #expect(fixture.record.withLock { $0.opened } == 0)
     fixture.record.withLock { $0.conflict = false }
-    #expect(await eventuallyFunnel { link.host != nil })
+    try await waitUntil("the address") { link.host != nil }
     #expect(messages.last == "https://desk.example.ts.net:8443/mcp")
     fixture.close()
-    #expect(
-        await eventuallyFunnel { fixture.record.withLock { $0.opened } == 2 && link.host != nil }
-    )
+    try await waitUntil("the second address") {
+        fixture.record.withLock { $0.opened } == 2 && link.host != nil
+    }
     #expect(await link.stop())
     #expect(link.host == nil && !fixture.running)
     #expect(fixture.record.withLock { $0.closed } == 2)
 }
 
 @MainActor @Test
-func funnelHoldsTheTargetUntilRemovalIsConfirmed() async {
+func funnelHoldsTheTargetUntilRemovalIsConfirmed() async throws {
     let fixture = LinkDouble()
     let link = RemoteFunnel(driver: fixture.driver())
     link.start(port: 55001) { _ in }
-    #expect(await eventuallyFunnel { link.host != nil })
+    try await waitUntil("the address") { link.host != nil }
     fixture.record.withLock { $0.unavailable = true }
     #expect(await !link.stop())
     #expect(link.host == nil && !fixture.running)
@@ -176,63 +170,67 @@ func funnelHoldsTheTargetUntilRemovalIsConfirmed() async {
 }
 
 @MainActor @Test
-func funnelRejectsChangedOwnershipAndClearsThePublishedHost() async {
+func funnelRejectsChangedOwnershipAndClearsThePublishedHost() async throws {
     let fixture = LinkDouble()
     let link = RemoteFunnel(driver: fixture.driver())
     var alerted = false
     link.start(port: 55001) { text in
         if text == FunnelProblem.changed.message && link.host == nil { alerted = true }
     }
-    #expect(await eventuallyFunnel { link.host != nil })
+    try await waitUntil("the address") { link.host != nil }
     fixture.record.withLock { $0.drift = true }
-    #expect(await eventuallyFunnel { alerted })
+    try await waitUntil("the changed owner to be reported") { alerted }
     #expect(await link.stop())
     #expect(!fixture.running && link.host == nil)
 }
 
 @MainActor @Test
-func funnelStopDuringPreflightDoesNotPublish() async {
+func funnelStopDuringPreflightDoesNotPublish() async throws {
     let fixture = LinkDouble()
     let entered = OSAllocatedUnfairLock(initialState: false)
     var driver = fixture.driver()
     driver.status = {
         entered.withLock { $0 = true }
-        do { try await Task.sleep(for: .seconds(3)) } catch {}
+        do { try await Task.sleep(for: .seconds(longestWait)) } catch {}
         return Data(connected.utf8)
     }
     let link = RemoteFunnel(driver: driver)
     link.start(port: 55001) { _ in Issue.record("Unexpected link status") }
-    #expect(await eventuallyFunnel { entered.withLock { $0 } })
+    try await waitUntil("the first check to begin") { entered.withLock { $0 } }
     #expect(await link.stop())
     #expect(fixture.record.withLock { $0.opened } == 0)
     #expect(link.host == nil)
 }
 
 @MainActor @Test
-func funnelDoesNotPublishAtADifferentAddressOnRelaunchOrWhileRunning() async {
+func funnelDoesNotPublishAtADifferentAddressOnRelaunchOrWhileRunning() async throws {
     let fixture = LinkDouble()
     let link = RemoteFunnel(expectedHost: "desk.example.ts.net", driver: fixture.driver())
     var messages: [String] = []
     fixture.record.withLock { $0.rename = true }
     link.start(port: 55001) { messages.append($0) }
-    #expect(await eventuallyFunnel { messages.contains(FunnelProblem.differentHost.message) })
+    try await waitUntil("the other address to be reported") {
+        messages.contains(FunnelProblem.differentHost.message)
+    }
     #expect(fixture.record.withLock { $0.opened == 0 })
     #expect(link.host == nil)
     fixture.record.withLock { $0.rename = false }
-    #expect(await eventuallyFunnel { link.host == "desk.example.ts.net" })
+    try await waitUntil("the address") { link.host == "desk.example.ts.net" }
     messages.removeAll()
     fixture.record.withLock { $0.rename = true }
-    #expect(await eventuallyFunnel { messages.contains(FunnelProblem.differentHost.message) })
+    try await waitUntil("the other address to be reported") {
+        messages.contains(FunnelProblem.differentHost.message)
+    }
     #expect(link.host == nil && !fixture.running)
     #expect(await link.stop())
 }
 
 @MainActor @Test
-func unrelatedReplacementDoesNotKeepTheRevokedTargetReserved() async {
+func unrelatedReplacementDoesNotKeepTheRevokedTargetReserved() async throws {
     let fixture = LinkDouble()
     let link = RemoteFunnel(driver: fixture.driver())
     link.start(port: 55001) { _ in }
-    #expect(await eventuallyFunnel { link.host != nil })
+    try await waitUntil("the address") { link.host != nil }
     fixture.record.withLock { $0.replaced = true }
     #expect(await link.stop())
     #expect(link.host == nil && !fixture.running)
@@ -240,11 +238,11 @@ func unrelatedReplacementDoesNotKeepTheRevokedTargetReserved() async {
 }
 
 @MainActor @Test
-func staleMappingKeepsALocalReservationUntilItClears() async {
+func staleMappingKeepsALocalReservationUntilItClears() async throws {
     let fixture = LinkDouble()
     let link = RemoteFunnel(driver: fixture.driver())
     link.start(port: 55001) { _ in }
-    #expect(await eventuallyFunnel { link.host != nil })
+    try await waitUntil("the address") { link.host != nil }
     fixture.record.withLock { $0.conflict = true }
     #expect(await !link.stop())
     #expect(link.host == nil && !fixture.running)

@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -13,16 +14,14 @@ private final class Flag: @unchecked Sendable {
 }
 
 @MainActor
-@Test func aRunLoopCallIsMadeByTheRunLoopAndNotInsideTheCaller() {
+@Test func aRunLoopCallIsMadeByTheRunLoopAndNotInsideTheCaller() throws {
     let called = Flag()
 
     RunLoopCall.soon { called.mark() }
     #expect(!called.isSet)
 
-    let deadline = Date().addingTimeInterval(5)
-    while !called.isSet, Date() < deadline {
+    try waitOnThisThread("the run loop to make the call") {
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        return called.isSet
     }
-
-    #expect(called.isSet)
 }

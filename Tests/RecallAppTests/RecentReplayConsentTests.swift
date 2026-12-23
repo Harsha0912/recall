@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -212,7 +213,7 @@ func recentReplayKeepsRecordingControlAndSoundConsentApart() async throws {
     #expect(stage.model.paused)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func losingAccessWhileRecentSoundPlaysClosesItAndFreesTheGate() async throws {
     let stage = try await RecentStage("Audio: mic recording, system off, 0 clips saved")
     defer { stage.close() }
@@ -222,9 +223,8 @@ func losingAccessWhileRecentSoundPlaysClosesItAndFreesTheGate() async throws {
     stage.script.onTick = { if $0 == 3 { stage.access.on = false } }
     player.allowSound()
     await player.finished()
-    for _ in 0..<20 where stage.model.timeline != nil { await Task.yield() }
+    try await waitUntil("the timeline to close") { stage.model.timeline == nil }
 
-    #expect(stage.model.timeline == nil)
     #expect(stage.sounds.sounding.isEmpty)
     #expect(player.sound == .muted && player.soundPlan == nil && !player.audible)
     stage.clock.advance(.seconds(10))

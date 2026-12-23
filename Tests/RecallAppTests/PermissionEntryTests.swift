@@ -1,5 +1,6 @@
 import AppKit
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -231,19 +232,22 @@ private func guide(
 }
 
 @MainActor
-@Test func endingSetupWhileClearingStopsTheResetAndOpensNothing() async {
+@Test func endingSetupWhileClearingStopsTheResetAndOpensNothing() async throws {
     let calls = Calls()
     let step = OSAllocatedUnfairLock(initialState: 0)
     let guide = guide(.cleared, calls: calls)
     guide.clearOldEntry = { _, isStillWanted in
         step.withLock { $0 = 1 }
-        let end = Date() + 5
-        while step.withLock({ $0 }) < 2, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
+        do {
+            try waitOnThisThread("setup to end") { step.withLock { $0 } >= 2 }
+        } catch {
+            Issue.record(error)
+        }
         calls.add(isStillWanted() ? "reset" : "stopped")
         return .cleared
     }
     let begun = Task { await guide.begin(.accessibility) }
-    while step.withLock({ $0 }) < 1 { await Task.yield() }
+    try await waitUntil("the clearing to begin") { step.withLock { $0 } >= 1 }
     guide.close()
     await guide.begin(.accessibility)
     step.withLock { $0 = 2 }

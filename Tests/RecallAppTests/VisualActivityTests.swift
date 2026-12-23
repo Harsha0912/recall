@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -50,14 +51,6 @@ private final class BusyListener: VisualListening, @unchecked Sendable {
     func stop() {}
 }
 
-private func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<200 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
-}
-
 private let fetch = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#.utf8)
 
 private func imageReply(_ attempt: UUID) throws -> Data {
@@ -105,7 +98,7 @@ private func session(
     #expect(!activity.isBusy)
 
     let answer = Task { await peer.handle(fetch) }
-    #expect(await eventually { held.hasEntered })
+    try await waitUntil("the request to begin") { held.hasEntered }
     #expect(activity.isBusy)
 
     held.open()
@@ -153,15 +146,15 @@ private func session(
     #expect(!activity.isBusy)
 }
 
-@Test func aCancelledRelayRequestStopsCounting() async {
+@Test func aCancelledRelayRequestStopsCounting() async throws {
     let activity = RequestActivity()
     let peer = session(activity: activity) { _ in
-        try? await Task.sleep(for: .seconds(30))
+        try? await Task.sleep(for: .seconds(longestWait))
         return nil
     }
 
     let answer = Task { await peer.handle(fetch) }
-    #expect(await eventually { activity.isBusy })
+    try await waitUntil("the request to begin") { activity.isBusy }
     answer.cancel()
 
     #expect(await answer.value == nil)

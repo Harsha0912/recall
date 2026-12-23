@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -158,8 +159,7 @@ private func openPanel(_ fixture: PanelSearchFixture?) throws -> (
     #expect(gate())
     allowed.on = false
     #expect(!gate())
-    for _ in 0..<20 where model.timeline != nil { await Task.yield() }
-    #expect(model.timeline == nil)
+    try await waitUntil("the timeline to close") { model.timeline == nil }
     #expect(!gate())
 }
 
@@ -389,13 +389,6 @@ private final class SaveCount: @unchecked Sendable {
     var entries: [[ClosedRange<Date>]] { lock.withLock { saved } }
 
     func add(_ ranges: [ClosedRange<Date>]) { lock.withLock { saved.append(ranges) } }
-
-    func wait(for count: Int) async throws {
-        for _ in 0..<500 where entries.count < count {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(entries.count >= count)
-    }
 }
 
 @MainActor @Test func aClosedTimelinesSaveClosuresGoAwayWithItsRequest() async throws {
@@ -415,15 +408,14 @@ private final class SaveCount: @unchecked Sendable {
             }
         )
     }
-    try await count.wait(for: 1)
+    try await waitUntil("save 1") { count.entries.count >= 1 }
     request?(at(30)...at(31))
-    try await count.wait(for: 2)
+    try await waitUntil("save 2") { count.entries.count >= 2 }
     try await Task.sleep(for: .milliseconds(50))
     #expect(held != nil)
 
     request = nil
-    for _ in 0..<100 where held != nil { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(held == nil)
+    try await waitUntil("the closures to go") { held == nil }
 
     let later = frames.timelineOpened(
         [],
@@ -431,9 +423,9 @@ private final class SaveCount: @unchecked Sendable {
         isShowing: { true },
         save: { ranges, _ in count.add(ranges) }
     )
-    try await count.wait(for: 3)
+    try await waitUntil("save 3") { count.entries.count >= 3 }
     later(at(130)...at(131))
-    try await count.wait(for: 4)
+    try await waitUntil("save 4") { count.entries.count >= 4 }
     #expect(count.entries.suffix(2) == [[at(100)...at(130)], [at(130)...at(131)]])
 }
 
@@ -454,7 +446,7 @@ private final class SaveCount: @unchecked Sendable {
     )
     earlier(at(0)...at(5))
     later(at(10)...at(15))
-    try await count.wait(for: 1)
+    try await waitUntil("save 1") { count.entries.count >= 1 }
     try await Task.sleep(for: .milliseconds(50))
     #expect(count.entries == [[at(10)...at(15)]])
 }
@@ -476,7 +468,7 @@ private final class CutLog: @unchecked Sendable {
     RecentSpeechCut.request(at: at(5), isShowing: { showing.on }) { cutoff, isWanted in
         log.add(cutoff, isWanted)
     }
-    for _ in 0..<50 where log.entries.isEmpty { await Task.yield() }
+    try await waitUntil("the speech cut") { !log.entries.isEmpty }
     let entry = try #require(log.entries.first)
     #expect(log.entries.count == 1)
     #expect(entry.0 == at(5))

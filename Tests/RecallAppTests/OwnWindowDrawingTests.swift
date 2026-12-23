@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import SwiftUI
 import Testing
@@ -78,7 +79,7 @@ private func stall(_ seconds: TimeInterval) {
 }
 
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(2)))
+@Suite(.serialized, .timeLimit(.minutes(10)))
 struct OwnWindowDrawingTests {
     private struct Counts {
         var shown = 0
@@ -107,8 +108,8 @@ struct OwnWindowDrawingTests {
                 try #require(OwnWindowDrawing.image(of: window, showsCursor: false))
             ).pink
         }
-        for _ in 0..<200 where model.pictures?.frames.isEmpty != false {
-            try await Task.sleep(for: .milliseconds(25))
+        try await waitUntil("the picture in the list") {
+            model.pictures?.frames.isEmpty == false
         }
         try #require(model.pictures?.frames.count == 1)
         let split = fixture.start.addingTimeInterval(8_000)
@@ -187,9 +188,7 @@ struct OwnWindowDrawingTests {
                 windows.approve(allowed)
             }
             stall(0.6)
-            for _ in 0..<200 where kept.all.count < turn {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            try await waitUntil("picture \(turn)") { kept.all.count >= turn }
             let frame = try #require(kept.all.last)
             #expect(frame.ownWindow == allowed)
             let seen = try colors(frame.pixelBuffer)

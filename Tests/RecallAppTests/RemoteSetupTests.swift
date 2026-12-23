@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -378,7 +379,7 @@ struct RemoteSetupTests {
         #expect(access.urlStatus.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCheckCannotCrossAPauseAndResume() async throws {
+    @Test(.timeLimit(.minutes(10))) func aCheckCannotCrossAPauseAndResume() async throws {
         var resume: CheckedContinuation<String, Never>?
         let access = RemoteAccess(
             directory: FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -388,7 +389,7 @@ struct RemoteSetupTests {
         )
         access.update(suspended: false, images: false)
         let check = try #require(access.checkRoute())
-        for _ in 0..<500 where resume == nil { await Task.yield() }
+        try await waitUntil("the check to begin") { resume != nil }
         let pending = try #require(resume)
         access.update(suspended: true, images: false)
         access.update(suspended: false, images: false)

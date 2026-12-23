@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -951,6 +952,7 @@ private func settingFile(_ root: URL, _ kind: VisualClientKind) -> URL {
     model.changed()
     model.changed()
     model.changed()
+    try await waitUntil("the changes to be read") { reads >= 2 }
     await settle()
     #expect(reads == 2)
     #expect(model.choice(.t3) == .ask)
@@ -1014,18 +1016,6 @@ private func linkedPanel(check: Duration, root: URL) throws -> (
 }
 
 @MainActor
-private func eventually(
-    _ model: VisualAccessModel,
-    _ wanted: (VisualCheckResult?) -> Bool
-) async -> Bool {
-    for _ in 0..<300 {
-        if wanted(model.latestCheck(.claudeCode)) { return true }
-        try? await Task.sleep(for: .milliseconds(100))
-    }
-    return false
-}
-
-@MainActor
 @Test func anOpenPanelFollowsATestCardWithoutAnyoneAskingTheGate() async throws {
     let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
         .appendingPathComponent("recall-access-\(UUID().uuidString)")
@@ -1035,25 +1025,19 @@ private func eventually(
     #expect(model.choice(.claudeCode) == .automatic)
 
     #expect(gate.issueCheck("123456", on: connection) == .issued)
-    #expect(
-        await eventually(model) {
-            if case .issued = $0 { true } else { false }
-        }
-    )
+    try await waitUntil("the test card to show") {
+        if case .issued = model.latestCheck(.claudeCode) { true } else { false }
+    }
     #expect(gate.answerCheck("123456", on: connection) == .confirmed)
-    #expect(
-        await eventually(model) {
-            if case .confirmed = $0 { true } else { false }
-        }
-    )
+    try await waitUntil("the test card to be answered") {
+        if case .confirmed = model.latestCheck(.claudeCode) { true } else { false }
+    }
     #expect(model.status(.claudeCode).next == nil)
 
     #expect(gate.issueCheck("654321", on: connection) == .issued)
-    #expect(
-        await eventually(model) {
-            if case .issued = $0 { true } else { false }
-        }
-    )
+    try await waitUntil("the test card to show") {
+        if case .issued = model.latestCheck(.claudeCode) { true } else { false }
+    }
     model.stopFullAccess(.claudeCode)
     #expect(model.latestCheck(.claudeCode) == nil)
     #expect(gate.answerCheck("654321", on: connection) == .noCard)
@@ -1068,11 +1052,9 @@ private func eventually(
     defer { try? FileManager.default.removeItem(at: root) }
     let (model, gate, connection) = try linkedPanel(check: .milliseconds(300), root: root)
     #expect(gate.issueCheck("123456", on: connection) == .issued)
-    #expect(
-        await eventually(model) {
-            if case .expired = $0 { true } else { false }
-        }
-    )
+    try await waitUntil("the test card to expire") {
+        if case .expired = model.latestCheck(.claudeCode) { true } else { false }
+    }
     #expect(model.status(.claudeCode).title.hasPrefix("Ready."))
     #expect(model.status(.claudeCode).next?.contains("check Recall image access") == true)
 }
@@ -1092,19 +1074,13 @@ private final class PanelSleeps: @unchecked Sendable {
         }
     }
 
-    func release(_ duration: Duration) async -> Bool {
-        for _ in 0..<300 {
-            let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-                guard let index = held.firstIndex(where: { $0.0 == duration }) else { return nil }
-                return held.remove(at: index).1
-            }
-            if let waiting {
-                waiting.resume()
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(10))
+    func release(_ duration: Duration) -> Bool {
+        let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            guard let index = held.firstIndex(where: { $0.0 == duration }) else { return nil }
+            return held.remove(at: index).1
         }
-        return false
+        waiting?.resume()
+        return waiting != nil
     }
 }
 
@@ -1172,21 +1148,16 @@ private final class PanelSleeps: @unchecked Sendable {
             )
         )
     }
-    func settled(_ done: () -> Bool) async -> Bool {
-        for _ in 0..<300 {
-            if done() { return true }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return false
-    }
     let wake = limits.review + .milliseconds(500)
 
     try ask()
-    #expect(await settled { model.pending == [session] })
+    try await waitUntil("the request to show") { model.pending == [session] }
     #expect(model.status(.claudeCode).title.contains("waiting for your review"))
     sleeps.advance(by: wake)
-    #expect(await sleeps.release(wake))
-    #expect(await settled { model.pending.isEmpty && model.latestOutcome(.claudeCode) != nil })
+    try await waitUntil("the panel to sleep") { sleeps.release(wake) }
+    try await waitUntil("the request to time out") {
+        model.pending.isEmpty && model.latestOutcome(.claudeCode) != nil
+    }
     #expect(model.latestOutcome(.claudeCode)?.status == .expired)
     #expect(!model.status(.claudeCode).title.contains("waiting"))
     let note = VisualAccessModel.outcomeNote(.expired) ?? ""
@@ -1198,7 +1169,7 @@ private final class PanelSleeps: @unchecked Sendable {
     try? await Task.sleep(for: .milliseconds(300))
     let quiet = reads
     sleeps.advance(by: wake)
-    #expect(await sleeps.release(wake))
+    try await waitUntil("the panel to sleep") { sleeps.release(wake) }
     try? await Task.sleep(for: .milliseconds(300))
     #expect(reads == quiet)
     #expect(model.pending.isEmpty)

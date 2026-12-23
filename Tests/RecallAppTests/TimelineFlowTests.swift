@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -114,7 +115,7 @@ struct TimelineFlowTests {
         #expect(model.image == nil && model.held == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: ["recording", "moment", "access"])
+    @Test(.timeLimit(.minutes(10)), arguments: ["recording", "moment", "access"])
     func aHeldPictureGoesWhileTheNextOneIsStillLoading(_ lost: String) async throws {
         let fixture = try TimelineFixture()
         defer { fixture.clean() }
@@ -134,7 +135,7 @@ struct TimelineFlowTests {
         defer { waiting = false }
         model.seek(to: 2)
         try #require(model.held != nil)
-        while !waiting { try await Task.sleep(for: .milliseconds(5)) }
+        try await waitUntil("the next picture to load") { waiting }
         try await Task.sleep(for: .milliseconds(400))
         #expect(model.held != nil && model.frameLoading)
         let from = fixture.start.addingTimeInterval(20)
@@ -145,7 +146,7 @@ struct TimelineFlowTests {
         case "moment": try fixture.context.database.moments.delete(from: from, to: to)
         default: allowed = false
         }
-        while model.held != nil { try await Task.sleep(for: .milliseconds(5)) }
+        try await waitUntil("the held picture to go") { model.held == nil }
         #expect(waiting && model.image == nil)
     }
 

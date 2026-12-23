@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import SwiftUI
 import Testing
 
@@ -134,11 +135,8 @@ private final class DragStage {
         marks.sync(items: items, scope: selectionScope)
     }
 
-    func settle() async throws {
-        for _ in 0..<400 where rows.isSettling {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(!rows.isSettling)
+    func settle(file: StaticString = #fileID, line: UInt = #line) async throws {
+        try await waitUntil("the list to settle", file: file, line: line) { !rows.isSettling }
     }
 
     func close() {
@@ -476,10 +474,7 @@ private final class DragStage {
         stage.rows.clock = { ProcessInfo.processInfo.systemUptime }
         try stage.send(.leftMouseDown, at: stage.point(row: 1))
         try stage.send(.leftMouseDragged, at: stage.below(150))
-        for _ in 0..<40 where stage.offset < 60 {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        #expect(stage.offset >= 60)
+        try await waitUntil("the list to scroll") { stage.offset >= 60 }
         try stage.send(.leftMouseUp, at: stage.below(150))
         let offset = stage.offset
         let kept = markedRows(stage.marks)
@@ -708,10 +703,11 @@ private final class DragStage {
         host.frame = NSRect(origin: .zero, size: DragStage.size)
         window.contentView = host
         var rows: SearchRowsView?
-        for _ in 0..<80 where rows == nil {
+        try await waitUntil("the list to appear") {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(25))
             rows = host.firstDescendant(SearchRowsView.self)
+            return rows != nil
         }
         let list = try #require(rows)
         func send(_ type: NSEvent.EventType, row: Int) throws {

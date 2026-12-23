@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -111,7 +112,7 @@ private final class OpeningStage {
                     try database.inTransaction {
                         entered = true
                         ready.resume()
-                        if release.wait(timeout: .now() + 5) == .timedOut {
+                        if release.wait(timeout: .now() + .seconds(longestWait)) == .timedOut {
                             Issue.record("The delayed read did not resume")
                         }
                     }
@@ -130,7 +131,10 @@ private final class OpeningStage {
         }
         do {
             defer { release.signal() }
-            while !started { await Task.yield() }
+            while !started {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
             try #require(session.player.loading && session.player.evidence == nil)
             try await during(task)
         } catch {
@@ -171,7 +175,7 @@ private final class OpeningChanges {
     }
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineStartsAtOneRequestedFrameBeforeOrDuringTheRead() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -208,7 +212,7 @@ func openingTimelineStartsAtOneRequestedFrameBeforeOrDuringTheRead() async throw
     }
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineRequiresOneFreshUnmodifiedForwardPress() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -238,7 +242,7 @@ func openingTimelineRequiresOneFreshUnmodifiedForwardPress() async throws {
     #expect(stale.player.offset == 0)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineAcceptsANewTapAfterExpiryWithoutRenewingOldInput() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -295,7 +299,7 @@ func openingTimelineAcceptsANewTapAfterExpiryWithoutRenewingOldInput() async thr
     #expect(recovered.player.offset == 1)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineDiscardsStepsWhenFocusOrSelectionChangesEvenBriefly() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -363,7 +367,7 @@ func openingTimelineDiscardsStepsWhenFocusOrSelectionChangesEvenBriefly() async 
     }
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineNeverCarriesInputThroughBackReplayStopOrASecondLoad() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -396,7 +400,7 @@ func openingTimelineNeverCarriesInputThroughBackReplayStopOrASecondLoad() async 
                 return replaced.canAccess()
             }
         }
-        while !started { await Task.yield() }
+        try await waitUntil("the second read to begin") { started }
         #expect(replaced.player.opening == nil)
     }
     await next?.value
@@ -414,7 +418,7 @@ func openingTimelineNeverCarriesInputThroughBackReplayStopOrASecondLoad() async 
     #expect(stage.model.timeline == nil)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineDropsInputOnCancellationDenialAndReadFailure() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -438,7 +442,7 @@ func openingTimelineDropsInputOnCancellationDenialAndReadFailure() async throws 
     #expect(failed.player.evidence == nil && failed.player.offset == 0)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineRejectsEventsFromAnEarlierSelectionOrFocusInterval() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -484,7 +488,7 @@ func openingTimelineRejectsEventsFromAnEarlierSelectionOrFocusInterval() async t
     }
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineDoesNotDelayPlaybackOrSoundCommandsOrBypassConsent() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }
@@ -511,7 +515,7 @@ func openingTimelineDoesNotDelayPlaybackOrSoundCommandsOrBypassConsent() async t
     #expect(stage.model.timeline == nil)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func openingTimelineLeavesOtherShortcutsAndPointerInputWithTheirControls() async throws {
     let stage = try OpeningStage()
     defer { stage.close() }

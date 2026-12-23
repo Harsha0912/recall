@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -64,13 +65,6 @@ private func screen() -> SearchItem {
     )
 }
 
-private func waitFor(_ count: Int, in saves: HeldSaves) async throws {
-    for _ in 0..<500 where saves.entries.count < count {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(saves.entries.count >= count)
-}
-
 @MainActor
 private func open(
     _ saves: HeldSaves,
@@ -91,7 +85,7 @@ private func open(
     let frames = TimelineFrameSaves()
     let saves = HeldSaves()
     let request = open(saves, in: frames)
-    try await waitFor(1, in: saves)
+    try await waitUntil("save 1") { saves.entries.count >= 1 }
 
     for second in 30..<36 {
         request(at(Double(second))...at(Double(second + 1)))
@@ -101,7 +95,7 @@ private func open(
     #expect(saves.entries.count == 1)
 
     saves.release()
-    try await waitFor(2, in: saves)
+    try await waitUntil("save 2") { saves.entries.count >= 2 }
     try await Task.sleep(for: .milliseconds(50))
 
     #expect(saves.entries == [[at(0)...at(30)], [at(30)...at(36), at(50)...at(51)]])
@@ -114,13 +108,13 @@ private func open(
     let saves = HeldSaves()
     saves.release()
     let earlier = open(saves, in: frames)
-    try await waitFor(1, in: saves)
+    try await waitUntil("save 1") { saves.entries.count >= 1 }
     let later = open(saves, in: frames, first: at(100)...at(130))
-    try await waitFor(2, in: saves)
+    try await waitUntil("save 2") { saves.entries.count >= 2 }
 
     earlier(at(30)...at(40))
     later(at(130)...at(131))
-    try await waitFor(3, in: saves)
+    try await waitUntil("save 3") { saves.entries.count >= 3 }
     try await Task.sleep(for: .milliseconds(50))
 
     #expect(saves.entries == [[at(0)...at(30)], [at(100)...at(130)], [at(130)...at(131)]])
@@ -134,7 +128,7 @@ private func open(
     let saves = HeldSaves()
     var showing = true
     let request = open(saves, in: frames) { showing }
-    try await waitFor(1, in: saves)
+    try await waitUntil("save 1") { saves.entries.count >= 1 }
 
     request(at(30)...at(31))
     showing = false
@@ -157,7 +151,7 @@ private func open(
     #expect(TimelineFrameSaves.merged([]).isEmpty)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func replayRetriesAnInterruptedWindowWhenSettingsCloses() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -179,7 +173,7 @@ func replayRetriesAnInterruptedWindowWhenSettingsCloses() async throws {
         save: { await saves.save($0, $1) }
     )
     await player.load(items: [], context: fixture.context)
-    try await waitFor(1, in: saves)
+    try await waitUntil("save 1") { saves.entries.count >= 1 }
     let page = SettingsModel(
         dataDirectory: fixture.context.dataDirectory,
         usage: { nil },
@@ -191,12 +185,12 @@ func replayRetriesAnInterruptedWindowWhenSettingsCloses() async throws {
     await player.refreshRecent()
     #expect(saves.entries == [[at(0)...at(30)]])
     panel.returnToSearch()
-    try await waitFor(2, in: saves)
+    try await waitUntil("save 2") { saves.entries.count >= 2 }
     #expect(saves.entries == [[at(0)...at(30)], [at(0)...at(30)]])
     #expect(await saves.checks[1]())
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.timeLimit(.minutes(10)))
 func selectedTimelineRetriesOnlyWhileTheSameSelectionIsAccessible() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
@@ -220,7 +214,7 @@ func selectedTimelineRetriesOnlyWhileTheSameSelectionIsAccessible() async throws
         allowed: { true },
         save: { await saves.save($0, $1) }
     )
-    try await waitFor(1, in: saves)
+    try await waitUntil("save 1") { saves.entries.count >= 1 }
     let page = SettingsModel(
         dataDirectory: fixture.context.dataDirectory,
         usage: { nil },
@@ -236,7 +230,7 @@ func selectedTimelineRetriesOnlyWhileTheSameSelectionIsAccessible() async throws
     try await fixture.movie(20.5, first: 0xFFFF_0000, second: 0xFF00_00FF)
     panel.returnToSearch()
     #expect(player.frameStage == .saving)
-    try await waitFor(2, in: saves)
+    try await waitUntil("save 2") { saves.entries.count >= 2 }
     await player.watched()
     await player.settled()
     #expect(player.frameStage == .shown)

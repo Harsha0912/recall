@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -151,9 +152,9 @@ private final class LockStage {
     }
 
     func page() async throws -> MeetingNotesModel {
-        try await wait("the page to open") { notes.window != nil }
+        try await waitUntil("the page to open") { notes.window != nil }
         let model = try #require(notes.model)
-        try await wait("the transcript to load") { !model.loading }
+        try await waitUntil("the transcript to load") { !model.loading }
         return model
     }
 
@@ -202,15 +203,6 @@ private final class LockStage {
     func hide(_ bundleID: String) throws {
         try Data(#"{"claudeHiddenBundleIDs":["\#(bundleID)"]}"#.utf8)
             .write(to: ConfigFile.url(in: fixture.context.dataDirectory), options: .atomic)
-    }
-
-    func wait(_ what: String, until done: () -> Bool) async throws {
-        for _ in 0..<2_400 {
-            if done() { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        Issue.record("Timed out waiting: \(what)")
-        throw CancellationError()
     }
 
     func clean() {
@@ -286,7 +278,7 @@ struct MeetingNotesLockTests {
         try stage.edit(model)
         let text = model.draft.export
         stage.session.probed.screenLocked = true
-        try await stage.wait("the page to close") { stage.notes.window == nil }
+        try await waitUntil("the page to close") { stage.notes.window == nil }
         #expect(model.draft == MeetingNotesDraft())
         stage.leave(.lock)
         #expect(stage.notes.holdsNotes)
@@ -434,7 +426,7 @@ struct MeetingNotesLockTests {
         defer { stage.clean() }
         try stage.edit(try await stage.open())
         try stage.hide("test.Vault")
-        try await stage.wait("the page to close") { stage.notes.window == nil }
+        try await waitUntil("the page to close") { stage.notes.window == nil }
         #expect(!stage.notes.holdsNotes)
         stage.reopen()
         #expect(stage.notes.window == nil)
@@ -497,7 +489,7 @@ struct MeetingNotesLockTests {
         try stage.edit(try await stage.open())
         let window = try #require(stage.notes.window)
         window.performClose(nil)
-        try await stage.wait("the question to appear") { window.attachedSheet != nil }
+        try await waitUntil("the question to appear") { window.attachedSheet != nil }
         let sheet = try #require(window.attachedSheet)
         stage.leave(.lock)
         #expect(!sheet.isVisible)
@@ -578,7 +570,7 @@ struct HeldMeetingNotesTests {
             canAccess: { true }
         )
         model.refresh()
-        while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the notes to load") { !model.loading }
         return model
     }
 
@@ -708,14 +700,14 @@ struct HeldMeetingNotesTests {
         )
         back.restore(held)
         back.refresh()
-        while back.loading { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the notes to load") { !back.loading }
         #expect(back.status.contains("unavailable"))
         #expect(!back.copy(notes: true))
         #expect(back.feedback.contains("Refresh"))
         #expect(board.string(forType: .string) == nil)
         try FileManager.default.removeItem(at: settings)
         back.refresh()
-        while back.loading { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the notes to load") { !back.loading }
         #expect(back.copy(notes: true))
         #expect(board.string(forType: .string) == first.draft.export)
         first.clear()

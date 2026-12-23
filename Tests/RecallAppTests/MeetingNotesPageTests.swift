@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -36,7 +37,7 @@ struct MeetingNotesPageTests {
             canAccess: { true }
         )
         model.refresh()
-        try await settle(model)
+        try await waitUntil("the notes to load") { !model.loading }
         return model
     }
 
@@ -93,7 +94,7 @@ struct MeetingNotesPageTests {
             #expect(model.keepOpenForEdits())
             model.refresh()
             #expect(model.draft == edited)
-            while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+            try await waitUntil("the notes to load") { !model.loading }
             #expect(model.draft == edited)
             model.copy(notes: true)
             #expect(!model.hasUncopiedEdits)
@@ -114,11 +115,6 @@ struct MeetingNotesPageTests {
         model.clear()
     }
 
-    private func settle(_ model: MeetingNotesModel) async throws {
-        while model.loading { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(!model.loading)
-    }
-
     @Test func aLineAddedWhileTheTranscriptLoadsStaysBesideTheQuotes() async throws {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }
@@ -133,7 +129,7 @@ struct MeetingNotesPageTests {
         let mine = model.add(to: .todos)
         model.set("Bring the table", for: mine, in: .todos)
         model.editNotes("Ninety held.")
-        try await settle(model)
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(model.draft.sections[.todos]?.contains { $0.id == mine } == true)
         #expect(model.draft.sections.values.joined().contains { $0.source != nil })
         #expect(model.draft.notes == "Ninety held.")
@@ -149,14 +145,14 @@ struct MeetingNotesPageTests {
         model.draft.title = "Lanterns"
         model.refresh()
         #expect(!model.copy(notes: true))
-        try await settle(model)
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(model.copy(notes: true))
         #expect(model.draft.sections.mapValues { $0.map(\.id) } == rows)
         model.toggle(try #require(rows[.todos]?.first), in: .todos)
         let edited = model.draft
         try fixture.audio(9)
         model.refresh()
-        try await settle(model)
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(model.draft == edited)
         #expect(model.feedback == "Your edits were kept. New speech is in the transcript.")
         model.clear()
@@ -175,13 +171,13 @@ struct MeetingNotesPageTests {
             canAccess: { true }
         )
         model.refresh()
-        try await settle(model)
+        try await waitUntil("the notes to load") { !model.loading }
         model.toggle(try #require(model.draft.sections[.todos]?.first).id, in: .todos)
         #expect(!model.draft.export.contains("Only part of the transcript was available."))
         incomplete = true
         model.checkCoverage()
         #expect(model.draft.export.contains("Only part of the transcript was available."))
-        try await settle(model)
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(model.draft.export.contains("Only part of the transcript was available."))
         #expect(model.draft.sections[.todos]?.first?.done == true)
         model.clear()
@@ -201,7 +197,7 @@ struct MeetingNotesPageTests {
         #expect(model.notices.contains(MeetingNotesModel.incompleteNote))
         #expect(model.notices.contains { $0.contains("other people may be missing") })
         model.refresh()
-        while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(model.notices.contains { $0.contains("No permitted transcript found") })
         model.clear()
     }
@@ -218,7 +214,7 @@ struct MeetingNotesPageTests {
             canAccess: { true }
         )
         model.refresh()
-        try await settle(model)
+        try await waitUntil("the notes to load") { !model.loading }
         let late =
             "Coverage is incomplete. Google Meet’s sound was on for only part of this call, so other people may be missing."
         #expect(model.warnings == [MeetingNotesModel.silentNote, late])

@@ -1,4 +1,5 @@
 import AppKit
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallApp
@@ -59,9 +60,7 @@ struct RemoteClipboardTests {
         clipboard.expireAuthorization(change: prior)
         #expect(board.changeCount == current)
         #expect(clipboard.authorizationStatus.contains("90 seconds"))
-        for _ in 0..<100 where board.changeCount == current {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("the copied authorization to expire") { board.changeCount != current }
         #expect(board.types?.isEmpty != false)
         #expect(clipboard.authorizationStatus.isEmpty)
         let third = try sample()
@@ -132,10 +131,7 @@ struct RemoteClipboardTests {
         let server = try #require(server)
         clipboard.copyURL(server)
         #expect(clipboard.urlStatus.contains("URL copied"))
-        for _ in 0..<100 where !clipboard.urlStatus.isEmpty {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(clipboard.urlStatus.isEmpty)
+        try await waitUntil("the copy message to go") { clipboard.urlStatus.isEmpty }
         #expect(board.string(forType: .string) == server.url)
         clipboard.copyURL(server)
         clipboard.urlUnavailable()

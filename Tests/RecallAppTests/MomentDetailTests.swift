@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -234,9 +235,7 @@ func anOpenDetailClearsWhenItsMomentGoes(speech: Bool) async throws {
         from: item.time,
         to: item.time.addingTimeInterval(1)
     )
-    for _ in 0..<2_000 where model.message == nil {
-        try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil("the detail to clear") { model.message != nil }
     #expect(model.message == "This moment is no longer available.")
     #expect(!model.canShowDetails)
     #expect(!model.loading)

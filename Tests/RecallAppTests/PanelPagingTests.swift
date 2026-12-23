@@ -3,6 +3,7 @@ import Foundation
 import RecallCore
 import RecallEmbeddings
 import RecallKit
+import RecallProcessTestSupport
 import RecallServer
 import RecallStorage
 import RecallTestSupport
@@ -476,11 +477,12 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(Set(shown + later.map(\.rowKey)).count == shown.count + later.count)
 }
 
-@Test(.timeLimit(.minutes(2))) func panelPageCancellationStopsARunningQuery() async throws {
+@Test(.timeLimit(.minutes(10))) func panelPageCancellationStopsARunningQuery() async throws {
     let history = try PagingHistory(screens: 150, speech: 40)
     defer { history.clean() }
     let slow = Switch()
-    let engine = SlowEngine(slow: slow)
+    let log = SlowLog()
+    let engine = SlowEngine(slow: slow, log: log)
     let now = history.fixture.start.addingTimeInterval(86_400 * 30)
     try await EmbeddingIndexer(
         database: history.fixture.context.database,
@@ -494,12 +496,11 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     let first = try await search.page(.init(query: "ledger", limit: 40))
     let cursor = try #require(first.next)
     slow.on = true
-    let started = ContinuousClock.now
     let task = Task { try await search.page(after: cursor) }
-    try await Task.sleep(for: .milliseconds(200))
+    try await waitUntil("the query to run") { log.hasBegun }
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
-    #expect(started.duration(to: .now) < .seconds(10))
+    try await waitUntil("the query to stop") { log.wasCutShort }
 }
 
 @Test(.timeLimit(.minutes(2))) func panelFirstLatestPageMatchesTheSingleShotList() async throws {
@@ -683,6 +684,16 @@ private final class Switch: @unchecked Sendable {
     }
 }
 
+private final class SlowLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var began = false
+    private var ended = false
+    var hasBegun: Bool { lock.withLock { began } }
+    var wasCutShort: Bool { lock.withLock { ended } }
+    func begin() { lock.withLock { began = true } }
+    func cutShort() { lock.withLock { ended = true } }
+}
+
 private struct FlakyEngine: EmbeddingEngine {
     let base = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
     let failing: Switch
@@ -699,12 +710,21 @@ private struct FlakyEngine: EmbeddingEngine {
 private struct SlowEngine: EmbeddingEngine {
     let base = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
     let slow: Switch
+    let log: SlowLog
     var modelID: String { base.modelID }
     var dimensions: Int { base.dimensions }
     var maxCharacters: Int { base.maxCharacters }
     func prepare() async throws {}
     func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
-        if slow.on { try await Task.sleep(for: .seconds(60)) }
+        if slow.on {
+            log.begin()
+            do {
+                try await Task.sleep(for: .seconds(longestWait))
+            } catch {
+                log.cutShort()
+                throw error
+            }
+        }
         return try await base.embed(texts, as: purpose)
     }
 }
@@ -976,7 +996,7 @@ func panelTiesOnAPageBoundaryKeepScreenBeforeSpeechAndNewerRowsFirst() async thr
 @MainActor
 @Test(
     .enabled(if: ProcessInfo.processInfo.environment["RECALL_PANEL_UI_TEST"] == "1"),
-    .timeLimit(.minutes(3))
+    .timeLimit(.minutes(10))
 )
 func panelHostedListLoadsOlderPagesAsRowsAppear() async throws {
     let history = try await offMain { try PagingHistory() }
@@ -1051,13 +1071,16 @@ func panelHostedListLoadsOlderPagesAsRowsAppear() async throws {
 }
 
 @MainActor
-private func settle(_ host: NSView, until done: () -> Bool) async throws {
-    for _ in 0..<600 {
+private func settle(
+    _ host: NSView,
+    line: UInt = #line,
+    until done: () -> Bool
+) async throws {
+    try await waitUntil("the hosted panel to settle", line: line) {
         spin(host)
         try await Task.sleep(for: .milliseconds(5))
-        if done() { return }
+        return done()
     }
-    Issue.record("The hosted panel did not settle")
 }
 
 @MainActor

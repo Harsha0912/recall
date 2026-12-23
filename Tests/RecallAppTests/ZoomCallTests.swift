@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -525,7 +526,7 @@ struct ZoomNotesTests {
         #expect(!review.microphoneOnly && !review.soundLost)
         #expect(controller.incompleteReviews == [review.id])
         fixture.reports[0](true)
-        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         #expect(controller.incompleteReviews == (wait > 3 ? [review.id] : []))
         for _ in 0..<2 { try fixture.see(.confirmed(zoom)) }
         try fixture.accept()
@@ -543,7 +544,7 @@ struct ZoomNotesTests {
         for _ in 0..<3 { try fixture.see(.confirmed(zoom)) }
         try fixture.see(.possible(zoom))
         fixture.reports[0](true)
-        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         try fixture.see(.none)
         let review = try #require(controller.status.previous)
         #expect(review.soundCameLate)
@@ -600,7 +601,7 @@ struct ZoomNotesTests {
         #expect(controller.savingCallEnd)
         if savedFirst {
             fixture.reports[0](true)
-            while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+            try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         }
         try fixture.see(.none)
         #expect(fixture.events == ["finish"])
@@ -610,10 +611,9 @@ struct ZoomNotesTests {
         #expect(review.end.timeIntervalSince(review.start) == 2)
         #expect(controller.incompleteReviews == (savedFirst ? [] : [review.id]))
         if !savedFirst { fixture.reports[0](true) }
-        while !controller.incompleteReviews.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
+        try await waitUntil("the review to be complete") {
+            controller.incompleteReviews.isEmpty
         }
-        #expect(controller.incompleteReviews.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(5)), arguments: [false, true])
@@ -627,7 +627,7 @@ struct ZoomNotesTests {
         )
         if !savedFirst { try fixture.see(.none) }
         fixture.reports[0](true)
-        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         if savedFirst { try fixture.see(.none) }
         let review = try #require(controller.status.previous)
         #expect(!review.soundLost)
@@ -745,7 +745,7 @@ struct ZoomNotesTests {
                 canAccess: { true }
             )
             model.refresh()
-            while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+            try await waitUntil("the notes to load") { !model.loading }
             #expect(model.lines.count == (microphoneOnly ? 1 : 2))
             #expect(model.source.contains("Zoom’s sound wasn’t added") == microphoneOnly)
             #expect(model.contextText.contains("Use only microphone transcript") == microphoneOnly)
@@ -794,7 +794,7 @@ struct ZoomNotesTests {
         for _ in 0..<3 { try fixture.see(.confirmed(zoom)) }
         try fixture.see(.none)
         fixture.reports[0](!startedSlowly)
-        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the end of the call to be saved") { !controller.savingCallEnd }
         let review = try #require(controller.status.previous)
         #expect(controller.incompleteReviews == [review.id])
         let history = try PanelSearchFixture()
@@ -810,7 +810,7 @@ struct ZoomNotesTests {
             canAccess: { true }
         )
         model.refresh()
-        while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitUntil("the notes to load") { !model.loading }
         #expect(model.warnings == [model.gap])
         #expect(model.gap.contains("Zoom’s sound was on for only part of this call"))
         #expect(!model.contextText.contains(MeetingNotesModel.incompleteNote))

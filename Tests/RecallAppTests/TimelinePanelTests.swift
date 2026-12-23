@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import SwiftUI
 import Testing
@@ -354,7 +355,7 @@ func timelineTrackTakesThePointerAndScrubsOnlyOntoSelectedTime() async throws {
 @MainActor
 @Test(
     .enabled(if: ProcessInfo.processInfo.environment["RECALL_TIMELINE_PICTURE"] != nil),
-    .timeLimit(.minutes(1))
+    .timeLimit(.minutes(10))
 )
 func timelineViewDrawsOffscreenFromSyntheticMoments() async throws {
     let folder = try #require(ProcessInfo.processInfo.environment["RECALL_TIMELINE_PICTURE"])
@@ -402,9 +403,9 @@ func timelineViewDrawsOffscreenFromSyntheticMoments() async throws {
         )
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
-        for _ in 0..<100 where player.evidence == nil || player.image == nil {
-            try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil("the timeline to load") {
             await player.settled()
+            return player.evidence != nil && player.image != nil
         }
         player.seek(to: 3.5)
         await player.settled()

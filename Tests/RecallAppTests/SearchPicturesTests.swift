@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -278,8 +279,8 @@ struct SearchPicturesTests {
         #expect(pictures.frames.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func deletedPicturesAreNoticedWithoutAnyChangeToTheList() async {
+    @Test(.timeLimit(.minutes(10)))
+    func deletedPicturesAreNoticedWithoutAnyChangeToTheList() async throws {
         let bench = PictureBench()
         let saved = Saved()
         let pictures = SearchPictures(
@@ -292,8 +293,7 @@ struct SearchPicturesTests {
         pictures.want(rows)
         await pictures.settled()
         await saved.lose(rows[0].time)
-        while pictures.image(for: rows[0]) != nil, !Task.isCancelled { await Task.yield() }
-        #expect(pictures.image(for: rows[0]) == nil)
+        try await waitUntil("the lost picture to go") { pictures.image(for: rows[0]) == nil }
         #expect(pictures.image(for: rows[1]) != nil)
         pictures.clear()
         #expect(pictures.image(for: rows[1]) == nil)

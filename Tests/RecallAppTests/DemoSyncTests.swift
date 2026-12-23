@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import RecallAudio
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -69,11 +70,11 @@ private func clip(_ words: String, index: Int, in directory: URL) throws -> [Flo
     let finished = DispatchSemaphore(value: 0)
     task.terminationHandler = { _ in finished.signal() }
     try task.run()
-    if finished.wait(timeout: .now() + 10) == .timedOut {
+    if finished.wait(timeout: .now() + .seconds(longestWait)) == .timedOut {
         if task.isRunning { task.terminate() }
         if finished.wait(timeout: .now() + 1) == .timedOut && task.isRunning {
             kill(task.processIdentifier, SIGKILL)
-            try #require(finished.wait(timeout: .now() + 2) == .success)
+            try #require(finished.wait(timeout: .now() + .seconds(longestWait)) == .success)
         }
         throw SpeechError.timeout
     }

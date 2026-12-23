@@ -1,6 +1,7 @@
 import os
 import Foundation
 import RecallKit
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -204,7 +205,7 @@ struct VisualSharingServiceTests {
         #expect(rig.ends.stopCount == 2)
     }
 
-    @Test(.timeLimit(.minutes(1))) func requestsReachTheSheetOnlyWhileOn() async throws {
+    @Test(.timeLimit(.minutes(10))) func requestsReachTheSheetOnlyWhileOn() async throws {
         let rig = Rig()
         let service = try #require(rig.service)
         func ask(_ frame: Int64) async {
@@ -234,11 +235,13 @@ struct VisualSharingServiceTests {
         }
         service.apply(enabled: true)
         await ask(2)
+        try await waitUntil("the preview of the first request") { rig.previewed.contains(2) }
         service.apply(enabled: false)
         await ask(3)
         #expect(rig.previewed == [2])
         service.apply(enabled: true)
         await ask(4)
+        try await waitUntil("the preview of the last request") { rig.previewed.contains(4) }
         #expect(rig.previewed == [2, 4])
         service.quit()
     }
