@@ -56,7 +56,8 @@ public enum SystemAudioPrivacy {
             details: privacy.unreadWindows.map {
                 $0.line(silencesEverything: !coveredApps.contains($0.app))
             },
-            whilePlaying: whilePlaying
+            whilePlaying: whilePlaying,
+            findings: privacy.findings
         )
     }
 }
