@@ -51,7 +51,7 @@ enum KnownOwn {
     }
 
     nonisolated static func line(_ word: String, _ index: Int) -> String {
-        "\(word) line \(KnownHistory.word(index)) about a quiet garden and a slow river"
+        "\(word) line ln\(index)own about a quiet garden and a slow river"
     }
 
     static func show(_ title: String, _ text: String) throws {
