@@ -347,7 +347,10 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
     try fixture.addLongText(moments: 200, fromHoursAgo: 200)
     let start = try fixture.total()
 
+    let line = try fixture.database.backupLine()
     let report = try fixture.run(budget: start / 2, deletesOldText: true)
+    #expect(try fixture.database.recordedLine() == line)
+    #expect(try !fixture.database.hasDeletionsWaitingForBackup())
 
     let budget = try #require(report.budget)
     #expect(budget.textRecords > 0)

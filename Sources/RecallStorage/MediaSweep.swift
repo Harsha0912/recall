@@ -213,7 +213,7 @@ public struct MediaSweep: Sendable {
 }
 
 extension RecallDatabase {
-    func isMediaSaved(_ file: String) throws -> Bool {
+    package func isMediaSaved(_ file: String) throws -> Bool {
         try database.locked {
             let statement = try database.prepare(
                 "SELECT 1 FROM audio_segments WHERE file = ?1 "

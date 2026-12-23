@@ -168,6 +168,13 @@ public struct DeletionReport: Equatable, Sendable {
                 + "signed in to Google."
         }
         if driveCopiesStay { notes += " " + DriveCopiesLeft.deleteNote }
+        if records.backupCannotBeReached {
+            notes +=
+                " What you deleted may still be in your backup on Google Drive. See Settings → "
+                + "Storage."
+        } else if records.backupRemovalPending {
+            notes += " Removal from your full backup is pending."
+        }
         if let keptAfter {
             notes +=
                 " Everything dated after \(DeletionPeriod.text(keptAfter)) was kept, except any "

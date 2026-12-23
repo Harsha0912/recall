@@ -292,6 +292,63 @@ func aVeryLongWindowSeenAgainAfterABreakGoesWhole(away: String) throws {
     #expect(try rig.database.pins.newest().map(\.time) == [now - 3_850])
 }
 
+@Test(arguments: [false, true])
+func everyDeletedPartOfALongWindowStaysGoneAfterARestore(hasPictures: Bool) async throws {
+    let rig = try DeleteRig()
+    defer { rig.cleanUp() }
+    let prompt = "me@mac recall %"
+    let first = numbered("printed", 0..<1_000)
+    try showTerminal(rig, first, at: -5_000)
+    try showTerminal(rig, first + "\ncd recall\n" + prompt, at: -4_900)
+    for offset in [-4_850.0, -3_850, -2_850] {
+        try rig.database.pins.insert(Pin(time: now + offset, app: "Terminal", title: "zsh"))
+    }
+    for step in 1...20 {
+        if step == 19, !hasPictures { try await rig.backUp(at: -3_050) }
+        let rows = (step * 300)..<(step * 300 + 1_000)
+        try showTerminal(
+            rig,
+            numbered("printed", rows) + "\n" + prompt,
+            at: -4_900 + Double(step) * 100
+        )
+    }
+    if hasPictures {
+        _ = try rig.database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: "media/video/2027-01-15/\(UUID().uuidString).mp4.enc",
+                startedAt: now - 3_100,
+                endedAt: now - 3_090,
+                bytes: 1,
+                width: 2,
+                height: 2
+            ),
+            frames: [PendingFrame(capturedAt: now - 3_095, offsetMilliseconds: 5_000)]
+        )
+        try await rig.backUp(at: -2_850)
+    }
+    let before = try rig.texts()
+    try #require(before.count == 22)
+
+    let report = try rig.deleter.deleteLast(minutes: 15, now: now)
+
+    #expect(report.records.moments == 4)
+    #expect(report.records.pins == 2)
+    let kept = [before[0]] + before[2..<19]
+    let texts = try rig.texts()
+    #expect(texts.filter { !$0.isEmpty } == kept)
+    #expect(texts.count == (hasPictures ? 22 : 18))
+    let record = try #require(try rig.database.deletionsWaitingForBackup().first?.rows)
+    #expect(record.moments.count == (hasPictures ? 0 : 4))
+    #expect(record.emptied.count == (hasPictures ? 4 : 0))
+    #expect(record.pins.count == 2)
+    let (result, new) = try await rig.restored()
+    #expect(result.deletionsReplayed == 1)
+    #expect(try new.moments.search("item6950").isEmpty)
+    #expect(try !new.moments.search("item2950").isEmpty)
+    try rig.expectSameHistory(in: new)
+}
+
 @Test func anOlderCopyOfAVeryLongWindowIsTimedFromItsFirstPart() throws {
     let rig = try DeleteRig()
     defer { rig.cleanUp() }

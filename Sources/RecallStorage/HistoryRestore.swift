@@ -4,15 +4,18 @@ import Foundation
 import RecallCore
 import SQLCipher
 
-public struct RestoredHistory: Equatable, Sendable {
+public struct RestoredHistory: Codable, Equatable, Sendable {
     public var madeAt: Date?
     public var bytes: Int64
     public var damagedBackups = 0
+    public var deletionsReplayed = 0
+    public var clipsWithoutWords = 0
 }
 
 public struct HistoryRestore: Sendable {
-    enum Step: CaseIterable, Sendable {
-        case downloaded, checked, settingsSaved, databasePlaced, mediaKeySaved, databaseKeySaved
+    package enum Step: String, CaseIterable, Sendable {
+        case downloaded, checked, replayed, settingsSaved, databasePlaced, mediaKeySaved,
+            databaseKeySaved
     }
 
     private struct Found {
@@ -27,7 +30,10 @@ public struct HistoryRestore: Sendable {
     let directory: URL
     let keyStore: any KeyStore & Sendable
     var freeBytes: @Sendable (URL) -> Int64? = { DatabaseUpgrade.availableBytes(in: $0) }
-    var reached: @Sendable (Step) throws -> Void = { _ in }
+    package var reached: @Sendable (Step) throws -> Void = { _ in }
+    package var placing: @Sendable (URL, UUID, () throws -> Void) throws -> Void = { _, _, place in
+        try place()
+    }
 
     public init(
         store: any BackupStore,
@@ -72,7 +78,10 @@ public struct HistoryRestore: Sendable {
             do {
                 try await assemble(manifest, names: names, files: files, staging: staging)
                 try reached(.downloaded)
-                try prepare(manifest, keys: keys, staging: staging)
+                try await OwnThread.run { _ in
+                    try check(manifest, keys: keys, staging: staging)
+                }
+                try Task.checkCancellation()
             } catch let error as HistoryBackupError
                 where error == .damaged || error == .incomplete
             {
@@ -81,12 +90,31 @@ public struct HistoryRestore: Sendable {
                 continue
             }
             try reached(.checked)
-            try install(manifest, keys: keys, staging: staging)
-            return RestoredHistory(
+            let deletions = try await deletions(
+                after: manifest,
+                in: store.list(),
+                keys: keys,
+                staging: staging
+            )
+            guard
+                try await store.list().contains(where: {
+                    $0.name == names.manifest(manifest.id)
+                })
+            else { throw HistoryBackupError.backupReplaced }
+            let clips = try await OwnThread.run { _ in
+                try finish(manifest, deleting: deletions, keys: keys, staging: staging)
+            }
+            try Task.checkCancellation()
+            try reached(.replayed)
+            let restored = RestoredHistory(
                 madeAt: manifest.madeAt,
                 bytes: manifest.databaseBytes,
-                damagedBackups: damaged
+                damagedBackups: damaged,
+                deletionsReplayed: deletions.count,
+                clipsWithoutWords: clips
             )
+            try install(manifest, restored, keys: keys, staging: staging)
+            return restored
         }
         throw failure
     }
@@ -206,7 +234,7 @@ public struct HistoryRestore: Sendable {
         try output.synchronize()
     }
 
-    private func prepare(_ manifest: BackupManifest, keys: RecoveryKeys, staging: BackupStaging)
+    private func check(_ manifest: BackupManifest, keys: RecoveryKeys, staging: BackupStaging)
         throws
     {
         if let settings = manifest.settings {
@@ -221,20 +249,137 @@ public struct HistoryRestore: Sendable {
             let database = try Database(
                 url: staging.url(RecallDatabase.fileName),
                 key: keys.database,
-                exclusive: true
+                exclusive: true,
+                creates: false
             )
             try RecallDatabase.checkWhole(database)
             guard try Schema.version(of: database) == manifest.schema,
-                try BackupLine.read(from: database)?.id == manifest.line
+                let line = try BackupLine.read(from: database),
+                line.id == manifest.line, line.deletions == manifest.deletions
             else { throw HistoryBackupError.damaged }
-            try BackupLine.start(
-                in: database,
-                at: staging.url(RecallDatabase.fileName),
-                restoredFrom: .init(line: manifest.line, backup: manifest.id)
-            )
         } catch StorageError.wrongKey {
             throw HistoryBackupError.damaged
         }
+    }
+
+    private func deletions(
+        after manifest: BackupManifest,
+        in files: [BackupFile],
+        keys: RecoveryKeys,
+        staging: BackupStaging
+    ) async throws -> [BackupDeletion] {
+        var lines: [BackupNames: [(number: Int, file: BackupFile)]] = [:]
+        for file in files {
+            guard let names = BackupNames(containing: file.name),
+                names.owner == BackupNames.owner(keys.fingerprint),
+                let sent = names.parseDeletion(file.name)
+            else { continue }
+            let isOwn = names.line == manifest.line
+            guard isOwn ? sent.number > manifest.deletions : sent.restoredFrom == manifest.id else {
+                continue
+            }
+            lines[names, default: []].append((sent.number, file))
+        }
+        var deletions: [BackupDeletion] = []
+        for (names, sent) in lines {
+            let first = names.line == manifest.line ? manifest.deletions + 1 : 1
+            let ordered = sent.sorted { $0.number < $1.number }
+            guard ordered.map(\.number) == Array(first..<first + ordered.count) else {
+                throw HistoryBackupError.deletionsUnreadable
+            }
+            for (number, file) in ordered {
+                let deletion = try await open(file, keys: keys, staging: staging)
+                guard deletion.line == names.line, deletion.number == number,
+                    names.deletion(deletion) == file.name, deletion.start < deletion.end
+                else { throw HistoryBackupError.deletionsUnreadable }
+                deletions.append(deletion)
+            }
+        }
+        return deletions
+    }
+
+    private func open(_ file: BackupFile, keys: RecoveryKeys, staging: BackupStaging)
+        async throws -> BackupDeletion
+    {
+        do {
+            let data = try await staging.fetch(
+                file,
+                from: store,
+                limit: BackupDeletion.largestFile
+            )
+            return try BackupDeletion.open(data, with: keys)
+        } catch HistoryBackupError.damaged {
+            throw HistoryBackupError.deletionsUnreadable
+        }
+    }
+
+    private func finish(
+        _ manifest: BackupManifest,
+        deleting deletions: [BackupDeletion],
+        keys: RecoveryKeys,
+        staging: BackupStaging
+    ) throws -> Int {
+        let url = staging.url(RecallDatabase.fileName)
+        if !deletions.isEmpty {
+            let database = try RecallDatabase(
+                databaseURL: url,
+                keyStore: InMemoryKeyStore(key: keys.database),
+                creates: false,
+                upgrade: DatabaseUpgrade(
+                    copy: { _, target in try Data().write(to: target) },
+                    freeBytes: { _ in nil }
+                )
+            )
+            for deletion in deletions { try database.replay(deletion) }
+        }
+        let database = try Database(
+            url: url,
+            key: keys.database,
+            exclusive: true,
+            creates: false
+        )
+        let clips = try Self.leaveClipsWithoutWords(in: database)
+        try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        try database.execute("PRAGMA journal_mode = DELETE")
+        if let began = try manifest.began ?? Self.firstRecording(in: database) {
+            try? HistoryStart.mark(url, at: began)
+        }
+        try BackupLine.start(
+            in: database,
+            at: url,
+            restoredFrom: .init(line: manifest.line, backup: manifest.id)
+        )
+        if !deletions.isEmpty || clips > 0 { try RecallDatabase.checkWhole(database) }
+        return clips
+    }
+
+    private static func leaveClipsWithoutWords(in database: Database) throws -> Int {
+        guard try Schema.hasTable("audio_segments", in: database),
+            try Schema.hasTable("transcript_segments", in: database)
+        else { return 0 }
+        let statement = try database.prepare(
+            """
+            INSERT INTO transcript_segments (audio_segment_id, stream, started_at, ended_at, text)
+            SELECT a.id, a.stream, a.started_at, a.ended_at, '' FROM audio_segments AS a
+            WHERE NOT EXISTS (
+                SELECT 1 FROM transcript_segments AS t WHERE t.audio_segment_id = a.id)
+            """
+        )
+        guard try !statement.step() else { return 0 }
+        return database.changes
+    }
+
+    private static func firstRecording(in database: Database) throws -> Date? {
+        var first: Date?
+        for table in ["audio_segments", "video_segments"]
+        where try Schema.hasTable(table, in: database) {
+            let row = try database.prepare(
+                "SELECT min(started_at) FROM \(table) WHERE started_at > 0"
+            )
+            guard try row.step(), !row.isNull(at: 0) else { continue }
+            first = min(first ?? .distantFuture, row.date(at: 0))
+        }
+        return first
     }
 
     private func finishEarlierRestore(with keys: RecoveryKeys) throws -> RestoredHistory? {
@@ -243,6 +388,7 @@ public struct HistoryRestore: Sendable {
             return nil
         }
         return try whileNothingOpensRecall {
+            let unfinished = UnfinishedRestore.load(for: current, in: directory)
             do {
                 let database = try open(current, keys: keys)
                 if try RecallDatabase.holdsNothing(database) { return nil }
@@ -255,7 +401,8 @@ public struct HistoryRestore: Sendable {
                 throw HistoryBackupError.localHistoryDamaged
             }
             try saveKeys(keys)
-            return RestoredHistory(madeAt: nil, bytes: Self.size(of: current))
+            UnfinishedRestore.clear(in: directory)
+            return unfinished ?? RestoredHistory(madeAt: nil, bytes: Self.size(of: current))
         }
     }
 
@@ -269,7 +416,13 @@ public struct HistoryRestore: Sendable {
             throw HistoryBackupError.historyAlreadyHere
         }
         let current = directory.appendingPathComponent(RecallDatabase.fileName)
-        guard Self.size(of: current) > 0 else { return }
+        guard Self.size(of: current) > 0 else {
+            let journals = ["-wal", "-journal"].map { URL(fileURLWithPath: current.path + $0) }
+            guard journals.allSatisfy({ Self.size(of: $0) == 0 }) else {
+                throw HistoryBackupError.historyAlreadyHere
+            }
+            return
+        }
         do {
             guard try RecallDatabase.holdsNothing(open(current, keys: keys)) else {
                 throw HistoryBackupError.historyAlreadyHere
@@ -285,6 +438,7 @@ public struct HistoryRestore: Sendable {
                 url: current,
                 key: keys.database,
                 exclusive: true,
+                creates: false,
                 busyMilliseconds: 0
             )
             try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -300,18 +454,24 @@ public struct HistoryRestore: Sendable {
         }
     }
 
-    private func install(_ manifest: BackupManifest, keys: RecoveryKeys, staging: BackupStaging)
-        throws
-    {
+    private func install(
+        _ manifest: BackupManifest,
+        _ restored: RestoredHistory,
+        keys: RecoveryKeys,
+        staging: BackupStaging
+    ) throws {
         try whileNothingOpensRecall {
             try requireRoom(for: keys)
             if let settings = manifest.settings {
                 try save(settings)
             }
             try reached(.settingsSaved)
-            try place(staging.url(RecallDatabase.fileName))
+            let database = staging.url(RecallDatabase.fileName)
+            try UnfinishedRestore.save(restored, of: database, in: directory)
+            try place(database, from: manifest.id)
             try reached(.databasePlaced)
             try saveKeys(keys)
+            UnfinishedRestore.clear(in: directory)
         }
     }
 
@@ -356,7 +516,7 @@ public struct HistoryRestore: Sendable {
         guard saved == key else { throw HistoryBackupError.otherKeysHere }
     }
 
-    private func place(_ restored: URL) throws {
+    private func place(_ restored: URL, from backup: UUID) throws {
         let current = directory.appendingPathComponent(RecallDatabase.fileName)
         for suffix in ["-wal", "-shm", "-journal"] {
             let path = current.path + suffix
@@ -364,8 +524,10 @@ public struct HistoryRestore: Sendable {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
         }
-        guard rename(restored.path, current.path) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        try placing(restored, backup) {
+            guard rename(restored.path, current.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
         }
         try DurableFile.sync(directory)
     }

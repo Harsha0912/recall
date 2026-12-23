@@ -109,7 +109,7 @@ extension EncryptedFileStore {
         return name.pathExtension.isEmpty ? "bin" : name.pathExtension
     }
 
-    static func size(of url: URL) throws -> Int {
+    package static func size(of url: URL) throws -> Int {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         return (attributes[.size] as? NSNumber)?.intValue ?? 0
     }

@@ -215,6 +215,44 @@ func aClockThatKeptTimeOrMovedAheadAllowsTheRetry(clock: Double) throws {
 }
 
 @Test(arguments: [false, true])
+func whatARetryDeletedStaysGoneAfterARestore(backedUpLater: Bool) async throws {
+    let rig = try DeleteRig()
+    defer { rig.cleanUp() }
+    try rig.show("walnut recipe", title: "Recipe", at: -3_000)
+    try rig.show("walrus diary", at: -2_000)
+    try rig.show("violet garden", title: "Garden", at: -100)
+    try rig.pause(at: 0)
+    try await rig.backUp(at: 0)
+    try rig.failFirstTry(period())
+    #expect(try !rig.database.hasDeletionsWaitingForBackup())
+    #expect(try rig.database.finishPendingPurge())
+    try rig.show("copper kettle", title: "Kettle", at: 300)
+    try rig.pause(at: 350)
+    try rig.database.moments.insert(
+        Moment(
+            timestamp: now + 400,
+            appName: "Recall",
+            bundleID: OwnApp.bundleID,
+            windowTitle: "Search",
+            text: "walrus diary",
+            source: .accessibility
+        )
+    )
+    if backedUpLater { try await rig.backUp(at: 500) }
+
+    let report = try rig.retry(period(), after: 600)
+
+    #expect(report.records.moments == 3)
+    #expect(report.records.backupRemovalPending)
+    #expect(try rig.texts() == ["walnut recipe", "copper kettle"])
+    let (result, new) = try await rig.restored()
+    #expect(result.deletionsReplayed == 1)
+    let left = try new.moments.moments(from: .distantPast, to: .distantFuture).map(\.text)
+    #expect(left == (backedUpLater ? ["walnut recipe", "copper kettle"] : ["walnut recipe"]))
+    if backedUpLater { try rig.expectSameHistory(in: new) }
+}
+
+@Test(arguments: [false, true])
 func aNewerVideoOfARecallWindowGoesOnlyIfSomethingWasDeleted(pinned: Bool) throws {
     let rig = try DeleteRig()
     defer { rig.cleanUp() }

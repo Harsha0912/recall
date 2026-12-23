@@ -1,8 +1,8 @@
 # Lock the history keys with a random recovery code
 
-The database key and the media key exist only in this Mac's login Keychain. Recall never copies them anywhere, so without a backup of that Keychain, such as Time Machine, a lost Mac makes the video and audio already on Google Drive unreadable. A full backup needs a way to carry both keys to a new Mac.
+The database key and the media key exist only in this Mac's login Keychain. Without the full backup, Recall never copies them anywhere. So without a backup of that Keychain, such as Time Machine, a lost Mac makes the video and audio already on Google Drive unreadable. A full backup needs a way to carry both keys to a new Mac.
 
-`RecoveryKeys` puts both keys in one small file that only a recovery code opens. `RecoveryCode` is 128 random bits written as seven groups of four letters and numbers. Nothing in the app uses either type yet. This change adds no button, file, upload or Keychain item.
+`RecoveryKeys` puts both keys in one small file that only a recovery code opens. `RecoveryCode` is 128 random bits written as seven groups of four letters and numbers. Recall makes that file only when someone turns the full backup on. It goes to their Google Drive with the backup, and `full-backup.json` keeps a copy on this Mac.
 
 ## Choices
 
