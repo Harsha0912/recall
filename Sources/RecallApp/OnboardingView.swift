@@ -4,6 +4,7 @@ import SwiftUI
 struct OnboardingView: View {
     let model: OnboardingModel
     let claudeCommand: String?
+    var onRestore: (() -> Void)?
     let runConnect: @Sendable (ClaudeEntry?) async -> ClaudeConnection
     let onSkip: () -> Void
     let onFinish: () -> Void
@@ -75,6 +76,8 @@ struct OnboardingView: View {
                     )
                     .foregroundStyle(.secondary)
 
+                    if let onRestore, model.offersRestore { restoreOffer(onRestore) }
+
                     ForEach(model.steps) { step in
                         OnboardingStepRow(step: step, note: step.note) {
                             Task { await model.allow(step.permission) }
@@ -142,6 +145,24 @@ struct OnboardingView: View {
         .frame(width: 560)
         .frame(maxHeight: model.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func restoreOffer(_ onRestore: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Moving from another Mac?").font(.headline)
+                Text(
+                    "Use your Google Drive backup and its recovery code to get your history back. Do "
+                        + "it before you start recording, skip or close this window: after that, "
+                        + "Recall starts a new history and can’t restore here. Need to find your code "
+                        + "first? Leave this window open, or choose Quit in the Recall menu. The offer "
+                        + "is still here when you reopen Recall."
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Restore from Google Drive…", action: onRestore)
+        }
     }
 
     private var choices: some View {

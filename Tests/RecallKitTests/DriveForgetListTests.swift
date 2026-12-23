@@ -71,7 +71,7 @@ import Testing
     for text in [try delete(from: start).summary, try delete(from: start).plainSummary] {
         #expect(text.contains("Google Drive may still have copies"))
         #expect(text.contains("Manage apps") && !text.contains("is pending"))
-        #expect(text.contains("also from another Mac"))
+        #expect(text.contains("also from another Mac") && text.contains("full backups"))
     }
     #expect(try !delete(from: Date(timeIntervalSinceNow: 2_592_000)).driveCopiesStay)
     let nothing = try deleter.delete(from: start.addingTimeInterval(-60), to: .distantFuture)

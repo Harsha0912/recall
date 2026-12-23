@@ -76,6 +76,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var googleBackUp = RetentionSchedule(interval: AppDelegate.googleBackUpInterval)
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
+    var fullBackupTries = AppDelegate.fullBackupSchedule
+    var isFullBackupRunning = false
+    var deletionTries = AppDelegate.deletionSchedule
+    var isSendingDeletions = false
+    var recordingsOnDrive: RecordingsCount?
+    var recordingsRound = 0
+    var recordingsMoved = false
+    var recordingsRoundAt: Date?
+    var couldNotCheckRecordings = false
+    var isBackingUp = false
+    var isRemovingOlderBackup = false
+    var backupRemovals = 0
+    var backupRefresh = 0
+    var googleAccount: DriveAccount?
+    var googleAccountTries = AppDelegate.recordingsSchedule
+    var googleSignInPage: URL?
+    var googleSignInNote: String?
+    var signsInAgain = false
+    var recordingsTries = AppDelegate.recordingsSchedule
+    var isCopyingRecordings = false
+    var unfinishedDeletes = 0
+    var recordingsRoundEndedAt: Date?
+    let welcomeResume = WelcomeResume()
+    var restoreChoice: RestoreChoice {
+        get { welcomeResume.choice }
+        set { welcomeResume.choice = newValue }
+    }
+    let fullBackupWindow = FullBackupWindow()
+    let secretClipboard = SecretClipboard()
     var todayReadAt: Date?
     var backupCheckDue = Date.distantPast
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
@@ -119,11 +148,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
         statusWriter.write(controller.state)
+        setUpGoogleDrive()
+        restoreChoice = RestoreChoice(isWaiting: holdForRestoreChoice())
+        if restoreChoice.isWaiting { HistoryBackup.clearLeftovers(in: dataDirectory) }
         showOnboardingIfNeeded(previous: statusWriter.previousRun)
         attachLifecycle()
         startHousekeeping()
-        setUpGoogleDrive()
-        start()
+        if !restoreChoice.isWaiting { start() }
         wireAppUpdater()
         followAppUpdater()
         watchForOtherCopy()
@@ -135,7 +166,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
-        window.showIfNeeded(controller: controller, previous: previous)
+        welcomeResume.start = { [weak window] in window?.startAfterResuming() }
+        window.restore =
+            restoreChoice.isWaiting ? { [weak self] in self?.showRestore() } : nil
+        window.onClosed = { [weak self] in
+            if self?.restoreChoice.welcomeClosed() == true { self?.start() }
+        }
+        let opened = window.showIfNeeded(controller: controller, previous: previous)
+        if !opened { _ = restoreChoice.welcomeClosed() }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -148,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meetings.shutdown()
         meetingPrompt.dismiss()
         meetingNotes.forget()
+        secretClipboard.clear()
         contextRange.shutdown()
         housekeeping?.invalidate()
         updateRequestPoll?.invalidate()
@@ -175,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func start(automatic: Bool = false) {
+        guard !restoreChoice.holdsStart else { return }
         guard !isStarting else {
             startsAgain = startsAgain || !automatic
             return
@@ -187,6 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cleanupDates.launched()
         Task {
             defer { finishStart() }
+            await Task.detached {
+                HistoryBackup.clearLeftovers(in: directory)
+            }.value
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 if !automatic { registerHotKeys(config.hotKeys) }
@@ -219,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.backupRemovalPending = pending
                 }
                 startupRecovery = nil
+                signOutAfterAnUnfinishedSetup()
                 findEarlierRecordings()
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
@@ -255,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 logger.error("open failed: \(String(describing: error), privacy: .public)")
             }
+            Task { await refreshFullBackup() }
         }
     }
 
@@ -370,6 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
+        welcomeResume.stateChanged(state)
         ownWindowScene.follow(state.control)
         updateRemoteAccess(state)
         meetings.refresh()

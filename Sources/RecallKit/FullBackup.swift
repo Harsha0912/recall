@@ -605,6 +605,7 @@ public struct FullRestore: Sendable {
             if store.hasOldArchive { try DriveCopiesLeft.mark(in: dataDirectory) }
             if FullBackupState.exists(in: dataDirectory) { try BackupLeft.mark(in: dataDirectory) }
             try FullBackupState.forget(in: dataDirectory)
+            try CleanupDates.forget(in: dataDirectory)
             try place()
         }
         return restore

@@ -56,6 +56,7 @@ package struct FullBackupFacts: Equatable, Sendable {
     package var keepsArchive = false
     package var mayHaveLeftACopy = false
     package var hasLeftBackup = false
+    package var earlierRecordings = 0
 
     package init() {}
 
@@ -114,9 +115,10 @@ package struct FullBackupStatus: Equatable, Sendable {
         "Recall’s backup records on this Mac are damaged, so backups have stopped. What you delete "
         + "now is deleted on this Mac, but stays in the copy on Google Drive."
     package static let deletingTheCopyYourself =
-        "To delete that copy yourself, open drive.google.com in a browser, then Settings → Manage "
-        + "apps → Recall → Options → Delete hidden app data. That deletes everything Recall keeps in "
-        + "this Google account, also another Mac’s backup and recordings that are only there."
+        "To delete that copy yourself, open drive.google.com in a browser with the Google account "
+        + "that holds it, then Settings → Manage apps → Recall → Options → Delete hidden app data. "
+        + "That deletes everything Recall keeps in that account: every full backup, also this Mac’s "
+        + "current one if it’s there, another Mac’s backup, and recordings that are only there."
     package static let leavingTheCopy =
         "You can turn the backup off and leave the encrypted copy on Google Drive. Someone with that "
         + "Google account and your recovery code could still restore it."
@@ -708,7 +710,20 @@ package struct FullBackupStatus: Equatable, Sendable {
                     + Self.whyWordsMatter
             }
         let steps = facts.clipsWithoutWords == 0 ? "" : " Then follow \(Self.howItWorksTitle)."
-        return "\(first)\(steps) \(Self.videoWithoutAddress)"
+        return Self.sentences(
+            "\(first)\(steps)",
+            Self.videoWithoutAddress,
+            Self.earlierRecordings(facts.earlierRecordings)
+        )
+    }
+
+    package static func earlierRecordings(_ count: Int) -> String? {
+        switch count {
+        case ...0: nil
+        case 1: "1 recording from an earlier history on this Mac isn’t in the backup either."
+        default:
+            "\(count) recordings from an earlier history on this Mac aren’t in the backup either."
+        }
     }
 
     private var erasingSteps: String {

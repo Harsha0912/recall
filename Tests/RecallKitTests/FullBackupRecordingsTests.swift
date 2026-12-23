@@ -483,6 +483,47 @@ private final class Mac: @unchecked Sendable {
         #expect(names.isSubset(of: mac.drive.names()))
     }
 
+    @Test func whatAnOlderRecallDeletesIsGoneOnceANewBackupIsComplete() async throws {
+        let mac = try Mac()
+        let gone = try mac.addSound(0)
+        let kept = try mac.addSound(1)
+        for title in ["Harbor", "Garden"] {
+            try mac.database.moments.insert(
+                Moment(
+                    timestamp: day,
+                    appName: "Notes",
+                    bundleID: "com.example.notes",
+                    windowTitle: title,
+                    text: "\(title) words",
+                    source: .accessibility
+                )
+            )
+        }
+        try await mac.turnOn()
+        try await mac.copy()
+        try mac.database.database.execute(
+            """
+            DELETE FROM moments WHERE window_title = 'Harbor';
+            DELETE FROM audio_segments WHERE file = '\(gone)';
+            """
+        )
+        try FileManager.default.removeItem(at: mac.folder.appendingPathComponent(gone))
+
+        #expect(try !mac.database.hasDeletionsWaitingForBackup())
+        let early = try await mac.restored()
+        #expect(try early.database.moments.search("Harbor").count == 1)
+
+        _ = try await mac.backup().run(now: later.addingTimeInterval(60))
+        try await mac.copy()
+
+        #expect(try mac.onDrive() == [kept])
+        #expect(!mac.drive.names().contains { $0.hasSuffix(gone) })
+        let new = try await mac.restored()
+        #expect(try new.database.moments.search("Harbor").isEmpty)
+        #expect(try new.database.moments.search("Garden").count == 1)
+        #expect(try new.database.mediaFilePaths() == [kept])
+    }
+
     @Test func anUploadThatArrivesLateGoesTooWhenTurningOff() async throws {
         let mac = try Mac()
         let file = try mac.addSound(0)

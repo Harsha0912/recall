@@ -22,6 +22,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
     var menuBarItemShown: () -> Bool? = { nil }
+    var restore: (() -> Void)?
+    var onClosed: () -> Void = {}
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -53,6 +55,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         )
         show(returning: returns, moved: moved, inFront: returns || moved || opened)
         return true
+    }
+
+    func historyIsBack() {
+        restore = nil
+        model?.offersRestore = false
     }
 
     func bringForwardIfVisible() -> Bool {
@@ -105,6 +112,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let view = OnboardingView(
             model: model,
             claudeCommand: setup?.command,
+            onRestore: restore,
             runConnect: { reviewed in
                 await Task.detached {
                     setup?.connectFromApp(replacing: reviewed) ?? .failed(127)
@@ -172,11 +180,18 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         AccessibilityNotification.Announcement(error).post()
     }
 
-    private func finish(startRecording: Bool) {
+    func startAfterResuming() {
+        finish(startRecording: true, onlyIfResumed: true)
+        if let window, model?.startError != nil { Self.bringForward(window) }
+    }
+
+    private func finish(startRecording: Bool, onlyIfResumed: Bool = false) {
         guard let model, let window else { return }
         let startRecording = startRecording && !model.keepsRecording
         if startRecording {
-            guard model.startRecording(in: dataDirectory) else { return announceProblem() }
+            guard model.startRecording(in: dataDirectory, onlyIfResumed: onlyIfResumed) else {
+                return announceProblem()
+            }
         } else {
             guard model.skip(firstPauseSaved: firstPauseSaved, in: dataDirectory) else {
                 return announceProblem()
@@ -184,6 +199,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         }
         model.stopPolling()
         self.model = nil
+        onClosed()
         guard startRecording else {
             self.window = nil
             window.close()

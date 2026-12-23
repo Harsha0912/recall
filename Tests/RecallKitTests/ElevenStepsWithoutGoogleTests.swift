@@ -87,7 +87,58 @@ private final class StepCopy: @unchecked Sendable {
             ],
             showing: []
         )
+        try addSound(name, at: time)
         return file
+    }
+
+    private func addSound(_ name: String, at time: Date) throws {
+        let sound = Data("sound of \(name)".utf8)
+        let file = try EncryptedFileStore.open(in: folder, keyStore: keys).write(
+            sound,
+            kind: .audio,
+            startedAt: time,
+            fileExtension: "m4a"
+        )
+        let saved = try database.audioSegments.insert(
+            AudioSegment(
+                stream: .mic,
+                file: file,
+                startedAt: time,
+                endedAt: time.addingTimeInterval(20),
+                bytes: sound.count
+            )
+        )
+        try database.transcripts.insert(
+            TranscriptRecord(
+                audioSegmentID: saved.id,
+                stream: .mic,
+                startedAt: time,
+                endedAt: time.addingTimeInterval(20),
+                speaker: "Made-up speaker",
+                text: "spoken \(name)"
+            )
+        )
+    }
+
+    func addText(_ title: String, pages: Int, from time: Date) throws {
+        for page in 0..<pages {
+            let words = (0..<1_500).map { "word\(($0 * 7_919 + page * 104_729) % 900_000)" }
+            try database.moments.insert(
+                Moment(
+                    timestamp: time.addingTimeInterval(Double(page) * 60),
+                    appName: "Drive test",
+                    bundleID: "test.drive",
+                    windowTitle: "Made-up \(title) \(page)",
+                    text: words.joined(separator: " "),
+                    source: .accessibility
+                )
+            )
+        }
+    }
+
+    func countText(_ title: String) throws -> Int {
+        try database.moments.moments(from: .distantPast, to: .distantFuture)
+            .count { $0.windowTitle.hasPrefix("Made-up \(title) ") }
     }
 
     func has(_ name: String) throws -> Bool {
@@ -105,6 +156,16 @@ private final class StepCopy: @unchecked Sendable {
         return found[0].file
     }
 
+    func sound(of name: String) throws -> String {
+        let time = now.addingTimeInterval(-(try #require(hoursAgo[name])) * 3_600)
+        let found = try database.audioSegments.segments(
+            from: time.addingTimeInterval(-1),
+            to: time.addingTimeInterval(1)
+        )
+        try #require(found.count == 1)
+        return found[0].file
+    }
+
     func isHere(_ file: String) throws -> Bool {
         FileManager.default.fileExists(atPath: try recordings.url(for: file).path)
     }
@@ -114,6 +175,9 @@ private final class StepCopy: @unchecked Sendable {
         _ = try await #require(try backup().player()).restore(file)
         let store = try EncryptedFileStore.open(in: folder, keyStore: keys)
         #expect(try store.read(file) == Data(repeating: 7, count: 4_096), "\(name)")
+        let sound = try sound(of: name)
+        _ = try await #require(try backup().player()).restore(sound)
+        #expect(try store.read(sound) == Data("sound of \(name)".utf8), "\(name)")
     }
 
     func backup() throws -> FullBackup {
@@ -200,12 +264,12 @@ private final class StepCopy: @unchecked Sendable {
 
     @Test func allElevenSteps() async throws {
         let first = try await copyWithABackup()
-        let golf = try first.recording(of: deletedPage)
-        #expect(drive.names().contains { $0.hasSuffix(golf) })
+        let golf = [try first.recording(of: deletedPage), try first.sound(of: deletedPage)]
+        for file in golf { #expect(drive.names().contains { $0.hasSuffix(file) }) }
 
         try first.deleteTheLastHour()
         try await first.sendTheDelete()
-        #expect(!drive.names().contains { $0.hasSuffix(golf) })
+        for file in golf { #expect(!drive.names().contains { $0.hasSuffix(file) }) }
         first.quit()
 
         let empty = StepCopy(drive)
@@ -225,7 +289,7 @@ private final class StepCopy: @unchecked Sendable {
         try await empty.play("delta")
 
         let newer = drive.files().filter { !older.contains($0.id) }
-        #expect(newer.compactMap { RecordingName($0.name) }.count == keptPages.count)
+        #expect(newer.compactMap { RecordingName($0.name) }.count == 2 * keptPages.count)
         try await empty.removeTheOlderBackup()
         let left = drive.files()
         #expect(left.map(\.id) == newer.map(\.id))
@@ -270,39 +334,114 @@ private final class StepCopy: @unchecked Sendable {
     }
 
     @Test(arguments: [false, true])
+    func aDeleteOnARestoredMacSaysWhatTheOlderBackupKeeps(hasOwnBackup: Bool) async throws {
+        let first = try await copyWithABackup()
+        first.quit()
+        let new = try await restored()
+        var source = try #require(RestoredBackup.load(in: new.folder))
+        source.restoredAt = now
+        try source.save(in: new.folder)
+        if hasOwnBackup { try await new.backUpEverything(with: code) }
+
+        let report = try RecentDeleter(database: new.database, mediaFolder: new.recordings)
+            .deleteLast(minutes: 60, now: now)
+        #expect(report.records.moments == 1)
+        #expect(report.records.backupRemovalPending == hasOwnBackup)
+        let kept = hasOwnBackup ? BackupLeft.sourceNote : BackupLeft.sourceNoteWhileOff
+        #expect(report.summary.contains(kept))
+        let pending = "Removal from your full backup is pending."
+        #expect(report.summary.contains(pending) == hasOwnBackup)
+        #expect(try !new.has(deletedPage))
+    }
+
+    private func limit(
+        on copy: StepCopy,
+        at time: Date,
+        text: Bool,
+        removing: (StoreSizes) -> Int64
+    )
+        throws -> RetentionPolicy
+    {
+        _ = try copy.database.purgeDeletedContent()
+        let sizes = try StorageUsage.measure(
+            dataDirectory: copy.folder,
+            database: copy.database,
+            now: time,
+            growth: false
+        ).sizes
+        return RetentionPolicy(
+            videoDays: 3_650,
+            audioDays: 3_650,
+            textDays: 3_650,
+            budgetBytes: sizes.total - sizes.backups - removing(sizes),
+            deletesOldTextWhenFull: text
+        )
+    }
+
+    private func cleanUp(_ copy: StepCopy, at time: Date, _ limit: RetentionPolicy) throws
+        -> BudgetReport
+    {
+        let job = RetentionJob(
+            database: try copy.database,
+            mediaFolder: copy.recordings,
+            policy: limit
+        )
+        return try #require(try job.run(now: time).budget)
+    }
+
+    @Test(arguments: [false, true])
     func aCleanupForSpaceKeepsWhatIsOnlyInTheBackup(hasOwnBackup: Bool) async throws {
         let first = try await copyWithABackup()
         first.quit()
         let new = try await restored()
         if hasOwnBackup { try await new.backUpEverything(with: code) }
         let hotel = try new.addPage("hotel", at: now.addingTimeInterval(-60), bytes: 3_000_000)
-        let onlyOnDrive = try keptPages.map(new.recording)
+        let onlyOnDrive = try keptPages.map(new.recording) + keptPages.map(new.sound)
         for file in onlyOnDrive { #expect(try !new.isHere(file)) }
 
         let later = now.addingTimeInterval(2 * 24 * 3_600)
-        let sizes = try StorageUsage.measure(
-            dataDirectory: new.folder,
-            database: new.database,
-            now: later,
-            growth: false
-        ).sizes
-        let limit = RetentionPolicy(
-            videoDays: 3_650,
-            audioDays: 3_650,
-            textDays: 3_650,
-            budgetBytes: sizes.total - sizes.backups - 1_000_000,
-            deletesOldTextWhenFull: false
-        )
-        let report = try RetentionJob(
-            database: new.database,
-            mediaFolder: new.recordings,
-            policy: limit
-        )
-        .run(now: later)
-        #expect(report.budget?.videoSegments.map(\.file) == [hotel])
+        let limit = try limit(on: new, at: later, text: false) { _ in 1_000_000 }
+        let report = try cleanUp(new, at: later, limit)
+        #expect(report.videoSegments.map(\.file) == [hotel])
 
         let files = try new.database.mediaFilePaths()
         for file in onlyOnDrive { #expect(files.contains(file), "\(file)") }
         for name in keptPages { try await new.play(name) }
+    }
+
+    @Test(arguments: [false, true], [1, 3])
+    func aCleanupOfOldTextStopsAtWhatIsOnlyInTheBackup(hasOwnBackup: Bool, quarters: Int64)
+        async throws
+    {
+        let day: TimeInterval = 24 * 3_600
+        let first = StepCopy(drive)
+        try first.makeHistory()
+        try first.addText("older", pages: 20, from: now.addingTimeInterval(-6 * day))
+        let video = try first.addPage("india", at: now.addingTimeInterval(-5 * day))
+        try first.addText("newer", pages: 20, from: now.addingTimeInterval(-4 * day))
+        try await first.backUpEverything(with: code)
+        first.quit()
+        let new = try await restored()
+        if hasOwnBackup { try await new.backUpEverything(with: code) }
+        #expect(try !new.isHere(video))
+
+        let limit = try limit(on: new, at: now, text: true) { $0.text / 4 * quarters }
+        let report = try cleanUp(new, at: now, limit)
+        #expect((report.textRecords > 0) == (quarters == 1))
+        #expect(
+            report.summary.contains("may be only in your Google Drive backup") == (quarters == 3)
+        )
+
+        #expect(try new.database.mediaFilePaths().contains(video))
+        #expect(try new.has("india"))
+        #expect(try new.countText("newer") == 20)
+        if hasOwnBackup {
+            try await new.copyRecordings()
+            let line = try #require(try new.database.currentBackupLine()).id
+            let own = drive.names().compactMap(RecordingName.init).filter { $0.line == line }
+            #expect(own.map(\.file).contains(video))
+        }
+        _ = try await #require(try new.backup().player()).restore(video)
+        #expect(try new.isHere(video))
     }
 }

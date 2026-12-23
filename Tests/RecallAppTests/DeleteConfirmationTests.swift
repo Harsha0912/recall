@@ -127,6 +127,8 @@ func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     var leftCopy = clean
     leftCopy.records.backupErrors = ["a copy"]
     let unfinished = DeletionReport(records: DeletedRecords(moments: 3, purged: false))
+    var staysInBackup = clean
+    staysInBackup.records.backupCannotBeReached = true
     #expect(await takesKeyboard(clean) == [true])
     #expect(await takesKeyboard(unfinished) == [false])
     #expect(await takesKeyboard(leftFile) == [false])
@@ -135,4 +137,5 @@ func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     onDrive.driveCopiesStay = true
     #expect(await takesKeyboard(onDrive) == [false])
     #expect(onDrive.summary.contains("Google Drive may still have copies"))
+    #expect(await takesKeyboard(staysInBackup) == [false])
 }

@@ -37,12 +37,15 @@ public struct RetentionJob: Sendable {
         steady: CleanupDates.Steady = .now,
         tidies: Bool = false
     ) throws -> DateJump? {
-        let jump = try dates.check(
+        var jump = try dates.check(
             now: now,
             steady: steady,
             asksAfter: policy.asksAfterJump,
             newestRecording: newestRecording
         )
+        if let days = jump?.days, let restoredAt = restoredAt {
+            jump?.isRestored = now.addingTimeInterval(-Double(days) * Self.day) < restoredAt
+        }
         if let jump, tidies {
             _ = try? MediaSweep(
                 database: database,
@@ -51,6 +54,10 @@ public struct RetentionJob: Sendable {
             ).run(now: now, sparing: jump.spared)
         }
         return jump
+    }
+
+    private var restoredAt: Date? {
+        RestoredBackup.load(in: mediaFolder.dataDirectory)?.restoredAt
     }
 
     private func newestRecording(notAfter end: Date) throws -> Date? {
@@ -63,8 +70,11 @@ public struct RetentionJob: Sendable {
     public func oldRecordings(now: Date = Date()) throws -> OldRecordings {
         let report = try run(now: now, dryRun: true)
         let budget = report.budget
-        let videos = report.videoSegments.filter { isOnThisMac($0.file) }.count + report.localOnly
-        let sounds = report.audioSegments.filter { isOnThisMac($0.file) }.count
+        let hasBackup = RestoredBackup.mayHoldRecordings(of: mediaFolder.dataDirectory)
+        func isStillSomewhere(_ file: String) -> Bool { hasBackup || isOnThisMac(file) }
+        let videos =
+            report.videoSegments.filter { isStillSomewhere($0.file) }.count + report.localOnly
+        let sounds = report.audioSegments.filter { isStillSomewhere($0.file) }.count
         let moreVideos: Int = budget?.videoSegments.count ?? 0
         let moreLocalOnly: Int = budget?.localOnly ?? 0
         let moreSounds: Int = budget?.audioSegments.count ?? 0
@@ -84,6 +94,11 @@ public struct RetentionJob: Sendable {
             )
         }
         old.olderText = budget?.needsText ?? false
+        if hasBackup {
+            let neverSent = try RestoredBackup.neverSent(in: database)
+            let files = report.videoSegments.map(\.file) + report.audioSegments.map(\.file)
+            old.onlyInBackup = files.count { !neverSent.contains($0) && !isOnThisMac($0) }
+        }
         return old
     }
 

@@ -54,3 +54,13 @@ Recordings that are on Drive and not on this Mac can't be played any more after 
 - While both Macs' folders exist, Drive holds the older recordings twice.
 
 Code: `FullBackup+Recordings.swift`, `StoredRecordings.swift` and `RecordingName.swift` in `Sources/RecallKit`. Tests: `FullBackupRecordingsTests.swift`.
+
+## Nothing is sent while a delete isn't finished
+
+Between the click on Delete and its result, no backup and no upload of recordings starts, also while Recall asks whether to try again. Recall looks again after the first checks. An upload that is already running goes on until the delete is saved. What should go is still there then. Deletions are still sent, also while the result is open.
+
+## Making room leaves alone what is only in the backup, with one exception
+
+On a restored Mac, many recordings are only on Google Drive. The storage limit picks only video and audio that is on this Mac. But deleting old text for room (`storage.deleteOldTextWhenFull`) deletes everything from that time, also the entries of recordings without a file here, and the backup then removes its copies. That frees no space on this Mac. So with a backup or after a restore, that cleanup stops at the first recording that has no file here (`StorageBudget.firstOnlyInBackup`), and says so. Browser video that Recall saved without an address doesn't count there, because it is never in the backup. Neither do recordings that the time limits remove in the same cleanup, so a dry run and the question below name the text that really goes. One exception stays: when text goes, later videos of Recall's own windows can go with it, also ones that are only in the backup.
+
+The time limits still apply to those recordings, as on the old Mac. A restore removes `cleanup-dates.json`, so Recall compares the date with the newest restored recording. If that is long ago, it asks first. The question says that the history was restored, counts recordings that are only in the backup, and says that deleting those is final.

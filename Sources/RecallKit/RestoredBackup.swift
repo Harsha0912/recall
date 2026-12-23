@@ -12,6 +12,17 @@ struct RestoredBackup: Codable, Equatable {
         self.account == account && self.backup == backup
     }
 
+    static func mayHoldRecordings(of dataDirectory: URL) -> Bool {
+        [fileName, FullBackupState.fileName].contains {
+            FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent($0).path)
+        }
+    }
+
+    static func neverSent(in database: RecallDatabase) throws -> Set<String> {
+        try database.video.filesWithoutFrames()
+            .filter { CoverageFiles.localPath(forWitness: $0) != nil }
+    }
+
     static func load(in dataDirectory: URL) -> RestoredBackup? {
         let file = dataDirectory.appendingPathComponent(fileName)
         return (try? Data(contentsOf: file)).flatMap {

@@ -465,6 +465,9 @@ extension MenuState {
                 action: .settings(.diagnostics)
             )
         }
+        if let warning = fullBackup?.menuWarning {
+            return MenuButton(title: warning + "…", action: .settings(.storage))
+        }
         if googleDrive?.isOn == true {
             return MenuButton(title: "Storage Limits Are Off…", action: .settings(.storage))
         }

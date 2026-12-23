@@ -360,6 +360,105 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
     #expect(left.first.map { $0.timestamp > fixture.hoursAgo(200) } == true)
 }
 
+@Test(arguments: ["full-backup-source.json", "full-backup.json", nil])
+func aRecordingThatIsOnlyInTheBackupOutlivesTheCleanupForSpace(marker: String?) throws {
+    let fixture = try BudgetFixture()
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
+    try fixture.addVideo(hoursAgo: 150)
+    func videos() throws -> [VideoSegment] {
+        try fixture.database.video.segments(from: .distantPast, to: .distantFuture)
+    }
+    let file = try #require(try videos().first?.file)
+    try fixture.media.delete(file)
+    if let marker {
+        let url = fixture.media.dataDirectory.appendingPathComponent(marker)
+        try Data("{}".utf8).write(to: url)
+    }
+    let start = try fixture.total()
+
+    if marker != nil {
+        let some = try fixture.run(budget: start * 9 / 10, deletesOldText: true)
+        #expect((some.budget?.textRecords ?? 0) > 0)
+        #expect(try videos().map(\.file) == [file])
+    }
+    let report = try fixture.run(budget: start / 2, deletesOldText: true)
+    let left = try fixture.database.moments.moments(from: .distantPast, to: .distantFuture)
+
+    #expect(try videos().map(\.file) == (marker == nil ? [] : [file]))
+    #expect((left.count >= 150) == (marker != nil))
+    #expect(report.summary.contains("only in your Google Drive backup") == (marker != nil))
+}
+
+@Test(arguments: [true, false])
+func theDateQuestionCountsRecordingsThatAreOnlyInTheBackup(hasBackup: Bool) throws {
+    let fixture = try BudgetFixture()
+    try fixture.addVideo(hoursAgo: 1_000)
+    let segments = try fixture.database.video.segments(from: .distantPast, to: .distantFuture)
+    try fixture.media.delete(try #require(segments.first).file)
+    if hasBackup {
+        let url = fixture.media.dataDirectory.appendingPathComponent(RestoredBackup.fileName)
+        try Data("{}".utf8).write(to: url)
+    }
+    let old = try RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(videoDays: 14, audioDays: 30)
+    ).oldRecordings(now: fixture.now)
+    #expect(old.videos == (hasBackup ? 1 : 0))
+    #expect(old.onlyInBackup == (hasBackup ? 1 : 0))
+}
+
+@Test func theDateQuestionNamesTheTextThatGoesOnceTheBackupsRecordingsAreGone() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
+    try fixture.addVideo(hoursAgo: 150)
+    let videos = try fixture.database.video.segments(from: .distantPast, to: .distantFuture)
+    try fixture.media.delete(try #require(videos.first).file)
+    try Data("{}".utf8).write(
+        to: fixture.media.dataDirectory.appendingPathComponent(RestoredBackup.fileName)
+    )
+    let job = RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(
+            videoDays: 5,
+            audioDays: 5,
+            budgetBytes: try fixture.total() / 2,
+            deletesOldTextWhenFull: true
+        )
+    )
+
+    let asked = try job.oldRecordings(now: fixture.now)
+    let report = try job.run(now: fixture.now)
+
+    #expect(asked.videos == 1 && asked.onlyInBackup == 1)
+    #expect((report.budget?.textRecords ?? 0) > 0)
+    #expect(asked.olderText)
+}
+
+@Test func videoThatWasNeverSentDoesNotHoldTheCleanupForSpace() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
+    let start = fixture.hoursAgo(150)
+    _ = try fixture.database.video.insertSegment(
+        VideoSegment(
+            displayID: 1,
+            file: fixture.media.newRelativePath(kind: .video, date: start, fileExtension: "mp4"),
+            startedAt: start,
+            endedAt: start.addingTimeInterval(60),
+            bytes: fileBytes,
+            width: 64,
+            height: 36
+        )
+    )
+    try Data("{}".utf8).write(
+        to: fixture.media.dataDirectory.appendingPathComponent(FullBackupState.fileName)
+    )
+    let report = try fixture.run(budget: try fixture.total() / 2, deletesOldText: true)
+    #expect((report.budget?.textRecords ?? 0) > 0)
+    #expect(!report.summary.contains("only in your Google Drive backup"))
+}
+
 @Test func aMostlyAudioHistoryOverBudgetLosesOnlyItsOldestText() throws {
     let fixture = try BudgetFixture()
     for index in 0..<3 {

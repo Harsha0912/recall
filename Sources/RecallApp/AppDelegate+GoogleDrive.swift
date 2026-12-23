@@ -58,6 +58,7 @@ extension AppDelegate {
                 ?? (session == nil ? Self.cannotReachDriveNote : nil)
         )
         controller.update { $0.googleDrive = status }
+        await refreshFullBackup()
     }
 
     func followGoogleDriveSwitch() {
@@ -86,12 +87,10 @@ extension AppDelegate {
         googleBackUp.markRun(at: now)
         isGoogleBackUpRunning = true
         let database = context.database
-        let archiver = MediaArchiver(
-            drive: DriveClient(accessToken: { try await session.accessToken() }),
-            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
-        )
+        let media = MediaFolder(dataDirectory: context.dataDirectory)
         Task {
             defer { isGoogleBackUpRunning = false }
+            let archiver = MediaArchiver(drive: await session.pinnedClient(), mediaFolder: media)
             guard (try? await session.isSignedIn()) == true else {
                 return await showGoogleDrive(note: nil)
             }
@@ -118,35 +117,33 @@ extension AppDelegate {
     func googleDriveRestorer(media: MediaFolder) -> MediaRestorer? {
         guard keepsOldMediaOnGoogleDrive, let session = googleDrive?.session else { return nil }
         return MediaRestorer(
-            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            drive: session.driveClient(),
             mediaFolder: media
         )
     }
 
     private func signInToGoogleDrive(_ client: GoogleClient, _ session: DriveSession) {
-        guard googleSignIn == nil else { return }
+        guard googleSignIn == nil else {
+            if let page = googleSignInPage { _ = NSWorkspace.shared.open(page) }
+            return
+        }
+        googleSignInNote =
+            "Finish on Google’s page in your browser. If you closed it, choose the button again."
         googleSignIn = Task {
+            await refreshFullBackup()
             var note: String?
             do {
-                let receiver = try await SignInReceiver()
-                defer { receiver.stop() }
-                let timer = Task {
-                    try await Task.sleep(for: Self.googleSignInTimeout)
-                    receiver.stop()
-                }
-                defer { timer.cancel() }
-                let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
-                _ = NSWorkspace.shared.open(try signIn.authorizationURL())
-                try await session.finishSignIn(signIn, callback: try await receiver.callback())
+                try await signIn(client, session)
                 logger.log("google drive: signed in")
-                if !keepsOldMediaOnGoogleDrive { try await session.signOut() }
+                if !keepsOldMediaOnGoogleDrive { try await signOutIfUnused(session) }
             } catch is CancellationError {
                 note = "Google sign-in was not finished in time. Try again."
             } catch {
                 logger.error("google drive sign-in: \(String(describing: error), privacy: .public)")
-                note = "Google sign-in failed: \(error)"
+                note = "Google sign-in didn’t work. Check your connection and try again."
             }
             googleSignIn = nil
+            googleSignInNote = note
             await showGoogleDrive(note: note)
         }
     }
@@ -154,12 +151,14 @@ extension AppDelegate {
     static func turnOffText(canReachDrive: Bool) -> String {
         let deleting: String =
             canReachDrive
-            ? "\(whatDeletingCopiesReaches) That can’t be undone. Recall signs out of Google."
+            ? "\(whatDeletingCopiesReaches) That can’t be undone. Recall signs out of Google "
+                + "if nothing else needs it."
             : "This version of Recall can’t reach Google Drive to delete them."
         return "Once this is off, you can’t turn it on again, and your time and space limits "
             + "apply. At the next cleanup, Recall deletes recordings, text and old database copies past "
-            + "them from this Mac, also recordings that never reached Google Drive. To keep them longer, "
-            + "choose Cancel and raise the limits in config.json first.\n\n"
+            + "them from this Mac, also recordings that never reached Google Drive. If Back Up "
+            + "Everything is on, they go from that backup too. To keep them longer, choose Cancel "
+            + "and raise the limits in config.json first.\n\n"
             + "Recall can’t play recordings that are only on Google Drive any more. Google Drive may "
             + "also have copies of recordings that are still on this Mac.\n\n"
             + "If you keep the copies, Recall can’t delete them later, even when you delete a "
@@ -169,7 +168,7 @@ extension AppDelegate {
 
     static let whatDeletingCopiesReaches =
         "Turn Off, Delete Copies removes all video and audio Recall archived in this Google "
-        + "account, also from another Mac."
+        + "account, also from another Mac, but leaves full backups."
 
     static let leftCopiesText =
         "Google Drive may still have copies of recordings you deleted, because Recall couldn’t "
@@ -244,8 +243,8 @@ extension AppDelegate {
                 findEarlierRecordings()
                 logger.log("google drive: turned off, deleted copies \(deleteCopies)")
                 if let session {
-                    try await session.signOut()
-                } else {
+                    try await signOutIfUnused(session)
+                } else if !isFullBackupOn {
                     try TokenVault.keychain().remove()
                 }
             } catch {
@@ -274,7 +273,7 @@ extension AppDelegate {
         -> Int
     {
         let archiver = MediaArchiver(
-            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            drive: await session.pinnedClient(),
             mediaFolder: MediaFolder(dataDirectory: dataDirectory)
         )
         return try await archiver.deleteEveryCopy(ifAnyBelongsTo: database)
@@ -283,7 +282,7 @@ extension AppDelegate {
     private func forgetDeletedCopies(_ session: DriveSession) async {
         guard let database = context?.database else { return }
         let archiver = MediaArchiver(
-            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            drive: await session.pinnedClient(),
             mediaFolder: MediaFolder(dataDirectory: dataDirectory)
         )
         do {

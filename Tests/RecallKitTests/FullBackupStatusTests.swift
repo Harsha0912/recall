@@ -103,6 +103,18 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
         #expect(!on { _ in }.lines(now: day).contains(BackupLeft.note))
     }
 
+    @Test(arguments: [
+        (0, nil), (1, "1 recording from an earlier history on this Mac isn’t"),
+        (3, "3 recordings from an earlier history on this Mac aren’t"),
+    ])
+    func recordingsFromAnEarlierHistoryAreSaidBeforeErasing(count: Int, text: String?) throws {
+        let lines = on { $0.facts.earlierRecordings = count }.lines(now: day)
+        let last = try #require(lines.last)
+        #expect(last.contains(FullBackupStatus.videoWithoutAddress))
+        #expect(last.contains("earlier history") == (text != nil))
+        if let text { #expect(last.contains(text)) }
+    }
+
     @Test func theLastGoodBackupIsSaidWhileANewerOneFails() {
         let last = "Last complete backup: what Recall had saved by \(shown(day))."
         for change: (inout FullBackupStatus) -> Void in [

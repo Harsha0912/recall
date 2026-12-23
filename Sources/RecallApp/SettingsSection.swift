@@ -196,6 +196,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 if let note = drive.note { entries.append(.info(note)) }
             }
             if let note = state.driveCopiesNote { entries.append(.info(note)) }
+            if let backup = state.fullBackup {
+                entries += Self.fullBackupEntries(backup, isDatabaseOpen: state.isDatabaseOpen)
+                button(PrivacyPolicy.title, .openPrivacyPolicy)
+            }
         case .permissions:
             button("Request Missing Permissions…", .requestPermissions)
         case .developer:
@@ -241,6 +245,81 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries.append(.info(state.videoNote.joined(separator: " ")))
             }
             entries += state.sourceLines.map(MenuEntry.info)
+        }
+        return entries
+    }
+
+    static func fullBackupEntries(
+        _ backup: FullBackupStatus,
+        isDatabaseOpen: Bool,
+        now: Date = .now
+    ) -> [MenuEntry] {
+        let first =
+            if backup.isTurningOff, backup.hasDamagedRecords {
+                MenuButton(
+                    title: "Leave the Copy There…",
+                    action: .leaveBackupCopy,
+                    isEnabled: isDatabaseOpen && !backup.isRemovingBackup
+                )
+            } else if backup.isTurningOff {
+                MenuButton(
+                    title: "Try Removing Again",
+                    action: .retryTurningOff,
+                    isEnabled: isDatabaseOpen && !backup.isRemovingBackup
+                )
+            } else if backup.isOn || backup.isUnreadable {
+                MenuButton(
+                    title: "Back Up Everything to Google Drive",
+                    action: .toggleFullBackup,
+                    isChecked: true,
+                    isEnabled: isDatabaseOpen && !backup.isRemovingBackup
+                )
+            } else {
+                MenuButton(
+                    title: "Connect Google Drive",
+                    action: .connectGoogleDrive,
+                    isEnabled: isDatabaseOpen
+                )
+            }
+        let isFree =
+            isDatabaseOpen && !backup.isRunning && !backup.isRemovingOlderBackup
+            && !backup.needsSignIn
+        var entries: [MenuEntry] = [.button(first)]
+        entries += backup.lines(now: now).map { .info($0) }
+        if backup.offersSignIn {
+            let title = "Sign in to Google Drive again…"
+            entries.append(.button(MenuButton(title: title, action: .signInToGoogleDrive)))
+            if let note = backup.signInNote { entries.append(.info(note)) }
+        }
+        if backup.isOn, !backup.hasDamagedRecords {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Back Up Now",
+                        action: .backUpNow,
+                        isEnabled: isFree
+                    )
+                )
+            )
+        }
+        if backup.offersOldMacsRemoval {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Remove the Older Backup…",
+                        action: .removeOldMacsBackup,
+                        isEnabled: isFree
+                    )
+                )
+            )
+        }
+        let more = backup.howItWorks().map { MenuEntry.info($0) }
+        if !more.isEmpty { entries.append(.submenu(FullBackupStatus.howItWorksTitle, more)) }
+        if !isDatabaseOpen, backup.restoreOffer != .none {
+            let title =
+                backup.restoreOffer == .unlock
+                ? "Unlock with Your Recovery Code…" : "Restore from Google Drive…"
+            entries.append(.button(MenuButton(title: title, action: .restoreFromDrive)))
         }
         return entries
     }
