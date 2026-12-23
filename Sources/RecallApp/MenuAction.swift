@@ -53,6 +53,15 @@ enum MenuAction: Equatable {
     case quitClosingConnections
 }
 
+extension MenuAction {
+    var worksBehindMessage: Bool {
+        switch self {
+        case .control(.pause), .control(.resume), .control(.togglePause), .control(.pauseFor): true
+        default: false
+        }
+    }
+}
+
 struct FrontApp: Equatable {
     var name: String
     var bundleID: String
