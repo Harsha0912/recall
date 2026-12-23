@@ -17,8 +17,10 @@ turn() {
   KNOWN_STEPS="$2" "$a/MacOS/RecallApp" >> "$d/app.out" 2>&1 & app=$!
   for i in $(seq 900); do kill -0 $app 2>/dev/null || break; sleep 1; done
   kill -0 $app 2>/dev/null && { echo "TURN TIMED OUT" >> "$d/app.out"; kill $app; sleep 5; kill -9 $app 2>/dev/null; }
-  sleep 3
+  sed -n "$((shown + 1)),\$p" "$d/app.out" | grep -E '^(KNOWN|TURN)|rror' | cut -c1-900 | head -80 >> "$p/night.log"
+  shown=$(wc -l < "$d/app.out"); sleep 3
 }
+shown=0; : > "$d/app.out"
 caffeinate -d -t 7200 &
 config 300 300 300 1000 false
 case "${1:-short}" in
@@ -42,8 +44,7 @@ turn "storage limit" "budget,files"
 turn "after a restart" "same,files";;
 esac
 pkill -f "$d/Stage"; pkill -x Stage; pkill caffeinate
-grep -E '^(KNOWN|TURN)|rror' "$d/app.out" | cut -c1-900 | head -200 >> "$p/night.log"
 security delete-generic-password -s invalid.recall.known-history > /dev/null 2>&1
-rm -rf "$d"; touch "$p/done"
+rm -rf "$d"; echo "PART ${1:-short} COMPLETE" >> "$p/night.log"
 exit 0
 }
