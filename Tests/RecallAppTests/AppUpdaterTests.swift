@@ -366,6 +366,157 @@ struct UpdateWaitTests {
         )
     }
 
+    @Test func anUpdateHeldByALockedMacGoesOnAfterTheUnlock() {
+        for automatic in [true, false] {
+            let rig = Rig()
+            rig.mayStart = true
+            rig.idle = 1_000
+            let updater = rig.make()
+            if automatic {
+                updater.setConsent(.automatic)
+            } else {
+                updater.updateNow(from: .menu)
+                let offer = UpdateOffer(
+                    version: "2.0",
+                    bytes: 1,
+                    downloaded: false,
+                    informationOnly: false,
+                    majorUpgrade: false
+                )
+                #expect(updater.updateNowFound(offer) == .install)
+            }
+            rig.wait = .locked
+            if automatic {
+                rig.download(updater)
+            } else {
+                #expect(
+                    updater.postponeRelaunch(version: "2.0", relaunch: { rig.relaunches += 1 })
+                )
+            }
+            for _ in 0..<720 {
+                rig.advance(5)
+                updater.tick()
+            }
+            #expect(rig.installs + rig.relaunches == 0)
+            #expect(updater.waitingFor == .locked)
+
+            rig.wait = nil
+            for _ in 0..<4 {
+                updater.tick()
+                rig.advance(5)
+            }
+            #expect(rig.installs + rig.relaunches == 1)
+        }
+    }
+
+    @Test func nothingInstallsUntilThisVersionCanComeBack() {
+        let rig = Rig()
+        rig.mayStart = true
+        rig.idle = 1_000
+        let updater = rig.make()
+        var watched = 0
+        updater.watchRelaunch = { watched += 1 }
+        updater.wayBack = { .noWayBack }
+        updater.setConsent(.automatic)
+        rig.download(updater)
+        updater.tick()
+        #expect(rig.installs == 0)
+        #expect(updater.waitingFor == .noWayBack)
+        #expect(updater.postponeRelaunch(version: "2.0", relaunch: { rig.relaunches += 1 }))
+        updater.tick()
+        #expect(rig.relaunches == 0)
+
+        updater.wayBack = { nil }
+        updater.tick()
+        #expect(rig.relaunches == 1)
+        #expect(watched == 0)
+        updater.relaunching()
+        #expect(watched == 1)
+    }
+
+    @Test func anUpdateThatFellThroughEndsItsWatchOnce() {
+        let rig = Rig()
+        let updater = rig.make()
+        var ended = 0
+        updater.endWatch = { ended += 1 }
+        updater.relaunchFailed()
+        updater.updateNowFailed("Stopped.")
+        #expect(ended == 0)
+
+        updater.relaunching()
+        updater.updateNowFailed("The update didn’t finish installing.")
+        #expect(ended == 1)
+        updater.relaunchFailed()
+        #expect(ended == 1)
+
+        updater.relaunching()
+        updater.relaunchFailed()
+        #expect(ended == 2)
+    }
+
+    @Test func anUpdateThatFallsThroughDuringTheQuitKeepsItsWatch() {
+        let updater = Rig().make()
+        var ended = 0
+        updater.endWatch = { ended += 1 }
+        updater.relaunching()
+        updater.isQuitting = true
+        updater.updateNowFailed("The update didn’t finish installing.")
+        #expect(ended == 0)
+
+        updater.isQuitting = false
+        #expect(ended == 1)
+        updater.isQuitting = true
+        updater.isQuitting = false
+        #expect(ended == 1)
+    }
+
+    @Test func theCopyIsSavedOnlyWhenNothingElseHoldsTheUpdate() {
+        let rig = Rig()
+        rig.mayStart = true
+        rig.idle = 1_000
+        let updater = rig.make()
+        var saves = 0
+        updater.wayBack = {
+            saves += 1
+            return .savingWayBack
+        }
+        updater.setConsent(.automatic)
+        rig.wait = .onCall
+        rig.download(updater)
+        updater.tick()
+        #expect(updater.waitingFor == .onCall)
+        #expect(saves == 0)
+
+        rig.wait = nil
+        rig.idle = 0
+        updater.tick()
+        #expect(updater.waitingFor == .userActive)
+        #expect(saves == 0)
+
+        rig.idle = 1_000
+        updater.tick()
+        #expect(updater.waitingFor == .savingWayBack)
+        #expect(saves > 0)
+        #expect(rig.installs == 0)
+    }
+
+    @Test func aVersionThatFailedIsExplainedAndNotInstalledByItselfAgain() {
+        let rig = Rig()
+        let updater = rig.make()
+        let result = UpdateWayBack.Result(
+            outcome: .wentBack,
+            failed: "2.0",
+            version: "1.0",
+            at: rig.now
+        )
+        updater.returned(result)
+        let menu = AppUpdateMenuState(updater)
+        #expect(menu.menuLines(at: rig.now + 3_600) == [result.line])
+        #expect(menu.menuLines(at: rig.now + 90_000) != [result.line])
+        #expect(updater.refusesInBackground(version: "2.0"))
+        #expect(!updater.refusesInBackground(version: "2.1"))
+    }
+
     @Test func failedStartupAllowsOnlyAnExplicitRestart() {
         #expect(
             UpdateWait.decide(
