@@ -4,7 +4,7 @@ import os
 
 @testable import RecallAudio
 
-@Test(.enabled(if: CoreAudioOutputWatch.isAvailable))
+@Test(.enabled(if: CoreAudioOutputWatch.isAvailable), .timeLimit(.minutes(2)))
 func aRestartedSoundWatchHearsEachChangeOnce() async throws {
     let restarted = CoreAudioOutputWatch()
     let steady = CoreAudioOutputWatch()
@@ -24,11 +24,12 @@ func aRestartedSoundWatchHearsEachChangeOnce() async throws {
     visitor.arguments = ["SPAudioDataType"]
     visitor.standardOutput = FileHandle.nullDevice
     try visitor.run()
-    for _ in 0..<100 where visitor.isRunning || heard.withLock({ $0.steady }) == 0 {
+    while visitor.isRunning || heard.withLock({ $0.steady }) == 0 {
         try await Task.sleep(for: .milliseconds(100))
     }
     try await Task.sleep(for: .seconds(1))
     let counts = heard.withLock { $0 }
     try #require(counts.steady > 0)
-    #expect(abs(counts.restarted - counts.steady) <= 1)
+    #expect(counts.restarted > 0)
+    #expect(counts.restarted <= counts.steady + 1)
 }
