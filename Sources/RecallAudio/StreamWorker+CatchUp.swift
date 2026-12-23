@@ -36,6 +36,10 @@ extension StreamWorker {
 
     func catchUp(_ segment: AudioSegment) async -> Bool {
         guard let storedAudio, let identity = segment.identity else { return false }
+        guard !claims.isTaken(identity) else {
+            skippedSegments.insert(identity)
+            return true
+        }
         modelFailure = nil
         do {
             let wasDeferred = deferredSegments.remove(identity) != nil
@@ -47,6 +51,10 @@ extension StreamWorker {
             do {
                 samples = try storedAudio.samples(of: segment)
             } catch {
+                guard !claims.isTaken(identity) else {
+                    skippedSegments.insert(identity)
+                    return true
+                }
                 try saver.requireSource(segment)
                 skippedSegments.insert(identity)
                 record(failure: error.localizedDescription)
@@ -58,8 +66,7 @@ extension StreamWorker {
                     samples,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt,
-                    audioSegment: segment,
-                    dropsOnPause: wasDeferred
+                    audioSegment: segment
                 )
                 if relabeler != nil, !saved.isEmpty, generation == stretchGeneration {
                     if stretch?.sources.contains(where: { $0.identity == identity }) == true {
@@ -82,6 +89,7 @@ extension StreamWorker {
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt
                 )
+                claims.gotWords(identity)
                 recovered(identity)
                 return true
             }

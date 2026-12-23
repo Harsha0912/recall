@@ -179,6 +179,7 @@ public actor LiveSources {
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         isPaused: @escaping @Sendable () -> Bool = { false },
+        isMicrophoneOff: @escaping @Sendable () -> Bool = { false },
         frames: RecentFrames? = nil,
         liveCoverage: CaptureCoverage? = nil
     ) -> [any StatusSource] {
@@ -211,7 +212,8 @@ public actor LiveSources {
                 isAway: audioAway,
                 audioEpoch: audioEpoch,
                 savedControl: savedControl,
-                isPaused: isPaused
+                isPaused: isPaused,
+                isMicrophoneOff: isMicrophoneOff
             ),
             FrameRecorder(
                 context: context,

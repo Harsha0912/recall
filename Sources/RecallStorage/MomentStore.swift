@@ -7,8 +7,15 @@ public final class MomentStore: @unchecked Sendable {
 
     let database: Database
     let hidden: ShareFilter
+    let leavesOutEmptied: Bool
+    package let frontPages = FrontPages()
 
-    init(database: Database, hidden: ShareFilter = ShareFilter()) {
+    init(
+        database: Database,
+        hidden: ShareFilter = ShareFilter(),
+        leavesOutEmptied: Bool = false
+    ) {
+        self.leavesOutEmptied = leavesOutEmptied
         self.database = database
         self.hidden = hidden
     }
@@ -170,6 +177,7 @@ public final class MomentStore: @unchecked Sendable {
             FROM moments_fts
             JOIN moments AS m ON m.rowid = moments_fts.rowid
             WHERE moments_fts MATCH ?3
+              AND NOT \(EmptiedPage.sql("m"))
               AND (?4 IS NULL OR m.app_name = ?4 COLLATE NOCASE OR m.bundle_id = ?4)
               AND (?5 IS NULL OR m.timestamp >= ?5)
               AND (?6 IS NULL OR m.timestamp < ?6)
@@ -225,7 +233,8 @@ public final class MomentStore: @unchecked Sendable {
 
     public func count() throws -> Int {
         try database.locked {
-            let clause = hidden.isEmpty ? "" : " WHERE \(try shownSQL(""))"
+            let clause =
+                hidden.isEmpty && !leavesOutEmptied ? "" : " WHERE \(try shownSQL(""))"
             let statement = try database.prepare("SELECT count(*) FROM moments\(clause)")
             return try statement.step() ? statement.int(at: 0) : 0
         }

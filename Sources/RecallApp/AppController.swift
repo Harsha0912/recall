@@ -34,6 +34,11 @@ final class AppController {
         case .toggleCallMode:
             let wanted = !state.control.callMode
             try save { $0.callMode = wanted }
+        case .toggleMicrophone:
+            let wanted = !state.control.microphoneEnabled
+            try save { $0.microphoneEnabled = wanted }
+        case .keepMicrophoneOff:
+            try save { $0.microphoneEnabled = false }
         case .toggleVisualRecord:
             let wanted = !state.control.visualRecordEnabled
             try save { $0.visualRecordEnabled = wanted }
@@ -64,7 +69,7 @@ final class AppController {
         } catch {
             return false
         }
-        if state.control.videoIsUnknown { try? save { $0.visualRecordEnabled = true } }
+        if state.control.isIncomplete { try? save { $0.useNewInstallDefaults() } }
         return true
     }
 

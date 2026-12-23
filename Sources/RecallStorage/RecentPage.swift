@@ -36,7 +36,7 @@ extension MomentStore {
                   AND (m.timestamp < ?4 OR m.rowid < ?5)
                   AND (?2 IS NULL OR m.app_name = ?2 COLLATE NOCASE OR m.bundle_id = ?2)
                   AND (?2 IS NOT NULL OR \(Self.originalSQL("m.")))
-                  AND \(shown)
+                  AND NOT \(EmptiedPage.sql("m")) AND \(shown)
                 ORDER BY m.timestamp DESC, m.rowid DESC LIMIT ?3
                 """
             )

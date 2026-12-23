@@ -38,6 +38,9 @@ struct MenuState: Equatable {
     var deletionsRunning = 0
     var earlierRecordings: EarlierRecordingsNote?
     var storageLimitNote: String?
+    var dateJump: DateJump?
+    var keptAfterJump: Date?
+    var asksAboutDate: Bool { dateJump?.asks == true && dateJump?.since != keptAfterJump }
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?
@@ -199,6 +202,12 @@ struct MenuState: Equatable {
                 + "in the Recall menu. Then choose Retry."
         }
         return Self.preserveHistory
+    }
+
+    var keychainBlocked: Bool {
+        guard let openFailure else { return false }
+        return openFailure.hasPrefix("Keychain error")
+            || openFailure.contains("Keychain password prompt")
     }
 
     var isSetupPending: Bool {

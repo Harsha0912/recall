@@ -22,9 +22,9 @@ struct MeetingOffer: Equatable {
         }
         return switch endpoint.app {
         case .zoom:
-            "Recall will use your microphone notes. If the call is confirmed, it will add Zoom’s sound, including other windows. Get everyone’s consent first."
+            "Recall will use your microphone notes, unless the microphone is off. If the call is confirmed, it will add Zoom’s sound, including other windows. Get everyone’s consent first."
         case .meet:
-            "Recall will record sound from every tab in this browser, not only Meet, until the call ends. Another call in this browser can keep it going. If Recall sees a private window or blocked site that your settings leave out, it uses only your microphone. Get everyone’s consent first."
+            "Recall will record sound from every tab in this browser, not only Meet, until the call ends. Another call in this browser can keep it going. If Recall sees a private window or blocked site that your settings leave out, it leaves that sound out and uses only your microphone, unless the microphone is off. Get everyone’s consent first."
         case .teams, .webex:
             "If the call is confirmed, Recall will add sound from this app, including other windows. Get everyone’s consent first."
         }
@@ -118,6 +118,7 @@ final class MeetingController {
     var onStatus: (MeetingStatus) -> Void = { _ in }
     private let eligible: () -> Bool
     private let micAvailable: () -> Bool
+    private let micTurnedOff: () -> Bool
     private let access: () -> @Sendable () -> MeetingAccess?
     private let save: (MeetingApp, MeetingPreference) -> Void
     private let addsSound: (MeetingEndpoint) -> Bool
@@ -160,6 +161,7 @@ final class MeetingController {
         preferences: [MeetingApp: MeetingPreference],
         eligible: @escaping () -> Bool,
         micAvailable: @escaping () -> Bool = { true },
+        micTurnedOff: @escaping () -> Bool = { false },
         access: @escaping () -> @Sendable () -> MeetingAccess? = { { nil } },
         save: @escaping (MeetingApp, MeetingPreference) -> Void,
         addsSound: @escaping (MeetingEndpoint) -> Bool = { _ in true },
@@ -175,6 +177,7 @@ final class MeetingController {
         self.preferences = preferences.filter { !$0.key.asksEveryTime || $0.value == .ask }
         self.eligible = eligible
         self.micAvailable = micAvailable
+        self.micTurnedOff = micTurnedOff
         self.access = access
         self.save = save
         self.addsSound = addsSound
@@ -398,6 +401,10 @@ final class MeetingController {
             && !micAvailable()
     }
 
+    private func lacksMicrophone(_ offer: MeetingOffer) -> Bool {
+        !offer.addsSound && micTurnedOff() && needsMicrophone(offer.endpoint)
+    }
+
     func respond(to offer: MeetingOffer, accept: Bool) {
         guard !closed else { return }
         guard status.offer == offer, consent.prompt == offer.endpoint else {
@@ -589,9 +596,10 @@ final class MeetingController {
             next.previous = nil
             next.notice = nil
         }
-        if next.offer?.endpoint != consent.prompt {
-            next.offer = consent.prompt.map {
-                MeetingOffer(
+        if next.offer?.endpoint != consent.prompt || next.offer.map(lacksMicrophone) == true {
+            next.offer = consent.prompt.flatMap {
+                if needsMicrophone($0), !addsSound($0) { return nil }
+                return MeetingOffer(
                     id: UUID(),
                     endpoint: $0,
                     addsSound: !$0.app.asksEveryTime || addsSound($0)

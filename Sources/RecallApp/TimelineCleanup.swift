@@ -20,7 +20,7 @@ extension TimelineEvidence {
     private var sideScreens: [TimelinePeriod] { spoken.values.flatMap(\.periods) }
 
     func holds(_ gone: TimelineGone) -> Bool {
-        selection.periods.contains { gone.sources.contains($0.source) }
+        selection.periods.contains { gone.sources.contains($0.source) && !$0.isEmptied }
             || frames.joined().contains { gone.screens.contains($0.momentID) }
     }
 
@@ -42,8 +42,10 @@ extension TimelineEvidence {
         }
         let present = try database.present(moments: Array(screens), transcripts: transcripts)
         var gone = TimelineGone(
-            sources: Set(periods.filter { !present.has($0.item.source) }.map(\.source)),
-            screens: screens.filter { !present.has($0) }
+            sources: Set(
+                (periods + sideScreens).filter { !present.has($0.item.source) }.map(\.source)
+            ),
+            screens: screens.filter { !present.has($0, wasEmptied: true) }
         )
         if let frame {
             gone.frame = try frame.id.map { try database.video.frame(id: $0) != frame } ?? true
@@ -78,6 +80,13 @@ extension TimelineEvidence {
             item.source = saved
             return item
         }
+    }
+}
+
+extension TimelinePeriod {
+    fileprivate var isEmptied: Bool {
+        guard case .screen(let moment) = item.source else { return false }
+        return moment.isEmptied
     }
 }
 

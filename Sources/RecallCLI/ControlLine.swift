@@ -34,20 +34,33 @@ enum ControlLine {
     }
 
     static func lines(for state: RecordingState, app: App, allowsVideo: Bool) -> [String] {
-        let switches = [
-            state.paused ? "paused" : (isRecording(app) ? "recording" : "not paused"),
-            "call mode \(state.callMode ? "on" : "off")",
-            "visual record \(state.visualRecordEnabled ? "on" : "off")",
-        ].joined(separator: ", ")
+        let switches =
+            [
+                state.paused ? "paused" : (isRecording(app) ? "recording" : "not paused"),
+                "call mode \(state.callMode ? "on" : "off")",
+                "visual record \(state.visualRecordEnabled ? "on" : "off")",
+            ]
+            .joined(separator: ", ")
+            + (state.microphoneEnabled || state.microphoneIsUnknown ? "" : ", microphone off")
         var lines = [switches]
         if state.videoIsUnknown, allowsVideo, !hasNeverRun(app) { lines.append(videoIsOff) }
+        if state.microphoneIsUnknown, !hasNeverRun(app) { lines.append(microphoneIsOff) }
         guard !state.paused else { return lines }
-        return lines + notes(on: app, recordsVideo: state.visualRecordEnabled && allowsVideo)
+        return lines
+            + notes(
+                on: app,
+                recordsVideo: state.visualRecordEnabled && allowsVideo,
+                recordsMicrophone: state.microphoneEnabled
+            )
     }
 
     private static let videoIsOff =
         "Screen video is off because no choice is saved for it. "
         + "Choose it in Recall under Settings > Recording."
+
+    private static let microphoneIsOff =
+        "The microphone is off because no choice is saved for it. "
+        + "Choose it in Recall under Settings > Calls & Sound."
 
     private static func hasNeverRun(_ app: App) -> Bool {
         if case .neverRan = app { true } else { false }
@@ -58,7 +71,8 @@ enum ControlLine {
         return status.state == .recording && status.accessibilityTrusted
     }
 
-    private static func notes(on app: App, recordsVideo: Bool) -> [String] {
+    private static func notes(on app: App, recordsVideo: Bool, recordsMicrophone: Bool) -> [String]
+    {
         switch app {
         case .neverRan:
             ["Recall.app has not run with this data folder, so it is not recording. Open Recall."]
@@ -84,8 +98,15 @@ enum ControlLine {
         case .unreadable:
             ["Cannot tell whether Recall.app is recording. Look at the Recall menu."]
         case .running(let status):
-            [progress(of: status), missing(from: status, recordsVideo: recordsVideo)]
-                .compactMap { $0 }
+            [
+                progress(of: status),
+                missing(
+                    from: status,
+                    recordsVideo: recordsVideo,
+                    recordsMicrophone: recordsMicrophone
+                ),
+            ]
+            .compactMap { $0 }
         }
     }
 
@@ -109,7 +130,11 @@ enum ControlLine {
         }
     }
 
-    private static func missing(from status: AppStatus, recordsVideo: Bool) -> String? {
+    private static func missing(
+        from status: AppStatus,
+        recordsVideo: Bool,
+        recordsMicrophone: Bool
+    ) -> String? {
         var parts: [String] = []
         if !status.accessibilityTrusted || status.state == .needsPermission {
             parts.append("screen text (needs Accessibility)")
@@ -117,7 +142,7 @@ enum ControlLine {
         if recordsVideo, let screen = status.screenRecording, screen != .granted {
             parts.append("screen video (needs Screen Recording)")
         }
-        if let microphone = status.microphone, microphone != .granted {
+        if recordsMicrophone, let microphone = status.microphone, microphone != .granted {
             parts.append("microphone (needs Microphone)")
         }
         guard !parts.isEmpty else { return nil }

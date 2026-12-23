@@ -17,7 +17,7 @@ RC4’s DMG has no automatic updates, Google Drive sign-in or MCP screen image s
 Recall records four things while it is not paused:
 
 - **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
-- **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
+- **Microphone audio**, whenever Recall is not paused. Turn it off with **Settings… > Calls & Sound > Record Microphone**. Only stretches with speech are saved, each with the second before it.
 - **System audio** is off by default. Manual Call Mode can capture sound from several apps. Optional [meeting notes](#meeting-notes) can add sound from one supported app during a detected call. The microphone and system streams are saved separately.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or turn off **Settings… > Recording > Save Screen Video**.
 
@@ -161,7 +161,7 @@ The menu bar icon is an arch, open at the bottom, like the one in Recall’s log
 | A dot | Recording |
 | Two bars | Paused by you |
 | A padlock | Paused because the screen is locked |
-| `!` | Needs the Accessibility permission, or is recording without screen video because your saved choice was lost |
+| `!` | Needs the Accessibility permission, or is recording without screen video or the microphone because your saved choice was lost |
 | An X | Stopped with an error |
 | Three small dots | Starting |
 
@@ -194,7 +194,7 @@ Type in **Search Settings** or press Command-F to find a setting. Everyday words
 | Settings section | What you can do |
 | --- | --- |
 | Recording | Toggle **Save Screen Video**, the video trials and recording of Recall’s own windows. Turning off video stops video and its OCR fallback. Audio settings stay the same. |
-| Calls & Sound | Choose meeting notes per app. Toggle **System Audio (Call Mode)**. Review unverified browser audio here. |
+| Calls & Sound | Turn the microphone on or off. Choose meeting notes per app. Toggle **System Audio (Call Mode)**. Review unverified browser audio here. |
 | AI Apps on This Mac | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
 | Cloud AI Apps | Set up, check or stop a personal remote MCP client. |
 | Hidden from AI | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
@@ -209,9 +209,9 @@ When the screen locks, the screensaver starts, or another user switches in, Reca
 
 ## Pause
 
-Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. The menu says **Pausing…** while Recall waits for the recorders to close. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
+Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. The menu says **Pausing…** while Recall waits for the recorders to close. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk from the last minute that is still waiting for its words, clip and row included, because the moments just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
 
-Pause does not go back further than that. A clip that is already being transcribed when you pause finishes and stays, and audio and frames saved before the pause stay. Opening Replay starts saving recent speech and frames sooner (see "Replay"), so more of the moments just before a pause may already be saved when you pause. Pause does not delete them. To remove them, use **Delete Recent** or `recall delete`.
+Pause does not go back further than that. Older speech that is still waiting, for example while the speech model downloads, stays and gets its words later. A clip that began more than a minute before the pause keeps only the part from before that minute, or goes completely if Recall cannot cut it. A clip that is already being transcribed when you pause finishes and stays, and audio and frames saved before the pause stay. Opening Replay starts saving recent speech and frames sooner (see "Replay"), so more of the moments just before a pause may already be saved when you pause. Pause does not delete them. To remove them, use **Delete Recent** or `recall delete`.
 
 The timed pauses under **Pause For** and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
 
@@ -252,6 +252,24 @@ recall delete --last 1d --yes    # deletes the last 24 hours
 
 `--last` takes any whole number of minutes (`m`), hours (`h`) or days (`d`), up to a week. A recording that only partly falls in the range is deleted whole. If `recall.db` is missing or empty, the command deletes nothing and says so.
 
+**A page that was already open when the range began.** Recall saves a page's text when it first appears or changes, so its text can be older than the range. **Delete Recent** in the menu removes that page too:
+
+- Its saved text, title, address and pins go, however long ago you opened it. If Recall was paused, locked or asleep when the range began, or had a window in front that it does not record, the page goes only if it was on screen again during the range.
+- Very similar copies saved just before it go too, but only of the same page: the same app, title and address, last on screen up to an hour before the newer version was saved. "Diary" and "Diary (Edited)" count as the same title.
+- A page over 20,000 characters is saved in parts. The part just before the open one goes too, if Recall knows that both belong to the same page. A very long window, such as a long chat or Terminal session, can have many small parts. Of those, every part that still had at least half of its lines in the window goes, if it was saved since Recall last started.
+- **Pictures from before the range stay in Timeline and still show the page.** Timeline lists them with the app's name and the times only. Recall never gives these pictures or that entry to AI apps, whether or not you hide anything. `recall frame` cannot get them either. An older version of Recall does not know this rule.
+- If you record [Recall's own windows](#recording-recalls-own-windows), every such recording made since the oldest of these texts was saved goes too, with its video.
+- If the page is still open and Recall is recording, its text is saved again as new.
+
+Some text can stay:
+
+- Recall knows which page was open only since it last started. If the range began before that, or if it could not read the screen at that moment, it keeps the page and says so. A longer range removes it.
+- `recall delete` runs outside the app and does not know which page was open. It keeps that page and says so, unless the page changed during the range. While Recall is running, use **Delete Recent** in the menu instead.
+- An older copy stays if its title or address was different, or if more than about a tenth of it is not in the open page. An earlier visit stays too, if you opened another page in between.
+- Recall reads only the window in front. Text from another window that was in view stays if it was read before the range.
+
+Deleting the same range again removes nothing more, unless you opened something again in between.
+
 Recall.app holds some recordings in memory before it saves them: the audio chunk in progress, chunks waiting for transcription, and the 5-minute video file in progress. A delete drops those first, then deletes what is saved, so the deleted minutes cannot be saved a moment later.
 
 - The menu does both steps inside the app.
@@ -273,6 +291,8 @@ recall retention run
 ```
 
 `recall status` shows the last run.
+
+If the Mac's date is suddenly more than 2 days later than Recall expected, this cleanup waits a day. After more than a week, or 3 days if any limit is under 14 days, it waits until you confirm the date in Settings > Storage. A Mac that was switched off that long looks the same. After more than 2 days asleep it waits 10 minutes. If the date is put right, the cleanup carries on by itself. The app has to be open for a wait to end, so `recall retention run` alone keeps waiting. Delete Recent and `recall delete` never wait.
 
 ## Search
 
@@ -528,7 +548,7 @@ What happens to these recordings:
 
 - The picture shows only the Recall window. Recall draws it itself instead of asking macOS, so shadows and see-through backgrounds can look a little different. It takes a picture at most twice a second, and only when something in the window changed. The pointer is in it only with **Steady Video Sampling** on.
 - Screen video goes on and never contains a Recall window. With **Steady Video Sampling** off, it can skip a few seconds after a picture of Recall. The picture is saved as a short video of its own, which belongs to the Recall-window recording and goes when it goes.
-- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
+- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay, except a page that was already open, as [described above](#delete-recent-history).
 - Changing what's hidden from AI apps, or what's excluded, hides every earlier Recall-window recording from AI apps while any hide rule is on. They stay hidden through later settings changes, clock changes and restored files. They show again only if you go back to the rules they were made under before Recall records another window, or remove every hide rule, which shows the originals too. Hiding Recall itself hides them all. With no hide rule on, changing what's excluded still hides their earlier pictures from AI apps, but not their text.
 - Recall keeps a small file for this, `own-windows.json`. It holds a fingerprint of the rules, the first and last recording they cover and the last one's ID, no history. It's written only when a Recall window is recorded. If it's missing or unreadable, or the last recording it names was deleted, the earlier recordings stay hidden while any hide rule is on.
 - `recall feedback preview` always leaves them out.
@@ -568,13 +588,14 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
 - `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
-- `control.json` holds the pause, call mode and visual record switches, your choices for recording Recall's own windows, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
+- `control.json` holds the pause, call mode, visual record and microphone switches, your choices for recording Recall's own windows, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time. `recall.db-purge.lock` does the same for scrubbing deleted text.
 - `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days. If `recall.db` went missing after that, it stays for 30 days, because it may hold the only text.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
+- `cleanup-dates.json` holds the date Recall expects and, if the Mac's date jumped, the date the Mac showed then. It holds nothing you recorded. Without it, Recall starts from the date of the newest recording.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
 - `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
 - `recall.db-purge-pending` holds a random ID and exists from the start of each delete until its scrub of the database file finishes. If the scrub can't finish, the app retries every 5 seconds, and the next delete or retention run tries too.
@@ -1077,7 +1098,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - System audio is saved only around speech, like the microphone. In call mode, music, a game or a video with no talking is not saved at all, and a song under a call is kept only while someone talks over it. `recall audio record --keep-silence` keeps everything. The audio line in `recall status` counts what the speech check threw away ("N without speech not saved").
 - Quiet speech can be missed. A 30 ms frame counts as speech when it is louder than -55 dBFS and at least 10 dB above the room's noise floor, which the detector follows as it changes. A chunk needs 0.15 s of such frames to be kept, and then Silero VAD must give at least 0.5 to one 256 ms window in it. A whisper, a speaker across the room or a call turned down low can fall under that and is not saved. Nobody has measured where that line falls on a real microphone yet.
 - System audio is kept only after a privacy check that ran after it was heard, so it reaches transcripts 2 to 4 seconds late, and the last 2 to 4 seconds before call mode turns off, the screen locks or Recall quits are lost. An excluded app that starts and stops playing between two checks, 2 seconds apart, can still be kept. A new browser window is noticed the moment it opens, and the audio from then until the next check is dropped, but a page in an existing window that visits a blocked site and leaves it again between two checks is not.
-- Pausing throws away audio still waiting for transcription. Locking the screen, sleep and quitting save it instead.
+- Pausing throws away audio from the last minute that is still waiting for transcription. Locking the screen, sleep and quitting save it instead.
 - Sleep, wake, lock, unlock, lid close, fast user switching and login have not been through a real cycle. Only simulated transitions and unit tests prove them so far.
 - If macOS ignores Recall's request to wait at sleep, or the stop takes longer than 20 seconds, the video segment in progress can be lost. It lives in memory until it is saved.
 - The speech model stays in memory while the screen is locked. Only the meaning index model is released.

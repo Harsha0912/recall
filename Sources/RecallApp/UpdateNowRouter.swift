@@ -30,6 +30,7 @@ protocol UpdateNowOwner: AnyObject {
     func updateNowFailed(_ reason: String)
     func updateNowCanRetry(_ retry: @escaping () -> Void)
     func updateNowSessionClosed()
+    func relaunchFailed()
 }
 
 @MainActor
@@ -229,7 +230,9 @@ final class UpdateNowRouter {
 
     func failed(_ message: String) -> Route {
         switch mode {
-        case .idle: return .standard
+        case .idle:
+            owner?.relaunchFailed()
+            return .standard
         case .express: end(.stopped(message))
         case .installing:
             mode = .idle

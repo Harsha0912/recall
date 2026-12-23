@@ -51,7 +51,7 @@ Limits you should know before you rely on it:
 | Source | What is saved | Needs |
 | --- | --- | --- |
 | Screen text | App, window title, text and page address of the front window, about every 2 seconds, only when something changed | Accessibility |
-| Microphone | Stretches with speech, in encrypted chunks of about 30 seconds. Silence is not saved | Microphone |
+| Microphone | Stretches with speech, in encrypted chunks of about 30 seconds. Silence is not saved. Turn it off in **Settings… > Calls & Sound > Record Microphone** | Microphone |
 | System audio | Manual Call Mode or one supported meeting app during a detected call. Saved separately from the microphone | Screen & System Audio Recording |
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
@@ -81,7 +81,7 @@ If you see **Recording Limited**, open **Settings → Status**. After ten second
 
 | Action | How | What happens to recent data |
 | --- | --- | --- |
-| Pause | **Pause Recording**, `recall pause`, or Control-Option-Command-R (pauses for 1 hour) | Stops all capture within about a second. Drops unfinished video, open audio and audio still waiting for transcription. Already transcribed history stays |
+| Pause | **Pause Recording**, `recall pause`, or Control-Option-Command-R (pauses for 1 hour) | Stops all capture within about a second. Drops unfinished video, open audio and audio from the last minute still waiting for transcription. Older audio stays and is transcribed later. Already transcribed history stays |
 | Timed pause | **Pause For** 15 minutes or 1 hour | Resumes on its own, even after a restart |
 | Delete recent | **Delete Recent** (last 5 or 15 minutes, 1 hour, 24 hours) or preview with `recall delete --last 15m` | The menu asks before deleting text, transcripts, audio, video and vectors in that range. The command shown here only previews the deletion. |
 | Quit the app | **Quit Recall** or `recall quit --app-only` | Saves work and exits. Screen image sessions end. Standalone text connections can still answer. |

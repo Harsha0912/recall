@@ -71,7 +71,7 @@ extension String {
 extension MenuAction {
     var isSwitch: Bool {
         switch self {
-        case .control(.toggleCallMode), .control(.toggleVisualRecord),
+        case .control(.toggleMicrophone), .control(.toggleCallMode), .control(.toggleVisualRecord),
             .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
             .toggleGoogleDrive, .toggleLocalServer, .toggleScreenImages:
             true

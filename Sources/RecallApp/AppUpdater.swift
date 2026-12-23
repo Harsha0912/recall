@@ -61,6 +61,9 @@ final class AppUpdater: UpdateNowOwner {
             $1(nil)
         }
     @ObservationIgnored var freeBytes: () -> Int64? = { nil }
+    @ObservationIgnored var wayBack: () -> UpdateWait? = { nil }
+    @ObservationIgnored var watchRelaunch: () -> Void = {}
+    @ObservationIgnored var endWatch: () -> Void = {}
     @ObservationIgnored var libraryUnavailable: () -> Bool = { false }
     @ObservationIgnored var after:
         (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = {
@@ -82,6 +85,16 @@ final class AppUpdater: UpdateNowOwner {
     @ObservationIgnored private var restartDeferred = false
     @ObservationIgnored private var retryRelaunch: (() -> Void)?
     @ObservationIgnored private var waitsForQuit: String?
+    @ObservationIgnored private var failedVersion: String?
+    @ObservationIgnored private var isWatched = false
+    @ObservationIgnored private var fellThroughWhileQuitting = false
+    @ObservationIgnored var isQuitting = false {
+        didSet {
+            guard !isQuitting, fellThroughWhileQuitting else { return }
+            fellThroughWhileQuitting = false
+            relaunchFailed()
+        }
+    }
     @ObservationIgnored private var session = 0
 
     init(
@@ -371,6 +384,7 @@ final class AppUpdater: UpdateNowOwner {
 
     func updateNowFailed(_ reason: String) {
         log("update now stopped while installing: \(reason)")
+        relaunchFailed()
         waitsForQuit = nil
         relaunch = nil
         retryRelaunch = nil
@@ -501,19 +515,43 @@ final class AppUpdater: UpdateNowOwner {
         return true
     }
 
+    func returned(_ result: UpdateWayBack.Result) {
+        failedVersion = result.failed
+        guard nowStep == nil, nowResult == nil else { return }
+        nowResult = .returned(result)
+        nowResultAt = result.at
+    }
+
+    func refusesInBackground(version: String) -> Bool {
+        failedVersion == version
+    }
+
+    func relaunchFailed() {
+        guard isWatched else { return }
+        guard !isQuitting else {
+            fellThroughWhileQuitting = true
+            return
+        }
+        isWatched = false
+        endWatch()
+    }
+
     func relaunching() {
+        isWatched = true
+        watchRelaunch()
         log("relaunching to finish the update")
         NotificationCenter.default.post(name: Self.willRelaunch, object: self)
     }
 
     func currentWait(requested: Bool) -> UpdateWait? {
-        UpdateWait.decide(
+        let wait = UpdateWait.decide(
             requested: requested,
             holds: holds.active,
             app: appWait(),
             idle: idleSeconds(),
             interacting: interacting()
         )
+        return wait ?? wayBack()
     }
 
     @discardableResult

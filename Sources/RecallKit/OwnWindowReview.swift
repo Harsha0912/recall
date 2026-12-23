@@ -69,6 +69,7 @@ public struct OwnWindowReview: Sendable {
     }
 
     private let database: RecallDatabase
+    private let kept: RecallDatabase
     private let mediaFiles: LazyMediaFiles
     let dataDirectory: URL
     private let hardware: HardwareTier
@@ -89,6 +90,7 @@ public struct OwnWindowReview: Sendable {
         hardware: HardwareTier
     ) {
         self.database = database
+        kept = database.hiding(ShareFilter())
         self.mediaFiles = mediaFiles
         self.dataDirectory = dataDirectory
         self.hardware = hardware
@@ -173,7 +175,7 @@ public struct OwnWindowReview: Sendable {
             guard try allows(shown, rules: rules),
                 let rowID = try database.moments.rowID(for: shown.id),
                 let stored = try database.moments.moments(rowIDs: [rowID])[rowID],
-                try allows(stored, rules: rules)
+                !stored.isEmptied, try allows(stored, rules: rules)
             else { return false }
         }
         for start in stride(from: 0, to: view.transcripts.count, by: 500) {
@@ -203,7 +205,7 @@ public struct OwnWindowReview: Sendable {
         var found = Sources()
         for span in view.spans {
             let end = span.upperBound.addingTimeInterval(0.001)
-            let moments = try database.moments.moments(
+            let moments = try kept.moments.moments(
                 from: span.lowerBound,
                 to: end,
                 withText: false
@@ -222,16 +224,15 @@ public struct OwnWindowReview: Sendable {
     }
 
     private func allows(_ span: ClosedRange<Date>, rules: Rules) throws -> Bool {
-        try database.moments.moments(
-            from: span.lowerBound,
-            to: span.upperBound.addingTimeInterval(0.001),
-            withText: false
-        ).allSatisfy { try allows($0, rules: rules) }
+        let end = span.upperBound.addingTimeInterval(0.001)
+        let all = try database.moments.moments(from: span.lowerBound, to: end, withText: false)
+        let left = try kept.moments.moments(from: span.lowerBound, to: end, withText: false)
+        return try all.count == left.count && all.allSatisfy { try allows($0, rules: rules) }
     }
 
     private func allows(_ frame: FrameRecord, rules: Rules, oldestVideo: Date) throws -> Bool {
         guard let id = frame.id, let stored = try database.video.frame(id: id), stored == frame,
-            stored.capturedAt >= oldestVideo
+            stored.capturedAt >= oldestVideo, try kept.video.frame(id: id) != nil
         else { return false }
         var showsRecall = false
         if let rowID = stored.momentRowID {

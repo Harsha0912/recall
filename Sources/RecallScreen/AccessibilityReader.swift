@@ -85,6 +85,12 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         }
     }
 
+    public var isRecallInFront: Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+        return app.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            || app.bundleIdentifier.map(Self.isRecall) == true
+    }
+
     static let recallBundleID = "io.github.harsha0912.recall"
 
     package static func isRecall(bundleID: String) -> Bool {

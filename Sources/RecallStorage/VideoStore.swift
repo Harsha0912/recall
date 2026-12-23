@@ -6,13 +6,16 @@ public final class VideoStore: @unchecked Sendable {
     let hidden: ShareFilter
     let coverage: CoverageFiles?
     let provesApp: Bool
+    let leavesOutEmptied: Bool
 
     init(
         database: Database,
         hidden: ShareFilter = ShareFilter(),
         coverage: CoverageFiles? = nil,
-        provesApp: Bool = false
+        provesApp: Bool = false,
+        leavesOutEmptied: Bool = false
     ) {
+        self.leavesOutEmptied = leavesOutEmptied
         self.database = database
         self.hidden = hidden
         self.coverage = coverage

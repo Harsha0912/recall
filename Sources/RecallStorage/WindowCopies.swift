@@ -64,6 +64,7 @@ extension MomentStore {
                     WHERE \(TimeRange.overlapsSQL)
                 UNION ALL SELECT min(started_at) FROM audio_segments
                     WHERE \(TimeRange.overlapsSQL)
+                UNION ALL SELECT min(time) FROM pins WHERE time >= ?1 AND time < ?2
             )
             """
         )
@@ -101,6 +102,17 @@ extension RecallDatabase {
         _ = try text.step()
         deleted.moments = database.changes
         return deleted
+    }
+
+    package func windowCopyCount(from start: Date, to end: Date) throws -> Int {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT count(*) FROM moments WHERE timestamp >= ?1 AND timestamp < ?2 "
+                    + "AND bundle_id = '\(OwnApp.bundleID)'"
+            )
+            try TimeRange.bind(start, end, to: statement)
+            return try statement.step() ? statement.int(at: 0) : 0
+        }
     }
 
     public func copyVideo(endedBefore cutoff: Date) throws -> [VideoSegment] {

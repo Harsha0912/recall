@@ -3,9 +3,16 @@ import RecallCore
 
 package struct PresentRows: Sendable {
     fileprivate(set) var moments: Set<UUID> = []
+    fileprivate(set) var emptied: Set<UUID> = []
     fileprivate(set) var transcripts: [Int64: TranscriptRecord] = [:]
 
-    package func has(_ id: UUID) -> Bool { moments.contains(id) }
+    package func has(_ id: UUID, wasEmptied: Bool = false) -> Bool {
+        moments.contains(id) && (wasEmptied || !emptied.contains(id))
+    }
+
+    package func has(_ moment: Moment) -> Bool {
+        has(moment.id, wasEmptied: moment.isEmptied)
+    }
 
     package func has(_ record: TranscriptRecord) -> Bool {
         guard let id = record.id, let saved = transcripts[id] else { return false }
@@ -27,7 +34,7 @@ extension RecallDatabase {
         return try database.locked {
             let statement = try database.prepare(
                 """
-                SELECT m.id, NULL, NULL, 0, 0, NULL, NULL, 1 FROM moments AS m
+                SELECT m.id, NULL, NULL, \(EmptiedPage.sql("m")), 0, NULL, NULL, 1 FROM moments AS m
                 WHERE m.id IN (SELECT value FROM json_each(?1)) AND \(moments.shownSQL("m."))
                 UNION ALL
                 SELECT \(TranscriptStore.columns), 0 FROM transcript_segments
@@ -43,6 +50,7 @@ extension RecallDatabase {
                         try TranscriptStore.record(from: statement)
                 } else if let id = statement.string(at: 0).flatMap(UUID.init(uuidString:)) {
                     rows.moments.insert(id)
+                    if statement.int(at: 3) == 1 { rows.emptied.insert(id) }
                 }
             }
             return rows

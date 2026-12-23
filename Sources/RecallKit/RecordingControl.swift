@@ -24,7 +24,7 @@ public struct RecordingControl: Sendable {
     }
 
     private func recalled(_ data: Data?, from last: RecordingState?) throws -> RecordingState {
-        guard data != nil else { return last ?? .notSaved }
+        guard data != nil else { return last?.storable ?? .notSaved }
         return try decode(data).filled(from: last)
     }
 

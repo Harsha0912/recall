@@ -71,7 +71,8 @@ private struct EndingCall {
             speechCheck: WordsOnly(),
             busyRetry: busyRetry,
             savedControl: { control.withLock { $0 } },
-            now: { clock.instant }
+            now: { clock.instant },
+            recentClips: RecentClips(wallClock: { clock.now })
         )
     }
 
@@ -462,6 +463,80 @@ struct MeetingEndTests {
         #expect(lost.withLock { $0.allSatisfy { $0.overlaps(call.at(10)...call.at(14)) } })
         #expect(await call.report(2) == false)
         #expect(try call.saved().map(\.id) == [earlier.id])
+        await engine.openGate()
+        await call.close()
+    }
+
+    enum CallClip: CaseIterable, Sendable { case savedDuringTheCall, savedAtTheEnd, beingSaved }
+
+    @Test(.timeLimit(.minutes(20)), arguments: CallClip.allCases)
+    func aPauseAfterACallDeletesItsSoundWhileTheDatabaseIsHeld(_ clip: CallClip) async throws {
+        let engine = GatedEngine()
+        let context = try makeTestContext()
+        let pipeline = TranscriptionPipeline(
+            engine: engine,
+            makeDiarizer: { _ in nil },
+            database: context.database,
+            storedAudio: FakeStoredAudio()
+        )
+        let call = try EndingCall(handler: pipeline, context: context)
+        let earlier = try insertAudioSegment(context.database, startedAt: call.at(-300))
+        var blocker = AudioChunk(stream: .system, startedAt: call.at(-300), samples: loudSecond)
+        blocker.audioSegment = earlier
+        let blocking = blocker
+        Task { try? await pipeline.handle(blocking) }
+        #expect(await eventually(within: 300) { await engine.waitingCount == 1 })
+        let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
+        call.recorder.onLostSound { range in lost.withLock { $0.append(range) } }
+        if clip == .savedDuringTheCall {
+            try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
+            #expect(await eventually(within: 300) { (try? call.saved().count) == 2 })
+        } else {
+            try await call.talk()
+        }
+        let held = OSAllocatedUnfairLock<HeldDatabase?>(initialState: nil)
+        if clip == .savedAtTheEnd {
+            call.onControl.withLock {
+                $0 = {
+                    if let database = held.withLock({ $0 }) {
+                        database.waitUntilHeld(atMost: 5)
+                        return
+                    }
+                    let rows = try? context.database.audioSegments.segments(
+                        from: .distantPast,
+                        to: .distantFuture
+                    )
+                    guard rows?.count == 2 else { return }
+                    held.withLock { $0 = $0 ?? HeldDatabase(context.database) }
+                }
+            }
+            call.hangUp()
+            #expect(await eventually(within: 300) { held.withLock { $0 } != nil })
+        } else {
+            held.withLock { $0 = HeldDatabase(context.database) }
+        }
+        let database = try #require(held.withLock { $0 })
+        try #require(await database.isHeld())
+        if clip != .savedAtTheEnd { call.hangUp() }
+        #expect(await eventually(within: 300) { !call.source.isRunning })
+        #expect(await eventually(within: 300) { (try? call.files()) == 1 })
+        switch clip {
+        case .savedDuringTheCall:
+            #expect(await call.report() == true)
+        case .savedAtTheEnd:
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(call.reports.withLock { $0.isEmpty })
+        case .beingSaved: break
+        }
+        let pausing = Task { await call.recorder.apply(RecordingState(paused: true)) }
+        #expect(await eventually(within: 300) { (try? call.files()) == 0 })
+        database.release()
+        await pausing.value
+        #expect(await call.report() == (clip == .savedDuringTheCall))
+        #expect(call.reports.withLock { $0.count } == 1)
+        #expect(lost.withLock { $0.count } == (clip == .beingSaved ? 0 : 1))
+        #expect(try call.saved().map(\.id) == [earlier.id])
+        #expect(try call.files() == 0)
         await engine.openGate()
         await call.close()
     }
@@ -1275,6 +1350,55 @@ struct LateStartTests {
         #expect(permission.startedLate(permission.generation))
         permission.useManual(true)
         #expect(!permission.startedLate(permission.generation))
+    }
+}
+
+struct PauseDuringStartTests {
+    enum Moment: CaseIterable, Sendable {
+        case privacyCheck, beforeTheSource, whileTheSourceStarts
+    }
+
+    @Test(arguments: Moment.allCases)
+    func aPauseSavedWhileACallsSoundStartsKeepsItOff(_ moment: Moment) async throws {
+        let call = try EndingCall()
+        let (control, source, first) = (call.control, call.source, call.at(0))
+        call.input.meeting.useManual(false)
+        switch moment {
+        case .privacyCheck: call.survey.hang()
+        case .beforeTheSource: source.holdStarts()
+        case .whileTheSourceStarts:
+            source.onNextStart {
+                control.withLock { $0.paused = true }
+                source.push(TestAudio.syllables(seconds: 3), startingAt: first)
+            }
+        }
+        call.confirm(at: 0, continuing: false)
+        #expect(call.input.meeting.approvedApp == call.app)
+        let recorder = call.recorder
+        let start = Task { try await recorder.start() }
+        if moment != .whileTheSourceStarts {
+            let isWaiting = await eventually(within: 60) {
+                moment == .privacyCheck ? call.survey.isWaiting : source.isHoldingStart
+            }
+            #expect(isWaiting)
+            control.withLock { $0.paused = true }
+            call.survey.stopHanging()
+            source.finishStarts()
+        }
+        try await start.value
+        #expect(
+            await eventually(within: 60) {
+                call.input.meeting.approvedApp == nil && !source.isRunning
+            }
+        )
+        control.withLock { $0.paused = false }
+        #expect(await !eventually(within: 0.3) { source.isRunning })
+        #expect(source.startCount == (moment == .whileTheSourceStarts ? 1 : 0))
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
     }
 }
 
