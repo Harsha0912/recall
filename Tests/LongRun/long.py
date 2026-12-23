@@ -352,6 +352,16 @@ def drive(kind, length):
     spans.append((began, time.time(), kind))
 
 
+def ended_by_itself():
+    global restarts
+    problems["Recall ended by itself"] += 1
+    say("RECALL ENDED", watch.recall.returncode, "at", time.strftime("%H:%M:%S"), "minute", round((time.time() - started) / 60, 1))
+    restarts += 1
+    if restarts > 5:
+        raise SystemExit("RECALL KEEPS ENDING")
+    watch.recall = start_recall(False)
+
+
 def revive(back):
     old = watch.recall
     if old is None:
@@ -392,7 +402,11 @@ def rest(kind, length):
         away = (state.get("lifecycle") or {}).get("away")
         left = gone.startswith("handled") and (state.get("state") != "recording" or bool(away))
         say("  STATE", state.get("state"), "away", away)
-        if not left:
+        slow = not left and "did not answer" in gone or gone.startswith("TIMED OUT")
+        if slow and (state.get("state") != "recording" or bool(away)):
+            left = True
+            problems[f"slow to answer {go}, check"] += 1
+        elif not left:
             problems[f"NOT TESTED, {go} did not take effect"] += 1
         back_at = time.time()
         told = command("debug", "simulate", back)
@@ -404,7 +418,9 @@ def rest(kind, length):
         good = watch.recording()
         say("  RECORDING AGAIN" if left else "  NOT TESTED, recording", good, "after", round(time.time() - back_at, 1), "s")
         watch.present = False
-        if not good:
+        if watch.recall and watch.recall.poll() is not None:
+            ended_by_itself()
+        elif not good:
             if unheard:
                 problems[f"NOT TESTED, {back} never reached Recall"] += 1
             else:
@@ -602,6 +618,9 @@ def ask(path, **parameters):
             with urllib.request.urlopen(request, timeout=60) as reply:
                 return reply.read()
         except (OSError, urllib.error.URLError) as error:
+            code = getattr(error, "code", type(error).__name__)
+            if path != "/v1/health":
+                problems[f"request failed once, {path}: {code}"] += 1
             if attempt == 2 or getattr(error, "code", 503) not in (429, 500, 503):
                 raise
             time.sleep(3)
@@ -643,9 +662,13 @@ def speech_between(since, until):
 
 
 def find_marks(since, until, keep):
-    kinds, lost, broken = collections.defaultdict(lambda: [0, 0]), [], 0
+    kinds, lost, broken, row = collections.defaultdict(lambda: [0, 0]), [], 0, 0
+    left = 0
     for mark, (at, kind) in sorted(marks.items(), key=lambda item: item[1][0]):
         if not since <= at <= until:
+            continue
+        if row >= 5:
+            left += 1
             continue
         kinds[kind][0] += 1
         try:
@@ -653,8 +676,11 @@ def find_marks(since, until, keep):
             seen = [r for r in json.loads(answer).get("results", []) if mark in json.dumps(r)]
         except (OSError, ValueError, urllib.error.URLError) as error:
             broken += 1
+            row += 1
+            kinds[kind][0] -= 1
             problems[f"search failed: {str(error)[:60]}"] += 1
             continue
+        row = 0
         if seen:
             kinds[kind][1] += 1
             if keep:
@@ -664,6 +690,9 @@ def find_marks(since, until, keep):
     for kind, (shown, kept) in kinds.items():
         say("SHOWN", kind, "shown", shown, "found", kept, "percent", round(100 * kept / max(1, shown), 1))
     say("LOST", len(lost), "searches that failed", broken)
+    if broken or left:
+        problems["NOT TESTED, marks nobody could search for"] += broken + left
+        say("NOT TESTED,", broken + left, "marks, because searching failed")
     for at, kind, mark in lost[:60]:
         say("  MISSING", kind, mark, "at minute", round((at - started) / 60, 1))
 
@@ -838,12 +867,7 @@ try:
     for cycle in range(cycles):
         for kind, minutes in CYCLE:
             if watch.recall.poll() is not None:
-                problems["Recall ended by itself"] += 1
-                say("RECALL ENDED", watch.recall.returncode, "at minute", round((time.time() - started) / 60, 1))
-                restarts += 1
-                if restarts > 5:
-                    raise SystemExit("RECALL KEEPS ENDING")
-                watch.recall = start_recall(False)
+                ended_by_itself()
             block(kind, minutes * 60 * scale, cycle)
             if kind == "still" and cycle in (0, cycles - 1):
                 live_heap("quiet, first hour" if cycle == 0 else "quiet, last hour")
@@ -863,7 +887,7 @@ try:
     ended = time.time()
     watch.present = False
     time.sleep(90)
-    watch.row(watch.recall.pid)
+    safely("last row", watch.row, watch.recall.pid)
     say("NOT RECORDING while present", dict(watch.states))
     began = time.time()
     step("quitting")
