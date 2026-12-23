@@ -21,19 +21,26 @@ turn() {
 }
 caffeinate -d -t 7200 &
 config 300 300 300 1000 false
-turn "make, delete while recording" "seed,live,files,delete:5,live,files"
-turn "after a restart, then with a timeline open" "same,open,delete:15,files"
-if [ "${1:-all}" = all ]; then
-turn "one hour" "same,live,delete:60,files"
-turn "a day" "same,open,delete:1440,live,files"
-turn "restart" "same,files"
+case "${1:-short}" in
+short)
+turn "make, delete while recording" "seed,wait:150,live:wanted,files,delete:15,files"
+turn "after a restart, then with a timeline open" "same,open,delete:60,files"
+turn "after another restart" "same,files";;
+long)
+turn "make, delete an hour" "seed,wait:150,live:wanted,delete:60,files"
+turn "after a restart, then a day with a timeline open" "same,open,delete:1440,files"
+turn "after another restart" "same,files";;
+limits)
+turn "make" "seed,files"
 config 10 20 40 1000 false
 turn "time limits" "limits:10:20:40,files"
-turn "restart after limits" "same,fill"
+turn "after a restart" "same,files";;
+storage)
+turn "make" "seed,fill,files"
 config 300 300 300 1 false
 turn "storage limit" "budget,files"
-turn "restart after the storage limit" "same,files"
-fi
+turn "after a restart" "same,files";;
+esac
 pkill -f "$d/Stage"; pkill -x Stage; pkill caffeinate
 grep -E '^(KNOWN|TURN)|rror' "$d/app.out" | cut -c1-900 | head -200 >> "$p/night.log"
 security delete-generic-password -s invalid.recall.known-history > /dev/null 2>&1
