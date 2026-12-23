@@ -292,7 +292,9 @@ public struct RetentionJob: Sendable {
         if policy.fitsFreeSpace {
             budget.lowSpace = LowSpaceLimit(
                 policy: policy,
-                free: freeSpace(mediaFolder.dataDirectory),
+                free: freeSpace(mediaFolder.dataDirectory).map {
+                    $0 + BackupSpace(in: mediaFolder.dataDirectory).total
+                },
                 lastUsed: lastCleanup.flatMap { $0.used > 0 ? $0.used : nil },
                 recorded: recordedSinceLastCleanup()
             )

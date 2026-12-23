@@ -5,9 +5,11 @@ public struct ProcessLock: Sendable {
 
     package static let updateGuard = ProcessLock(fileName: "update-guard.lock")
     package static let driveForget = ProcessLock(fileName: "google-drive-forget.lock")
+    package static let fullBackup = ProcessLock(fileName: "full-backup.json.lock")
     public static let keyCreation = ProcessLock(fileName: "recall.db-keys.lock")
     static let newFile = ProcessLock(fileName: "recall-new-file.lock")
     public static let schema = ProcessLock(fileName: "recall.db-schema.lock")
+    package static let recordings = ProcessLock(fileName: "full-backup-recordings.lock")
     static let purge = ProcessLock(fileName: "recall.db-purge.lock")
 
     public func isHeld(in directory: URL) -> Bool {
@@ -65,6 +67,43 @@ public struct ProcessLock: Sendable {
             }
             usleep(poll)
         }
+    }
+}
+
+package final class HeldLock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32
+
+    fileprivate init(_ descriptor: Int32) { self.descriptor = descriptor }
+
+    deinit { release() }
+
+    package func release() {
+        lock.withLock {
+            guard descriptor >= 0 else { return }
+            flock(descriptor, LOCK_UN)
+            close(descriptor)
+            descriptor = -1
+        }
+    }
+}
+
+extension ProcessLock {
+    package func take(in directory: URL) throws -> HeldLock? {
+        let path = directory.appendingPathComponent(fileName).path
+        let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else {
+            throw StorageError.keyLockFailed(path: path, errno: errno)
+        }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            let code = errno
+            close(descriptor)
+            guard code == EWOULDBLOCK else {
+                throw StorageError.keyLockFailed(path: path, errno: code)
+            }
+            return nil
+        }
+        return HeldLock(descriptor)
     }
 }
 

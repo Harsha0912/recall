@@ -60,6 +60,15 @@ do {
         try deleteRecent(in: dataDirectory, keyStore: keyStore, environment: environment)
     case "clean-up":
         try cleanUp(in: dataDirectory, keyStore: keyStore, environment: environment)
+    case "back-up", "turn-off":
+        try backUpOrTurnOff(
+            arguments[1],
+            in: dataDirectory,
+            keyStore: keyStore,
+            environment: environment
+        )
+    case "restore":
+        try restoreHistory(in: dataDirectory, keyStore: keyStore, environment: environment)
     default:
         print("error: unknown command \(arguments[1])")
         exit(2)

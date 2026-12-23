@@ -2,7 +2,7 @@ import Foundation
 import RecallCore
 import RecallEmbeddings
 import RecallKit
-import RecallStorage
+@testable import RecallStorage
 import RecallTestSupport
 import Testing
 
@@ -129,6 +129,7 @@ func deletionReportsOnlyPinsInTheSelectedRange(count: Int, wording: String) thro
     #expect(report.records.frames == 1)
     #expect(report.filesDeleted == 2)
     #expect(!report.summary.contains("Google Drive"))
+    #expect(!report.summary.contains("full backup"))
     #expect(report.summary.contains("Copies shared outside Recall are unaffected."))
     #expect(report.fileErrors.isEmpty)
     #expect(try database.moments.search("surprise").isEmpty)
@@ -285,7 +286,7 @@ func unreadableBackupDirectoryReportsIncompleteDeletionAndRetries() throws {
     )
     let name = "recall.db-backup-20270113-080000"
     let copy = folder.appendingPathComponent(name + "-wal")
-    try Data().write(to: copy)
+    try Data("old".utf8).write(to: copy)
     let deleter = RecentDeleter(database: database, mediaFolder: MediaFolder(dataDirectory: folder))
     try manager.setAttributes([.posixPermissions: 0o300], ofItemAtPath: folder.path)
     let report = try deleter.delete(from: time - 30, to: time + 30)
@@ -369,4 +370,25 @@ func aPlaybackCopyThatCannotBeRemovedIsReported() throws {
     try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: playback.path)
     #expect(try !deleter.deleteLast(minutes: 5).hasFailures)
     #expect(!manager.fileExists(atPath: ended.path))
+}
+
+@Test func aDeletionSaysWhenTheFullBackupStillHoldsIt() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-backup-note-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    _ = try database.backupLine()
+    let report = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder)
+    ).deleteLast(minutes: 5)
+    #expect(report.summary.contains("Removal from your full backup is pending."))
+
+    database.database.hasDamagedBackupTables = true
+    let damaged = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder)
+    ).deleteLast(minutes: 5)
+    #expect(damaged.summary.contains("may still be in your backup on Google Drive"))
+    #expect(!damaged.summary.contains("Removal from your full backup is pending."))
 }
