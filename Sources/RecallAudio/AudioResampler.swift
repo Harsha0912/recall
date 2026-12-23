@@ -3,9 +3,13 @@ import AVFoundation
 final class AudioResampler: @unchecked Sendable {
     let inputFormat: AVAudioFormat
     private let outputFormat: AVAudioFormat
+    private let summedFormat: AVAudioFormat?
     private let converter: AVAudioConverter
 
     init(from inputFormat: AVAudioFormat) throws {
+        let summedFormat =
+            Self.hasNumberedChannels(inputFormat)
+            ? AVAudioFormat(standardFormatWithSampleRate: inputFormat.sampleRate, channels: 1) : nil
         guard
             let outputFormat = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
@@ -13,7 +17,7 @@ final class AudioResampler: @unchecked Sendable {
                 channels: 1,
                 interleaved: false
             ),
-            let converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+            let converter = AVAudioConverter(from: summedFormat ?? inputFormat, to: outputFormat)
         else {
             throw AudioInputError.unsupportedFormat("\(inputFormat)")
         }
@@ -21,7 +25,57 @@ final class AudioResampler: @unchecked Sendable {
         converter.sampleRateConverterQuality = AVAudioQuality.medium.rawValue
         self.inputFormat = inputFormat
         self.outputFormat = outputFormat
+        self.summedFormat = summedFormat
         self.converter = converter
+    }
+
+    private static func hasNumberedChannels(_ format: AVAudioFormat) -> Bool {
+        guard format.channelCount > 1, format.commonFormat == .pcmFormatFloat32,
+            let layout = format.channelLayout
+        else { return false }
+        var tag = layout.layoutTag
+        if tag == kAudioChannelLayoutTag_UseChannelDescriptions {
+            tag = namedLayout(layout) ?? kAudioChannelLayoutTag_Unknown
+        }
+        let family = tag & 0xFFFF_0000
+        return family == kAudioChannelLayoutTag_DiscreteInOrder
+            || family == kAudioChannelLayoutTag_Unknown
+    }
+
+    private static func namedLayout(_ layout: AVAudioChannelLayout) -> AudioChannelLayoutTag? {
+        let descriptions = Int(layout.layout.pointee.mNumberChannelDescriptions)
+        let length =
+            MemoryLayout<AudioChannelLayout>.size
+            + max(0, descriptions - 1) * MemoryLayout<AudioChannelDescription>.stride
+        var tag = AudioChannelLayoutTag(0)
+        var size = UInt32(MemoryLayout<AudioChannelLayoutTag>.size)
+        let status = AudioFormatGetProperty(
+            kAudioFormatProperty_TagForChannelLayout,
+            UInt32(length),
+            layout.layout,
+            &size,
+            &tag
+        )
+        return status == noErr ? tag : nil
+    }
+
+    private static func sum(
+        _ buffer: AVAudioPCMBuffer,
+        as format: AVAudioFormat
+    ) -> AVAudioPCMBuffer? {
+        guard let channels = buffer.floatChannelData,
+            let summed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+            let samples = summed.floatChannelData?[0]
+        else { return nil }
+        summed.frameLength = buffer.frameLength
+        for frame in 0..<Int(buffer.frameLength) {
+            var total: Float = 0
+            for channel in 0..<Int(buffer.format.channelCount) {
+                total += channels[channel][frame * buffer.stride]
+            }
+            samples[frame] = max(-1, min(1, total))
+        }
+        return summed
     }
 
     func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
@@ -32,11 +86,12 @@ final class AudioResampler: @unchecked Sendable {
         let ratio = outputFormat.sampleRate / inputFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
         guard buffer.frameLength > 0,
-            let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity)
+            let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity),
+            let input = summedFormat.map({ Self.sum(buffer, as: $0) }) ?? buffer
         else {
             return nil
         }
-        let feeder = OneBufferFeeder(buffer)
+        let feeder = OneBufferFeeder(input)
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, inputStatus in
             feeder.next(inputStatus)
