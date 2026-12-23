@@ -315,7 +315,7 @@ extension AppDelegate {
                 switch result {
                 case .success(let report):
                     guard let report else {
-                        if isRetry { DeleteDialogs.showMissedRetry(period) }
+                        if isRetry { await DeleteDialogs.showMissedRetry(period) }
                         return
                     }
                     controller.update {
@@ -326,22 +326,29 @@ extension AppDelegate {
                     guard isCurrent() else { return }
                     searchPanel.dismiss()
                     logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
-                    return DeleteDialogs.showResult(report, askedFrom: place)
+                    return await DeleteDialogs.showResult(report, askedFrom: place)
                 case .failure(let error):
                     logger.error("delete failed: \(String(describing: error), privacy: .private)")
                     guard isCurrent() else {
-                        if isRetry { DeleteDialogs.showUnfinishedRetry(period, error) }
+                        if isRetry { await DeleteDialogs.showUnfinishedRetry(period, error) }
                         return
                     }
                     place = place.updated()
                     if let error = error as? ClockSetBack {
-                        return AskedWindow.answering(askedFrom: place, takesKeyboard: false) {
-                            DeleteDialogs.showClockProblem(period, error)
-                        }
+                        return await DeleteDialogs.showClockProblem(
+                            period,
+                            error,
+                            askedFrom: place
+                        )
                     }
-                    guard DeleteDialogs.wantsRetry(of: period, after: error, askedFrom: place)
+                    guard
+                        await DeleteDialogs.wantsRetry(
+                            of: period,
+                            after: error,
+                            askedFrom: place
+                        )
                     else { return }
-                    guard isCurrent() else { return DeleteDialogs.showMissedRetry(period) }
+                    guard isCurrent() else { return await DeleteDialogs.showMissedRetry(period) }
                     isRetry = true
                 }
             }

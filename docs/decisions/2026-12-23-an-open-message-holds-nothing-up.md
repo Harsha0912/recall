@@ -1,0 +1,14 @@
+# An open message holds nothing up
+
+December 23, 2026
+
+After a delete, Recall opened "Deletion result" from inside a task. macOS runs one such task at a time on the main queue, so everything else waiting there stood still until someone chose OK: sending a delete to Google Drive, the log, `app-status.json` and the check once a second for a call. A call that Recall had confirmed lost its sound after 2.5 seconds.
+
+Recall now asks the main run loop to open these messages, and the task waits without holding the queue. This covers all five messages after a delete, and the one that says the local server could not start. The messages about hidden apps and never recorded apps already opened this way.
+
+- **What the messages say, their buttons and when they come forward** stay the same.
+- **Messages opened from a menu or a button** never held the queue, so they don't change.
+- **An update still waits** until the message after a delete is closed, as before.
+- **A meeting offer can now appear behind an open message.** While the message is open, macOS doesn't pass clicks to other windows of Recall, so close the message first. An offer that nobody answers still ends after 25 seconds.
+
+`OpenMessageTests` puts work on the main queue while each kind of message is open.

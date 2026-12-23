@@ -54,24 +54,26 @@ enum DeleteDialogs {
     static func showResult(
         _ report: DeletionReport,
         askedFrom place: AskedWindow.Place,
-        answering: @MainActor (AskedWindow.Place, Bool, () -> Void) -> Void = {
+        answering: @escaping @MainActor (AskedWindow.Place, Bool, () -> Void) -> Void = {
             AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
         }
-    ) {
+    ) async {
         let records = report.records
         let isClean = !report.hasFailures && records.purged && !records.mayHaveKeptOpenPage
-        answering(place, isClean) { showResult(report) }
+        await RunLoopCall.answer { answering(place, isClean) { showResult(report) } }
     }
 
     static func wantsRetry(
         of period: DeletionPeriod,
         after error: any Error,
         askedFrom place: AskedWindow.Place,
-        answering: @MainActor (AskedWindow.Place, Bool, () -> Bool) -> Bool = {
+        answering: @escaping @MainActor (AskedWindow.Place, Bool, () -> Bool) -> Bool = {
             AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
         }
-    ) -> Bool {
-        answering(place, false) { wantsRetry(of: period, after: error) }
+    ) async -> Bool {
+        await RunLoopCall.answer {
+            answering(place, false) { wantsRetry(of: period, after: error) }
+        }
     }
 
     static func showResult(_ report: DeletionReport) {
@@ -141,20 +143,51 @@ enum DeleteDialogs {
         "Some recordings may remain. \(ProblemAlert.advice(for: error))\n\n\(period.retryNote)"
     }
 
-    static func showClockProblem(_ period: DeletionPeriod, _ error: ClockSetBack) {
-        ProblemAlert.show(problemTitle, message: period.clockNote, details: "\(error)")
+    static func showClockProblem(
+        _ period: DeletionPeriod,
+        _ error: ClockSetBack,
+        askedFrom place: AskedWindow.Place,
+        run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
+    ) async {
+        await RunLoopCall.answer {
+            AskedWindow.answering(askedFrom: place, takesKeyboard: false) {
+                ProblemAlert.show(
+                    problemTitle,
+                    message: period.clockNote,
+                    details: "\(error)",
+                    run: run
+                )
+            }
+        }
     }
 
-    static func showMissedRetry(_ period: DeletionPeriod) {
-        ProblemAlert.show(
-            problemTitle,
-            message: period.missedNote,
-            details: "the history was not available"
-        )
+    static func showMissedRetry(
+        _ period: DeletionPeriod,
+        run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
+    ) async {
+        await RunLoopCall.answer {
+            ProblemAlert.show(
+                problemTitle,
+                message: period.missedNote,
+                details: "the history was not available",
+                run: run
+            )
+        }
     }
 
-    static func showUnfinishedRetry(_ period: DeletionPeriod, _ error: any Error) {
-        ProblemAlert.show(problemTitle, message: period.unfinishedNote, details: "\(error)")
+    static func showUnfinishedRetry(
+        _ period: DeletionPeriod,
+        _ error: any Error,
+        run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
+    ) async {
+        await RunLoopCall.answer {
+            ProblemAlert.show(
+                problemTitle,
+                message: period.unfinishedNote,
+                details: "\(error)",
+                run: run
+            )
+        }
     }
 
     static let problemTitle = "Recall could not delete everything"
