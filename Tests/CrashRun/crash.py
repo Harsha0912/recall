@@ -467,7 +467,7 @@ def act(recall, name):
 
 ACTIONS = {
     "pause": 6, "sleep": 5, "lock": 4, "screen off": 3, "display": 6, "resolution": 4, "call mode": 3, "search": 7, "settings": 3, "replay": 3,
-    "delete while open": 4, "delete cut short": 4, "started twice": 2, "capture service": 2, "command line": 4, "quit quit": 2, "quit menu": 2, "quit term": 1, "quit kill": 2,
+    "delete while open": 4, "delete cut short": 4, "started twice": 2, "capture service": 2, "command line": 4, "quit quit": 6, "quit menu": 4, "quit term": 1, "quit kill": 2,
 }
 
 
