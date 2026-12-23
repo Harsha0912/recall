@@ -128,6 +128,13 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "Stranger",
+            dependencies: ["RecallStorage", "RecallCore"],
+            path: "Tests/Stranger",
+            exclude: ["eyes.swift", "key.c", "stranger.py", "stranger.sh", "follow.sh"],
+            sources: ["main.swift"]
+        ),
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
