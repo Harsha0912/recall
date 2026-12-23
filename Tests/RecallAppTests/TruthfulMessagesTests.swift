@@ -97,3 +97,25 @@ func theStatusPageStartsLikeTheMenu(_ line: String, _ expected: [String]) {
     state.control.paused = true
     #expect(words(SettingsSection.diagnostics.entries(for: state)).first == "Paused")
 }
+
+@Test func aStuckRecorderIsNotBlamedOnPermissions() {
+    let reopen = "If this stays, reopen Recall."
+    for line in ["Audio: mic recording, system not answering", "Audio: not answering after 10 s"] {
+        let entries = SettingsSection.diagnostics.entries(for: recording(line, callMode: true))
+        #expect(!opensPermissions(entries))
+        #expect(words(entries).contains(reopen))
+    }
+    let unsaved = "Audio: mic recording, system recording, last save failed: synthetic"
+    let failed = SettingsSection.diagnostics.entries(for: recording(unsaved, callMode: true))
+    #expect(!opensPermissions(failed))
+    #expect(!words(failed).contains(reopen))
+    for line in [
+        "Audio: mic recording, system waiting to retry (synthetic)",
+        "Audio: mic recording, system needs Screen Recording permission",
+        "Audio: mic recording, system saving nothing (no system audio arrived)",
+    ] {
+        let entries = SettingsSection.diagnostics.entries(for: recording(line, callMode: true))
+        #expect(opensPermissions(entries))
+        #expect(!words(entries).contains(reopen))
+    }
+}

@@ -126,6 +126,20 @@ struct MenuState: Equatable {
         phase == .recording && audioIssue == .unavailable && !systemStatus.hasPrefix("off")
     }
 
+    var soundRecorderIsStuck: Bool {
+        audioIssue == .unavailable
+            && (systemStatus.hasPrefix("not answering")
+                || sourceLines.contains {
+                    $0.hasPrefix("Audio: not answering")
+                        || $0.hasPrefix("Audio: stop still running")
+                })
+    }
+
+    var onlySavingSoundFailed: Bool {
+        audioIssue == .unavailable && systemStatus.hasPrefix("recording")
+            && systemStatus.contains(", last save failed:")
+    }
+
     var systemAudioWarning: String? {
         audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }
