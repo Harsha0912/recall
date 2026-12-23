@@ -165,7 +165,7 @@ struct BackupRetirement: Codable {
         if files.isEmpty && unreadable { return Result(errors: [Failure.unreadable.description]) }
         let fd = try Self.folder(directory)
         defer { close(fd) }
-        let groups = Set(files.map(\.base))
+        let groups = Set(files.filter { $0.identity.bytes > 0 }.map(\.base))
         files = files.filter { file in
             do {
                 try file.remove(at: fd)

@@ -11,6 +11,7 @@ With generated history on `main`, 36 GB of video and 1 GB free, one cleanup left
 - **One measurement** decides the limit, what to delete and what is left over. With two, anything written in between would cost an old recording.
 - **Recordings are deleted whole, so only those that fit go.** What's left over counts toward the next cleanup. Local-only recordings that ended at the same time go together or stay.
 - **The last cleanup's time and size stay in memory.** After a start, the first cleanup deletes no recordings or text for lack of space. Nothing new is stored. They move after every cleanup that got as far as a plan, even with errors, because what it planned and didn't delete is left over. Otherwise the same recordings would be counted twice.
+- **What a full backup keeps on this Mac doesn't make space low.** Its temporary folder and its safety copy are added back to the free disk and don't count as Recall's own size.
 - **Copies of the database from before an upgrade still go first** when space is low. They repeat what the database holds.
 - **Settings > Storage says when the limit deleted something,** what kind, how new and how to keep more. Freeing space is suggested only when low space caused it. The advice follows the latest cleanup. The line stays until Recall quits.
 

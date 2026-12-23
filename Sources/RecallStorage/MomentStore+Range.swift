@@ -179,7 +179,7 @@ extension MomentStore {
         }
     }
 
-    private func cutAway(from start: Date, to end: Date) throws {
+    func cutAway(from start: Date, to end: Date) throws {
         let steps: [(sql: String, dates: [Date])] = [
             (
                 """

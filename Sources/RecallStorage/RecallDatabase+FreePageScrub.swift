@@ -29,6 +29,7 @@ extension RecallDatabase {
     ) throws -> FreePageScrub {
         try database.locked {
             if try Schema.hasScrubbedFreePages(database) { return .alreadyDone }
+            try BackupLine.requireWhole(in: database)
             if !rewritten {
                 _ = try emptyJournal()
                 let size = try pragma("page_count") * pragma("page_size")

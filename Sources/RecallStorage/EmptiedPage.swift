@@ -69,16 +69,23 @@ extension MomentStore {
 
     func remove(_ page: SavedPage, before start: Date, keepingEntry: Bool) throws {
         guard keepingEntry, page.timestamp < start, let id = UUID(uuidString: page.id),
-            var moment = try storedRow(id: id)?.moment
+            var end = try storedRow(id: id).map(\.moment.updatedAt)
         else { return try delete(page) }
+        if let updated = end, updated >= start {
+            end = try lastPicture(of: page, before: start)
+        }
+        try empty(id, endingAt: end)
+    }
+
+    func empty(_ id: UUID, endingAt end: Date?) throws {
+        guard let row = try storedRow(id: id) else { return }
+        var moment = row.moment
         moment.windowTitle = ""
         moment.url = nil
         moment.text = ""
-        if let updated = moment.updatedAt, updated >= start {
-            moment.updatedAt = try lastPicture(of: page, before: start)
-        }
+        moment.updatedAt = end
         try update(moment)
-        try forgetVectors(rowID: page.rowID)
+        try forgetVectors(rowID: row.rowID)
         try database.execute("UPDATE embedding_queue SET generation = generation + 1")
     }
 

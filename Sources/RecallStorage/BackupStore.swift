@@ -17,6 +17,13 @@ public protocol BackupStore: Sendable {
     func put(_ file: URL, as name: String) async throws
     func get(_ name: String, to destination: URL) async throws
     func delete(_ name: String) async throws
+    func requireReachable() async throws
+    func requireRoom(for bytes: Int64) async throws
+}
+
+extension BackupStore {
+    public func requireReachable() async throws {}
+    public func requireRoom(for bytes: Int64) async throws {}
 }
 
 public struct FolderBackupStore: BackupStore {
@@ -69,14 +76,23 @@ public struct FolderBackupStore: BackupStore {
     }
 
     public func delete(_ name: String) async throws {
-        let path = folder.appendingPathComponent(name).path
-        guard unlink(path) == 0 || errno == ENOENT else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        let file = folder.appendingPathComponent(name)
+        guard unlink(file.path) != 0 else {
+            return try DurableFile.sync(file.deletingLastPathComponent())
+        }
+        let code = errno
+        guard code == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+        try await requireReachable()
+    }
+
+    public func requireReachable() async throws {
+        guard FileManager.default.fileExists(atPath: folder.path) else {
+            throw POSIXError(.ENOENT)
         }
     }
 }
 
-enum DurableFile {
+package enum DurableFile {
     static func digest(of url: URL) throws -> Data {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
@@ -87,7 +103,7 @@ enum DurableFile {
         return Data(hash.finalize())
     }
 
-    static func sync(_ url: URL) throws {
+    package static func sync(_ url: URL) throws {
         let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(descriptor) }

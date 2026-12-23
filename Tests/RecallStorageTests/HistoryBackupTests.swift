@@ -205,6 +205,52 @@ private let day = backupDay
         )
     }
 
+    @Test(arguments: [nil, HistoryRestore.Step.databasePlaced, .mediaKeySaved])
+    func aRestoredClipWithoutWordsIsLeftAsDone(stoppedAt step: HistoryRestore.Step?) async throws {
+        let old = try OldMac()
+        let start = day.addingTimeInterval(600)
+        let file = try old.media.write(
+            Data("late".utf8),
+            kind: .audio,
+            startedAt: start,
+            fileExtension: "m4a"
+        )
+        let clip = try old.database.audioSegments.insert(
+            AudioSegment(
+                stream: .mic,
+                file: file,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(30),
+                bytes: 4
+            )
+        )
+        func rows(_ database: RecallDatabase) throws -> [String] {
+            let statement = try database.database.prepare(
+                "SELECT audio_segment_id, text FROM transcript_segments ORDER BY id"
+            )
+            var rows: [String] = []
+            while try statement.step() {
+                rows.append("\(statement.int64(at: 0)): \(statement.string(at: 1) ?? "nothing")")
+            }
+            return rows
+        }
+        _ = try await old.backup().run(now: day)
+        let new = old.newMac()
+        if let step {
+            var stopping = new.restore(from: old.store)
+            stopping.reached = { if $0 == step { throw BackupStop.now } }
+            await #expect(throws: BackupStop.self) { _ = try await stopping.run(code: old.code) }
+        }
+        let restored = try await new.restore(from: old.store).run(code: old.code)
+        let note = new.folder.appendingPathComponent(UnfinishedRestore.fileName)
+        #expect(!FileManager.default.fileExists(atPath: note.path))
+        let database = try new.open()
+        #expect(restored.clipsWithoutWords == 1 && restored.madeAt == day)
+        #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+        #expect(try rows(database) == rows(old.database) + ["\(try #require(clip.id)): "])
+        #expect(try old.database.transcripts.pendingAudioSegments().map(\.id) == [clip.id])
+    }
+
     @Test func aRestoreThatLosesTheConnectionChangesNothingAndCanRunAgain() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
@@ -238,7 +284,7 @@ private let day = backupDay
         try Data("left behind".utf8).write(to: staging.appendingPathComponent("recall.db"))
 
         switch step {
-        case .downloaded, .checked, .settingsSaved:
+        case .downloaded, .checked, .replayed, .settingsSaved:
             #expect(try new.keys.readKey(named: .database) == nil)
             #expect(try new.keys.readKey(named: .media) == nil)
         case .databasePlaced, .mediaKeySaved:
@@ -284,7 +330,7 @@ private let day = backupDay
                 try RecallDatabase.open(in: new.folder, keyStore: new.keys)
             }
             let result = try await new.restore(from: old.store).run(code: old.code)
-            #expect(result.madeAt == nil)
+            #expect(result.madeAt == day)
             try expectSame(try new.open(), as: old.database)
         }
     }
@@ -301,7 +347,8 @@ private let day = backupDay
         let staging = copy.folder.appendingPathComponent("recall.db")
         _ = try old.database.copyForBackup(
             to: staging,
-            key: RecoveryKeys(from: old.keys).database
+            key: RecoveryKeys(from: old.keys).database,
+            freeBytes: plentyOfSpace
         )
         let result = try await copy.restore(from: old.store).run(code: old.code)
         #expect(result.madeAt == nil)
@@ -309,20 +356,31 @@ private let day = backupDay
     }
 
     @Test(arguments: [false, true])
-    func aLeftoverJournalNeverMixesIntoTheRestoredHistory(emptyDatabase: Bool) async throws {
+    func aLeftoverJournalIsKeptAndStopsTheRestore(emptyDatabase: Bool) async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
         let new = old.newMac()
         let decoy = try OldMac(moments: 3)
         try FileManager.default.createDirectory(at: new.folder, withIntermediateDirectories: true)
-        for suffix in ["-wal", "-shm", "-wal:-journal"].map({ $0.split(separator: ":") }) {
-            try FileManager.default.copyItem(
-                at: decoy.folder.appendingPathComponent("recall.db" + suffix[0]),
-                to: new.folder.appendingPathComponent("recall.db" + (suffix.last ?? ""))
-            )
-        }
+        let journal = try Data(contentsOf: decoy.folder.appendingPathComponent("recall.db-wal"))
+        #expect(!journal.isEmpty)
         if emptyDatabase {
             try Data().write(to: new.folder.appendingPathComponent("recall.db"))
+        }
+        for suffix in ["-wal", "-journal"] {
+            let file = new.folder.appendingPathComponent("recall.db" + suffix)
+            try journal.write(to: file)
+            await #expect(throws: HistoryBackupError.historyAlreadyHere) {
+                _ = try await new.restore(from: old.store).run(code: old.code)
+            }
+            #expect(try Data(contentsOf: file) == journal)
+            #expect(try new.keys.readKey(named: .database) == nil)
+            #expect(
+                !FileManager.default.fileExists(
+                    atPath: new.folder.appendingPathComponent("config.json").path
+                )
+            )
+            try Data().write(to: file)
         }
         _ = try await new.restore(from: old.store).run(code: old.code)
         try expectSame(try new.open(), as: old.database)
@@ -343,6 +401,13 @@ private let day = backupDay
         }
         #expect(try busy.database.moments.count() == 3)
 
+        let before = old.root.appendingPathComponent("before", isDirectory: true)
+        try FileManager.default.createDirectory(at: before, withIntermediateDirectories: true)
+        _ = try old.database.copyForBackup(
+            to: before.appendingPathComponent(RecallDatabase.fileName),
+            key: try RecoveryKeys(from: old.keys).database,
+            freeBytes: { _ in .max }
+        )
         await #expect(throws: HistoryBackupError.historyAlreadyHere) {
             _ = try await HistoryRestore(
                 store: old.store,
@@ -350,7 +415,7 @@ private let day = backupDay
                 keyStore: old.keys
             ).run(code: old.code)
         }
-        try expectSame(old.database, as: old.database)
+        try expectSame(old.database, as: RecallDatabase.open(in: before, keyStore: old.keys))
 
         let fresh = old.newMac()
         let original = try fresh.keys.loadOrCreateKey(named: .media)
@@ -528,6 +593,35 @@ private let day = backupDay
         try expectSame(try new.open(), as: old.database)
     }
 
+    @Test func aNumberIsNotUsedAgainAfterItsBackupWasDamagedAndRemoved() async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let first = try #require(try old.database.startedBackups().first)
+        let kept = old.root.appendingPathComponent("kept", isDirectory: true)
+        try FileManager.default.copyItem(at: old.store.folder, to: kept)
+        _ = try await old.backup().run(now: day.addingTimeInterval(60))
+        let second = try #require(try old.database.startedBackups().last)
+        let aside = old.root.appendingPathComponent("aside", isDirectory: true)
+        try FileManager.default.copyItem(at: old.store.folder, to: aside)
+        for file in try await FolderBackupStore(folder: kept).list() {
+            try await old.store.put(kept.appendingPathComponent(file.name), as: file.name)
+        }
+        try old.database.database.execute(
+            "INSERT INTO backup_started (position, id, deletions) VALUES (1, '\(first.uuidString)', 0)"
+        )
+        try old.damage(try old.names().manifest(second)) { $0[40] ^= 1 }
+        try old.addMoment(500)
+        _ = try await old.backup().run(now: day.addingTimeInterval(120))
+        for file in try await FolderBackupStore(folder: aside).list()
+        where file.name.contains("/history/") {
+            try await old.store.put(aside.appendingPathComponent(file.name), as: file.name)
+        }
+        let new = old.newMac()
+        let result = try await new.restore(from: old.store).run(code: old.code)
+        #expect(result.madeAt == day.addingTimeInterval(120))
+        try expectSame(try new.open(), as: old.database)
+    }
+
     @Test func aHelperThatStartsMeanwhileDoesNotKeepTheLock() throws {
         let folder = try makeTemporaryFolder("lock")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -605,7 +699,7 @@ private let day = backupDay
         }
     }
 
-    @Test func aNewMacReplacesOnlyTheBackupItCameFrom() async throws {
+    @Test func aNewMacKeepsTheBackupItCameFromUntilAsked() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
         let first = try await old.files()
@@ -613,8 +707,24 @@ private let day = backupDay
         _ = try await new.restore(from: old.store).run(code: old.code)
         let database = try new.open()
         let backup = try old.backup(from: database, in: new.folder)
+        await #expect(throws: HistoryBackupError.noOwnBackup) {
+            try await backup.removeRestoredBackup()
+        }
         #expect(try await backup.run(now: day.addingTimeInterval(60)).leftovers.isEmpty)
+        #expect(try await Set(old.files()).isSuperset(of: first))
+        let newer = UUID()
+        let manifest = old.root.appendingPathComponent("newer")
+        try Data("newer".utf8).write(to: manifest)
+        try await old.store.put(manifest, as: old.names().manifest(newer))
+        await #expect(throws: grew(OtherBackups(finished: [newer]))) {
+            try await backup.removeRestoredBackup(knowing: OtherBackups(finished: [UUID()]))
+        }
+        #expect(try await Set(old.files()).isSuperset(of: first))
+        #expect(try database.restoredBackup() != nil)
+        try await backup.removeRestoredBackup()
         #expect(try await Set(old.files()).isDisjoint(with: first))
+        #expect(try database.restoredBackup() == nil)
+        try await backup.removeRestoredBackup()
         let last = old.newMac("last")
         _ = try await last.restore(from: old.store).run(code: old.code)
         try expectSame(try last.open(), as: database)
@@ -667,7 +777,7 @@ private let day = backupDay
         #expect(choices.map(\.madeAt) == [60, 30].map(day.addingTimeInterval))
     }
 
-    @Test func clearingARestoredHistoryAlsoClearsTheBackupItCameFrom() async throws {
+    @Test func aClearedHistoryStaysEmptyFromTheBackupItCameFromToo() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
         let first = Set(try await old.files())
@@ -678,10 +788,15 @@ private let day = backupDay
         _ = try await old.backup(from: database, in: new.folder).run(
             now: day.addingTimeInterval(30)
         )
-        #expect(first.isDisjoint(with: try await old.files()))
-        let last = old.newMac("last")
-        _ = try await last.restore(from: old.store).run(code: old.code)
-        #expect(try last.open().moments.count() == 0)
+        #expect(first.isSubset(of: try await old.files()))
+        let choices = try await old.newMac("look").restore(from: old.store)
+            .choices(code: old.code)
+        #expect(choices.count == 2)
+        for choice in choices {
+            let last = old.newMac("last-\(choice.id)")
+            _ = try await last.restore(from: old.store).run(code: old.code, choosing: choice.id)
+            #expect(try last.open().moments.count() == 0)
+        }
     }
 
     @Test(arguments: [false, true])
@@ -692,7 +807,11 @@ private let day = backupDay
         let folder = old.root.appendingPathComponent("damaged", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("recall.db")
-        _ = try old.database.copyForBackup(to: file, key: RecoveryKeys(from: old.keys).database)
+        _ = try old.database.copyForBackup(
+            to: file,
+            key: RecoveryKeys(from: old.keys).database,
+            freeBytes: plentyOfSpace
+        )
         var bytes = try Data(contentsOf: file)
         bytes[bytes.count / 2] ^= 1
         try bytes.write(to: file)
@@ -726,7 +845,7 @@ private let day = backupDay
         let other = try RecallDatabase.open(in: old.folder, keyStore: old.keys)
         var deleted: DeletedRecords?
         #expect(throws: (any Error).self) {
-            try old.database.keepSafetyCopy(key: key, now: day) {
+            try old.keepSafetyCopy(key: key) {
                 deleted = try other.deleteRecords(from: day, to: .distantFuture)
             }
         }
@@ -753,7 +872,7 @@ private let day = backupDay
             ]
         }
         var seen: [Int64] = []
-        try old.database.keepSafetyCopy(key: key, now: day) { seen = try identity() }
+        try old.keepSafetyCopy(key: key) { seen = try identity() }
         #expect(try identity() == seen)
         let left = try FileManager.default.contentsOfDirectory(atPath: old.folder.path)
         #expect(left.filter { $0.hasPrefix(name) } == [name])
@@ -765,7 +884,7 @@ private let day = backupDay
         let old = try OldMac()
         let key = try RecoveryKeys(from: old.keys).database
         #expect(throws: BackupStop.self) {
-            try old.database.keepSafetyCopy(key: key, now: day) { throw BackupStop.now }
+            try old.keepSafetyCopy(key: key) { throw BackupStop.now }
         }
         #expect(DatabaseUpgrade.backups(in: old.folder).isEmpty)
     }
@@ -776,7 +895,7 @@ private let day = backupDay
         let known = try old.database.startedBackups()
         try old.addMoment(300)
         _ = try await old.backup().run(now: day.addingTimeInterval(60))
-        try old.database.forgetBackups(except: [])
+        try old.forgetEveryBackup()
         for id in known { try old.database.noteBackupStarted(id) }
         _ = try await old.backup().run(now: day.addingTimeInterval(120))
         let choices = try await old.newMac().restore(from: old.store).choices(code: old.code)
@@ -808,6 +927,80 @@ private let day = backupDay
         }
     }
 
+    private func grew(_ others: OtherBackups, afterRemoval: Bool = false) -> HistoryBackupError {
+        .olderBackupGrew(others, afterRemoval: afterRemoval)
+    }
+
+    @Test(arguments: [0, 1, 2, 3], [false, true])
+    func aBackupTheOldMacIsSendingIsAskedAbout(after parts: Int, hasAgreed: Bool) async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let first = try await old.files().filter { $0.contains("/history/") }
+        let new = old.newMac()
+        _ = try await new.restore(from: old.store).run(code: old.code)
+        let database = try new.open()
+        let other = try old.backup(from: database, in: new.folder)
+        _ = try await other.run(now: day.addingTimeInterval(30))
+        try old.addMoment(400)
+        let busy = InterruptingStore(inner: old.store, after: parts) {
+            do {
+                try await other.removeRestoredBackup(knowing: OtherBackups())
+                #expect(parts == 0)
+            } catch HistoryBackupError.olderBackupGrew(let others, afterRemoval: false) {
+                #expect(parts > 0 && others.finished.isEmpty && others.unfinished.count == 1)
+                #expect(try await Set(old.files()).isSuperset(of: first))
+                #expect(try database.restoredBackup() != nil)
+                if hasAgreed { try await other.removeRestoredBackup(knowing: others) }
+            }
+        }
+        let isRemoved = hasAgreed || parts == 0
+        do {
+            _ = try await old.backup(to: busy).run(now: day.addingTimeInterval(60))
+            #expect(!isRemoved)
+        } catch HistoryBackupError.incomplete {
+            #expect(isRemoved)
+            _ = try await old.backup().run(now: day.addingTimeInterval(60))
+        }
+        #expect(try (database.restoredBackup() == nil) == isRemoved)
+        for source in [old.database, database] {
+            let line = try source.backupLine().id
+            let again = old.newMac("check-\(line)")
+            _ = try await again.restore(from: old.store).run(code: old.code, choosing: line)
+            try expectSame(try again.open(), as: source)
+        }
+    }
+
+    @Test(arguments: ["a part", "the key file"])
+    func theOlderBackupIsNotForgottenWhileAnythingIsLeft(kept: String) async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let names = try old.names()
+        let new = old.newMac()
+        _ = try await new.restore(from: old.store).run(code: old.code)
+        let database = try new.open()
+        _ = try await old.backup(from: database, in: new.folder)
+            .run(now: day.addingTimeInterval(30))
+        let all = try await old.files()
+        let stays = try #require(
+            all.first {
+                kept == "a part"
+                    ? $0.contains("/part-") && $0.hasPrefix(names.base)
+                    : names.holds($0, as: .keys)
+            }
+        )
+        let slow = LingeringStore(inner: old.store, name: stays)
+        await #expect(throws: HistoryBackupError.cannotRemoveOldFiles) {
+            try await old.backup(from: database, in: new.folder, to: slow)
+                .removeRestoredBackup(knowing: OtherBackups())
+        }
+        #expect(try database.restoredBackup() != nil)
+        #expect(try await old.files().filter { $0.hasPrefix(names.base) } == [stays])
+        try await old.backup(from: database, in: new.folder)
+            .removeRestoredBackup(knowing: OtherBackups())
+        #expect(try database.restoredBackup() == nil)
+        #expect(try await !old.files().contains { $0.hasPrefix(names.base) })
+    }
+
     @Test func anUnreadableBackupFolderIsNotCalledEmpty() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
@@ -830,7 +1023,11 @@ private let day = backupDay
         let new = old.newMac()
         try FileManager.default.createDirectory(at: new.folder, withIntermediateDirectories: true)
         let file = new.folder.appendingPathComponent("recall.db")
-        _ = try old.database.copyForBackup(to: file, key: RecoveryKeys(from: old.keys).database)
+        _ = try old.database.copyForBackup(
+            to: file,
+            key: RecoveryKeys(from: old.keys).database,
+            freeBytes: plentyOfSpace
+        )
         var bytes = try Data(contentsOf: file)
         bytes[bytes.count - 2_000] ^= 1
         try bytes.write(to: file)
@@ -948,13 +1145,14 @@ private let day = backupDay
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
         let code = RecoveryCode()
-        let replaced = HistoryBackup(
+        var replaced = HistoryBackup(
             database: old.database,
             dataDirectory: old.folder,
             keys: try RecoveryKeys(from: old.keys),
             lockedKeys: try RecoveryKeys(from: old.keys).locked(with: code),
             store: old.store
         )
+        replaced.freeBytes = plentyOfSpace
         _ = try await replaced.run(now: day)
         #expect(try await old.files().filter { $0.contains("/keys/") }.count == 1)
         await #expect(throws: RecoveryKeysError.wrongCode) {
@@ -1142,6 +1340,23 @@ private actor InterruptingStore: BackupStore {
     }
 
     func delete(_ name: String) async throws { try await inner.delete(name) }
+}
+
+private struct LingeringStore: BackupStore {
+    let inner: FolderBackupStore
+    let name: String
+
+    func list() async throws -> [BackupFile] { try await inner.list() }
+
+    func put(_ file: URL, as name: String) async throws { try await inner.put(file, as: name) }
+
+    func get(_ name: String, to destination: URL) async throws {
+        try await inner.get(name, to: destination)
+    }
+
+    func delete(_ name: String) async throws {
+        if name != self.name { try await inner.delete(name) }
+    }
 }
 
 private struct FullStore: BackupStore {

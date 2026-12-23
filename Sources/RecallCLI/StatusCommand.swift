@@ -66,7 +66,9 @@ struct StatusCommand: ParsableCommand {
             hardware: HardwareTier.current()
         )
         let usage = try StorageUsage.measure(dataDirectory: directory, database: database)
-        let free = DatabaseUpgrade.availableBytes(in: directory)
+        let free = DatabaseUpgrade.availableBytes(in: directory).map {
+            $0 + BackupSpace(in: directory).total
+        }
         let counted =
             try database.map { database in
                 try StorageBudget.leavingOutEarlier(

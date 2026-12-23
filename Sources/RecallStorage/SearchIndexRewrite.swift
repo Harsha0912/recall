@@ -65,7 +65,7 @@ struct SearchIndexRewrite {
         try database.execute("INSERT INTO \(index)(\(index), rank) VALUES ('merge', \(pages))")
     }
 
-    private func rewriteAtOnce() throws {
+    func rewriteAtOnce() throws {
         try addEmptySegment()
         try database.execute("INSERT INTO \(index)(\(index)) VALUES ('optimize')")
     }

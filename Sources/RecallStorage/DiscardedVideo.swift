@@ -51,8 +51,12 @@ package struct DiscardedVideo: Sendable {
         _ unlinked: [String: Result<Void, any Error>],
         in database: RecallDatabase
     ) throws {
-        try database.inTransaction {
-            for file in unlinked.keys { try database.video.deleteSegments(file: file) }
+        try database.deleteDropped {
+            DeletedRows(
+                video: try unlinked.keys.flatMap { file in
+                    try database.video.deleteSegments(file: file).map(\.file)
+                }
+            )
         }
         for (file, result) in unlinked where (try? result.get()) != nil {
             let marker = try markerURL(for: file)

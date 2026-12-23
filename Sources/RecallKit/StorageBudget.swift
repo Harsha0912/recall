@@ -389,10 +389,17 @@ public struct StorageBudget: Sendable {
         let files = try earlier.files()
         sizes.audio = files.audioBytes
         sizes.video = files.videoBytes
-        if Self.keepsCopies(earlier, now: now) {
-            sizes.backups = 0
-        }
+        Self.leaveOutCopies(of: earlier, from: &sizes, now: now)
         return sizes
+    }
+
+    private static func leaveOutCopies(
+        of earlier: EarlierHistory,
+        from sizes: inout StoreSizes,
+        now: Date
+    ) {
+        let own = BackupSpace(in: earlier.dataDirectory).safetyCopies
+        sizes.backups = keepsCopies(earlier, now: now) ? 0 : max(0, sizes.backups - own)
     }
 
     private static func keepsCopies(_ earlier: EarlierHistory, now: Date) -> Bool {
@@ -416,7 +423,7 @@ public struct StorageBudget: Sendable {
             case .video: sizes.video = max(0, sizes.video - recording.bytes)
             }
         }
-        if keepsCopies(earlier, now: now) { sizes.backups = 0 }
+        leaveOutCopies(of: earlier, from: &sizes, now: now)
         return sizes
     }
 
@@ -488,7 +495,7 @@ public struct StorageBudget: Sendable {
         let wanted = Int((excess + perRecord - 1) / perRecord)
         let end = min(cutoff, try database.textRecordTime(oldestPlus: wanted) ?? cutoff)
         let witnesses = Set(try coverage.localOnly(endedBefore: .distantFuture).flatMap(\.files))
-        _ = try database.deleteRecords(from: .distantPast, to: end) { deleted in
+        _ = try database.deleteRecords(from: .distantPast, to: end, automatic: true) { deleted in
             removeText(deleted, witnesses: witnesses, into: &report)
             if report.textRecords > 0 { report.noteDeleted(end, bytes: excess) }
         }
