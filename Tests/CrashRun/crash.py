@@ -43,10 +43,18 @@ def reports():
 
 def read_reports():
     for path in sorted(reports() - seen):
+        if path.name.startswith("."):
+            continue
         seen.add(path)
         ours = "recall" in path.name.lower() or path.name.lower().startswith("perf")
         if not ours:
             counts["other report " + path.name.split("-")[0].split("_")[0]] += 1
+            continue
+        if path.suffix == ".diag":
+            counts["macOS note about heavy use"] += 1
+            wanted = ("Event:", "Action taken:", "Writes:", "Writes limit:", "CPU:", "CPU limit:", "Wakeups:", "Wakeups limit:", "Duration:")
+            lines = path.read_text(errors="replace").splitlines()[:60]
+            say("  HEAVY USE", " | ".join(" ".join(line.split()) for line in lines if line.startswith(wanted))[:500])
             continue
         try:
             head, _, body = path.read_text(errors="replace").partition("\n")
