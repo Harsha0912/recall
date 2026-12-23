@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import RecallAudio
@@ -144,6 +145,7 @@ final class MeetingController {
     private let microphoneGap: () -> ClosedRange<Date>?
     private let now: () -> Date
     private let clock: () -> ContinuousClock.Instant
+    private let isMessageOpen: () -> Bool
     private let schedulesChecks: Bool
     private var consent = MeetingConsent()
     private var revision = UUID()
@@ -194,6 +196,7 @@ final class MeetingController {
         microphoneGap: @escaping () -> ClosedRange<Date>? = { nil },
         now: @escaping () -> Date = Date.init,
         clock: @escaping () -> ContinuousClock.Instant = { .now },
+        isMessageOpen: @escaping () -> Bool = { NSApp?.modalWindow != nil },
         schedulesChecks: Bool = true
     ) {
         self.preferences = preferences.filter { !$0.key.asksEveryTime || $0.value == .ask }
@@ -211,6 +214,7 @@ final class MeetingController {
         self.microphoneGap = microphoneGap
         self.now = now
         self.clock = clock
+        self.isMessageOpen = isMessageOpen
         self.schedulesChecks = schedulesChecks
     }
 
@@ -301,6 +305,7 @@ final class MeetingController {
             soundEnd = .late
             interrupt(lapsing: true)
         }
+        if offerSince != nil, isMessageOpen() { offerSince = instant }
         if let offered = status.offer, let offerSince, instant - offerSince >= .seconds(25) {
             if consent.confirmed {
                 consent.decline(offered.endpoint)
