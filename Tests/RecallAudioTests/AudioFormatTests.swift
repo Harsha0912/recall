@@ -132,22 +132,56 @@ func resamplerAddsUpTheVoicesOfAllNumberedInputs(inputs: UInt32, interleaved: Bo
     #expect(abs((output.map(abs).max() ?? 0) - expected) < 0.05 * expected)
 }
 
-@Test func resamplerRefusesABufferThatDoesNotFitTheNumberedInputs() throws {
-    let format = try numberedFormat(inputs: 4)
+@Test func resamplerRefusesABufferWithOtherChannelsOrAnotherRate() throws {
+    let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let stereo = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+    let slower = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+    let three = try numberedFormat(inputs: 3)
+    let threeSlower = try numberedFormat(inputs: 3, rate: 44_100)
+    let six = try numberedFormat(inputs: 6)
     let tone = TestAudio.tone(seconds: 0.1, frequency: 440, rate: 48_000)
-    let resampler = try AudioResampler(from: format)
-    for other in [
-        try numberedFormat(inputs: 2), try numberedFormat(inputs: 6),
-        try numberedFormat(inputs: 4, interleaved: true),
-        try numberedFormat(inputs: 4, rate: 44_100),
+    for (announced, others) in [
+        (mono, [three, stereo, slower]), (stereo, [mono, three]),
+        (three, [mono, stereo, six, threeSlower]),
     ] {
-        for buffer in try pieces(of: tone, in: other, hears: { _ in true }) {
-            #expect(resampler.convertedSamples(buffer) == nil)
+        let resampler = try AudioResampler(from: announced)
+        for other in others {
+            for buffer in try pieces(of: tone, in: other, hears: { _ in true }) {
+                #expect(!resampler.fits(buffer))
+                #expect(resampler.convertedSamples(buffer) == nil)
+            }
+        }
+        for buffer in try pieces(of: tone, in: announced, hears: { _ in true }) {
+            #expect(resampler.fits(buffer))
+            #expect(resampler.convertedSamples(buffer)?.isEmpty == false)
         }
     }
-    for buffer in try pieces(of: tone, in: format, hears: { _ in true }) {
-        #expect(resampler.convertedSamples(buffer)?.isEmpty == false)
+}
+
+@Test func onlyALastingMisfitRestartsTheMicrophone() {
+    var odd = MicrophoneMisfits()
+    #expect(odd.next(fits: false) == .report)
+    for _ in 0..<50 {
+        #expect(odd.next(fits: true) == nil)
+        #expect(odd.next(fits: false) == nil)
     }
+
+    var lasting = MicrophoneMisfits()
+    let steps = (0..<30).map { _ in lasting.next(fits: false) }
+    #expect(steps.first == .report)
+    #expect(steps.firstIndex(of: .restart) == 9)
+    #expect(steps.filter { $0 == .restart }.count == 1)
+}
+
+@Test func resamplerAddsUpNumberedInputsInEitherOrderInMemory() throws {
+    let resampler = try AudioResampler(from: numberedFormat(inputs: 4))
+    let tone = TestAudio.tone(seconds: 1, frequency: 440, level: 0.05, rate: 48_000)
+    let output = try pieces(
+        of: tone,
+        in: numberedFormat(inputs: 4, interleaved: true),
+        hears: { _ in true }
+    ).flatMap { resampler.convert($0) }
+    #expect((0.18...0.22).contains(output.map(abs).max() ?? 0))
 }
 
 private func describedFormat(_ labels: [AudioChannelLabel]) throws -> AVAudioFormat {

@@ -3,6 +3,29 @@ import CoreAudio
 import RecallAudioEngine
 import os
 
+struct MicrophoneMisfits: Sendable {
+    enum Step {
+        case report, restart
+    }
+
+    static let limit = 10
+
+    private var inARow = 0
+    private var reported = false
+
+    mutating func next(fits: Bool) -> Step? {
+        guard !fits else {
+            inARow = 0
+            return nil
+        }
+        inARow += 1
+        if inARow == Self.limit { return .restart }
+        guard !reported else { return nil }
+        reported = true
+        return .report
+    }
+}
+
 final class MicrophoneInput: AudioInput, @unchecked Sendable {
     let lock = NSRecursiveLock()
     private var engine: AVAudioEngine?
@@ -88,6 +111,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             let resampler = try AudioResampler(from: format, gain: gain)
             let batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
             let firstBuffer = OSAllocatedUnfairLock(initialState: true)
+            let misfits = OSAllocatedUnfairLock(initialState: MicrophoneMisfits())
             try SafeAudioEngine.installTap(on: input, bufferSize: 4096, format: format) {
                 buffer,
                 time in
@@ -104,6 +128,18 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                     AudioLog.logger.info(
                         "mic tap \(frames, privacy: .public) frames, \(rate, privacy: .public) Hz, \(channels, privacy: .public) channels, gain \(gain, privacy: .public)"
                     )
+                }
+                let fits = resampler.fits(buffer)
+                let step = misfits.withLock { $0.next(fits: fits) }
+                if step == .report {
+                    let rate = buffer.format.sampleRate
+                    let channels = buffer.format.channelCount
+                    AudioLog.logger.error(
+                        "mic buffer doesn't fit: \(rate, privacy: .public) Hz, \(channels, privacy: .public) channels"
+                    )
+                } else if step == .restart {
+                    AudioLog.logger.error("mic buffers still don't fit, restarting")
+                    changed()
                 }
                 let samples = resampler.convert(buffer)
                 var piece = AudioSamples(

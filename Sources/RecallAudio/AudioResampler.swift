@@ -61,24 +61,22 @@ final class AudioResampler: @unchecked Sendable {
         return status == noErr ? tag : nil
     }
 
-    private static func fits(_ format: AVAudioFormat, _ declared: AVAudioFormat) -> Bool {
-        format.channelCount == declared.channelCount && format.sampleRate == declared.sampleRate
-            && format.commonFormat == declared.commonFormat
-            && format.isInterleaved == declared.isInterleaved
+    func fits(_ buffer: AVAudioPCMBuffer) -> Bool {
+        buffer.format.channelCount == inputFormat.channelCount
+            && buffer.format.sampleRate == inputFormat.sampleRate
     }
 
     private static func sum(
         _ buffer: AVAudioPCMBuffer,
-        declared: AVAudioFormat,
         as format: AVAudioFormat,
         gain: Float
     ) -> AVAudioPCMBuffer? {
-        guard fits(buffer.format, declared), let channels = buffer.floatChannelData,
+        guard let channels = buffer.floatChannelData,
             let summed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
             let samples = summed.floatChannelData?[0]
         else { return nil }
         summed.frameLength = buffer.frameLength
-        let count = Int(declared.channelCount)
+        let count = Int(buffer.format.channelCount)
         let stride = buffer.stride
         for frame in 0..<Int(buffer.frameLength) {
             var total: Float = 0
@@ -97,11 +95,9 @@ final class AudioResampler: @unchecked Sendable {
     func convertedSamples(_ buffer: AVAudioPCMBuffer) -> [Float]? {
         let ratio = outputFormat.sampleRate / inputFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-        guard buffer.frameLength > 0,
+        guard buffer.frameLength > 0, fits(buffer),
             let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity),
-            let input = summedFormat.map({ format in
-                Self.sum(buffer, declared: inputFormat, as: format, gain: gain)
-            }) ?? buffer
+            let input = summedFormat.map({ Self.sum(buffer, as: $0, gain: gain) }) ?? buffer
         else {
             return nil
         }
