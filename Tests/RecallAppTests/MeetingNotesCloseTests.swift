@@ -92,6 +92,7 @@ private final class NotesStage {
     }
 
     func clean() {
+        fputs("MAIN LOOP STOPS \(KeptMainLoop.stops)\n", stderr)
         notes.close()
         board.releaseGlobally()
         fixture.clean()
