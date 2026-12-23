@@ -110,7 +110,9 @@ extension AppDelegate {
     func updateRelaunchWait() -> UpdateWait? {
         let state = controller.state
         if let wait = UpdateWait.keepingPause(controller.control) { return wait }
-        if awayGate.isAway || state.isAway || state.isAsleep { return .locked }
+        if awayGate.isAway || state.isAway || state.isAsleep || meetingNotes.holdsNotes {
+            return .locked
+        }
         if let wait = meetingNotes.updateWait { return wait }
         return meetings.updateWait(
             callMode: state.control.callMode,

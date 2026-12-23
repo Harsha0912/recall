@@ -112,14 +112,42 @@ extension AppDelegate {
     func interruptMeetings(forget: Bool = false) {
         meetings.suspend(forget: forget)
         meetingPrompt.dismiss()
-        meetingNotes.close()
+        if forget { meetingNotes.forget() } else { meetingNotes.closeWhileAway() }
+    }
+
+    private var isAwayFromMeetings: Bool {
+        awayGate.isAway || awayGate.stopsAudio || controller.state.isAway
+            || controller.state.isAsleep || !lifecycleCoordinator.confirmedSession
+    }
+
+    private func meetingAccess(to context: CaptureContext) -> (@MainActor () -> Bool)? {
+        guard meetingSessionOpen, canAccess(context),
+            let original = try? TimelineLocalScreen.hidden(in: context)
+        else { return nil }
+        return { [weak self] in
+            guard let self, meetingSessionOpen, canAccess(context) else { return false }
+            return (try? TimelineLocalScreen.hidden(in: context)) == original
+        }
+    }
+
+    func reopenMeetingNotes(atOnce: Bool = false) {
+        guard meetingNotes.holdsNotes, let context, let access = meetingAccess(to: context) else {
+            return
+        }
+        meetingNotes.reopen(
+            context: context,
+            atOnce: atOnce,
+            isAway: { [weak self] in self?.isAwayFromMeetings ?? true },
+            canAccess: access
+        )
     }
 
     func reviewMeeting(_ review: MeetingReview) {
         guard let context, meetings.status.previous == review,
-            meetingSessionOpen, canAccess(context),
-            let original = try? TimelineLocalScreen.hidden(in: context)
+            let access = meetingAccess(to: context)
         else { return }
+        reopenMeetingNotes(atOnce: true)
+        guard !meetingNotes.holdsNotes else { return }
         meetingNotes.show(
             context: context,
             start: review.start,
@@ -132,10 +160,8 @@ extension AppDelegate {
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
             },
-            canAccess: { [weak self] in
-                guard let self, meetingSessionOpen, canAccess(context) else { return false }
-                return (try? TimelineLocalScreen.hidden(in: context)) == original
-            }
+            isAway: { [weak self] in self?.isAwayFromMeetings ?? true },
+            canAccess: access
         )
     }
 }
