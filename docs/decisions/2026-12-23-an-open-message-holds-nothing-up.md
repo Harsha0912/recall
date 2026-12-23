@@ -9,6 +9,6 @@ Recall now asks the main run loop to open these messages, and the task waits wit
 - **What the messages say, their buttons and when they come forward** stay the same.
 - **Messages opened from a menu or a button** never held the queue, so they don't change.
 - **An update still waits** until the message after a delete is closed, as before.
-- **A meeting offer can now appear behind an open message.** While the message is open, macOS doesn't pass clicks to other windows of Recall, so close the message first. An offer that nobody answers still ends after 25 seconds.
+- **A meeting offer can now appear behind an open message.** While the message is open, macOS doesn't pass clicks to other windows of Recall, so close the message first. The 25 seconds to answer the offer count from then.
 
-`OpenMessageTests` puts work on the main queue while each kind of message is open.
+`OpenMessageTests` puts work on the main queue while these messages are open. `MissedOfferTests` keeps one open during an offer.
