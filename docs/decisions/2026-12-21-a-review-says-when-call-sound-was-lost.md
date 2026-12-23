@@ -33,7 +33,7 @@ Nothing about what is captured, filtered or saved has changed.
 
 ## Why the clip is not kept
 
-Keeping it would need a recovery note, which `meeting-audio-storage.md` rules out for automatic sound. A pause does not remove notes that were already waiting. A note for call sound would need to be found and removed by a pause, a lock, Stop Meeting Notes or a withdrawn approval, including after a restart, when Recall no longer knows which notes came from a call.
+Keeping it would need a recovery note, which `2026-12-19-meeting-audio-storage.md` rules out for automatic sound. A pause does not remove notes that were already waiting. A note for call sound would need to be found and removed by a pause, a lock, Stop Meeting Notes or a withdrawn approval, including after a restart, when Recall no longer knows which notes came from a call.
 
 ## Limits
 

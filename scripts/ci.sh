@@ -71,6 +71,7 @@ quick() {
   swift format lint --strict --recursive Sources Tests Package.swift
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
+  scripts/check-decision-names.sh
   /usr/bin/python3 -IB scripts/test_ci_tested.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
