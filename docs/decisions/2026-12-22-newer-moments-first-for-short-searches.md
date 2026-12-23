@@ -9,7 +9,7 @@ Searching for one name showed tiny spoken lines from days ago before the pages a
 - **When the whole search is one word, a spoken line that says fewer than three other words counts half.** Lines in languages without spaces are left alone, because their words can't be counted this way.
 - **With two or more real words, a page that matches exactly as well as a newer spoken line stays before it,** unless something that was ahead of the page hasn't come yet. Pages and speech are ranked in separate lists, so the best of each often tie, and without this any pull put the newer line first. It only moves past results it was ahead of before this change, so those can move down a few places. A search for one name still puts the newer one first, but a first and last name count as two words.
 - **Near copies of a page** come after the other moments with every word, but before results without them. A copy is the same window with at least 70% of the same lines, where every line with a searched word was already shown for that window, accents or not. A page with a new line about the word keeps its place.
-- All of this only reorders moments with every word. Half-remembered searches stay as they were.
+- All of this only reorders moments with every word that was looked up. In a search of more than 64 words, that's the 64 longest of the first 256 different ones. Half-remembered searches stay as they were.
 - AI apps get a quarter of the pull. The rules for tiny lines and near copies apply to them in full, so a near copy can fall outside the number of results they asked for. `ask` and the `recall` command don't change.
 - "Newest" means last saved. A page that has been open since this morning can still be missed when a word has very many matches.
 

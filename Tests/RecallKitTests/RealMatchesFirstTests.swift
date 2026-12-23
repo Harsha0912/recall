@@ -85,6 +85,19 @@ func aPageWithTheWordItselfIsFoundBehindTooManyLongerWords(limit: Int) async thr
     #expect(!before.contains { title($0) == "Diary" })
 }
 
+@Test(arguments: [(63, ["Short", "Report"]), (64, ["Report", "Short"])])
+func theLastWordOnlyLeadsWhenItIsLookedUp(others: Int, expected: [String]) async throws {
+    let history = try History()
+    let words = (0..<others).map { "planword\($0 + 10)" }
+    try history.page([words.joined(separator: " "), "thxes"], title: "Report", minutesAgo: 10)
+    try history.page(diary + [words.joined(separator: " "), "thx"], title: "Short", minutesAgo: 20)
+
+    let query = (words + ["thx"]).joined(separator: " ")
+    let found = try await history.search(query, mode: .keyword)
+
+    #expect(found.compactMap(title) == expected)
+}
+
 @Test func aSpokenLineWithTheWordItselfIsFoundBehindTooManyLongerWords() async throws {
     let history = try History()
     let line = "we should really call Ottilie about the garden and the fence before next week"
