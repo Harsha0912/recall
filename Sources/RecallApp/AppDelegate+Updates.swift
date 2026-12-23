@@ -65,12 +65,7 @@ extension AppDelegate {
                             || ($0 as? SearchWindow)?.model?.settings != nil)
                 }
         }
-        updater.freeBytes = {
-            let values = try? Bundle.main.bundleURL.deletingLastPathComponent().resourceValues(
-                forKeys: [.volumeAvailableCapacityForImportantUsageKey]
-            )
-            return values?.volumeAvailableCapacityForImportantUsage
-        }
+        updater.freeBytes = { UpdateOffer.freeBytes(beside: Bundle.main.bundleURL) }
         keepWayBack(for: updater)
         updater.showsOffers = true
         updater.log = { [logger] line in logger.log("\(line, privacy: .public)") }

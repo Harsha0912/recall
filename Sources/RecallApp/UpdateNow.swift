@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallStorage
 
 enum UpdateNowOrigin: Equatable, Sendable {
     case menu
@@ -134,6 +135,10 @@ struct UpdateOffer: Equatable, Sendable {
     }
 
     static let margin: Int64 = 256 * 1024 * 1024
+
+    static func freeBytes(beside app: URL) -> Int64? {
+        DatabaseUpgrade.availableBytes(in: app.deletingLastPathComponent())
+    }
 
     var version: String
     var bytes: UInt64
