@@ -456,6 +456,13 @@ enum KnownTrial {
                 "\(isWanted && rows.isEmpty ? "WRONG " : "")LIVE recorded by the app itself: \(rows.count) screens, "
                     + "\(try liveVideo(database, files).count) videos"
             )
+            let state = delegate.controller.state
+            KnownHistory.say(
+                "RECORDING \(state.phase), menu \(state.menuStatus), "
+                    + "may read \(AXIsProcessTrusted()), "
+                    + "may film \(CGPreflightScreenCaptureAccess()): "
+                    + state.sourceLines.map { String($0.prefix(90)) }.joined(separator: " / ")
+            )
         case "open":
             delegate.handle(.openRecentReplay)
             try await Task.sleep(for: .seconds(8))
