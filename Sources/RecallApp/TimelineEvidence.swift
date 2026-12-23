@@ -123,8 +123,11 @@ struct TimelineEvidence: Sendable {
     }
 
     static func isSaved(_ source: SearchItem.Source, database: RecallDatabase) -> Bool {
-        guard let present = try? database.present([source]) else { return false }
-        return present.has(source)
+        (try? checkSaved(source, database: database)) ?? false
+    }
+
+    static func checkSaved(_ source: SearchItem.Source, database: RecallDatabase) throws -> Bool {
+        try database.present([source]).has(source)
     }
 
     static func isSame(_ found: SearchItem.Source, as item: SearchItem.Source) -> Bool {

@@ -643,7 +643,7 @@ extension AppDelegate {
     }
 
     func fetchFromGoogleDrive(_ file: String, media: MediaFolder) async throws {
-        var failure: any Error = CocoaError(.fileNoSuchFile)
+        var failure: any Error = CocoaError(.fileReadNoSuchFile)
         if let archive = googleDriveRestorer(media: media) {
             do {
                 _ = try await archive.restore(file)

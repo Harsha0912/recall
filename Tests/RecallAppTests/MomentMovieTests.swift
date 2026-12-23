@@ -1,7 +1,10 @@
 import AppKit
 import CoreVideo
+import RecallCore
+import RecallKit
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallApp
 @testable import RecallScreen
@@ -231,4 +234,36 @@ func anOpenPageDropsItsPictureWhenOnlyThePictureIsDeleted() async throws {
     #expect(model.canShowDetails)
     #expect(model.image == nil)
     #expect(model.previewMessage == "This frame is no longer available.")
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aPictureThatCouldNotBeFetchedIsNotCalledGone() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(0)
+    let context = fixture.context
+    let item = try #require(try await fixture.search.results(.init(query: "")).items.first)
+    let saver = SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
+    try saver.saveMovie(try await twoColorMovie(), at: fixture.start)
+    let later = fixture.start.addingTimeInterval(3_600)
+    let model = MomentDetailModel()
+    await model.load(item: item, context: context, now: later)
+    let frame = try #require(model.frame)
+    let segment = try #require(try context.database.video.segment(id: frame.videoSegmentID))
+    try context.mediaFiles.store().delete(segment.file)
+
+    let asked = OSAllocatedUnfairLock(initialState: [String]())
+    let offline = OffloadedMedia(
+        mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
+    ) { file in
+        asked.withLock { $0.append(file) }
+        throw URLError(.notConnectedToInternet)
+    }
+    let again = MomentDetailModel()
+    await again.load(item: item, context: context, offloaded: offline, now: later)
+
+    #expect(asked.withLock { $0 } == [segment.file])
+    #expect(again.canShowDetails)
+    #expect(again.image == nil)
+    #expect(again.previewMessage == "Recall couldn’t load this frame.")
 }
