@@ -35,6 +35,12 @@ extension MeetingAccess {
         self.init(exclusions: context.exclusions.current, hidden: hidden)
     }
 
+    nonisolated static func leavesOutSound(of app: MeetingApp, in exclusions: ExclusionList)
+        -> Bool
+    {
+        app == .meet && !exclusions.recordsPrivateWindows
+    }
+
     nonisolated static func soundSource(of endpoint: MeetingEndpoint, in context: CaptureContext)
         -> String?
     {
@@ -46,7 +52,7 @@ extension MeetingAccess {
         bundleID: String?,
         in context: CaptureContext
     ) -> String? {
-        guard let bundleID,
+        guard let bundleID, !leavesOutSound(of: endpoint.app, in: context.exclusions.current),
             SystemAudioExclusions.processIDs(
                 running: [(processID: endpoint.pid, bundleID: bundleID)],
                 silenced: context.exclusions.current.effectiveBundleIDs

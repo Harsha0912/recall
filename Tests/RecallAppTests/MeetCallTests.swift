@@ -412,8 +412,9 @@ struct MeetCallTests {
         defer { fixture.clean() }
         let settings = fixture.context.dataDirectory.appendingPathComponent("config.json")
         let meet = MeetingEndpoint(app: .meet, pid: 10)
+        let allowed = fixture.context.recordingPrivateWindows(true)
         func source(_ bundleID: String? = "com.google.Chrome") -> String? {
-            MeetingAccess.soundSource(of: meet, bundleID: bundleID, in: fixture.context)
+            MeetingAccess.soundSource(of: meet, bundleID: bundleID, in: allowed)
         }
         func write(_ text: String) throws { try Data(text.utf8).write(to: settings) }
         try write(#"{"claudeHiddenHosts":["example.com"]}"#)
@@ -431,12 +432,12 @@ struct MeetCallTests {
             #expect(source() == "com.google.Chrome")
         }
         let defaults = ExclusionList.defaults
-        fixture.context.exclusions.replace(
+        allowed.exclusions.replace(
             bundleIDs: defaults.bundleIDs.union(["com.google.Chrome"]),
             hosts: defaults.hosts
         )
         #expect(source() == nil)
-        fixture.context.exclusions.replace(
+        allowed.exclusions.replace(
             bundleIDs: defaults.bundleIDs,
             hosts: defaults.hosts + ["meet.google.com"]
         )
