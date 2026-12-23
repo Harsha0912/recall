@@ -119,3 +119,28 @@ func theStatusPageStartsLikeTheMenu(_ line: String, _ expected: [String]) {
         #expect(!words(entries).contains(reopen))
     }
 }
+
+@Test func aDeclinedScreenNeverHidesThatSpeechIsNotWrittenDown() {
+    var state = recording(
+        "Visual record: stopped (needs Screen Recording permission)",
+        "Audio: mic recording, system off",
+        "Transcription: 0 chunks transcribed, 3 failed, last: synthetic, 3 clips pending"
+    )
+    #expect(state.menuStatus == "Recording Limited")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    #expect(opensPermissions(SettingsSection.diagnostics.entries(for: state)))
+    for silent in ["mic needs Microphone permission", "mic not connected"] {
+        state.sourceLines[1] = "Audio: \(silent), system off"
+        #expect(state.menuStatus == "Screen Access Needed")
+    }
+    state.sourceLines[1] = "Audio: mic recording, system off"
+    state.control.microphoneEnabled = false
+    #expect(state.menuStatus == "Screen Access Needed")
+    state.control.microphoneEnabled = true
+    #expect(state.menuStatus == "Recording Limited")
+    state.sourceLines[2] =
+        "Transcription: 5 chunks transcribed, 1 failed in system audio, last: synthetic"
+    state.control.callMode = true
+    #expect(state.menuStatus == "Screen Access Needed")
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}

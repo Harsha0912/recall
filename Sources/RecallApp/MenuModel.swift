@@ -318,8 +318,16 @@ extension MenuState {
         case Self.screenAccessNeeded: others = ["Screen text: ", "Audio: "]
         default: return false
         }
+        let speechFails =
+            permissionProblem == Self.screenAccessNeeded && control.recordsMicrophone
+            && !lacksMicrophone
+            && !sourceLines.contains { $0.hasPrefix("Audio: mic needs ") }
         return shownQuietStop != nil
-            || sourceFailure { line in others.contains(where: line.hasPrefix) }
+            || sourceFailure { line in
+                others.contains(where: line.hasPrefix)
+                    || speechFails && line.hasPrefix("Transcription: ")
+                        && line.contains(" failed, last: ")
+            }
     }
 
     var sourceFailure: Bool { isScreenStuck || sourceFailure { _ in true } }
