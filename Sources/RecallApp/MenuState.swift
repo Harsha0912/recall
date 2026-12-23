@@ -90,13 +90,27 @@ struct MenuState: Equatable {
         return audio.components(separatedBy: ", system ").dropFirst().first ?? ""
     }
 
+    private var wholeRecorderIsDown: Bool {
+        systemStatus.isEmpty
+            && sourceLines.contains {
+                $0.hasPrefix("Audio: ") && !$0.hasPrefix("Audio: mic ")
+            }
+    }
+
     var meetingCaption: String? {
         if let app = meeting.active?.app, !meeting.microphoneOnly,
-            ["waiting to retry", "off", "stopping", "still closing", "not answering"].contains(
+            wholeRecorderIsDown
+                || ["waiting to retry", "off", "stopping", "still closing", "not answering"]
+                    .contains(where: systemStatus.hasPrefix)
+        {
+            return app.displayName + " · Waiting to record its sound"
+        }
+        if let app = meeting.active?.app, !meeting.microphoneOnly,
+            ["saving nothing", "recording (silenced:", "needs "].contains(
                 where: systemStatus.hasPrefix
             )
         {
-            return app.displayName + " · Waiting to record its sound"
+            return app.displayName + " · Its sound isn’t being saved"
         }
         return meeting.caption
     }
