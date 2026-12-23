@@ -1,4 +1,3 @@
-import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -55,9 +54,9 @@ struct RecordedFeedbackStore: FeedbackStore {
             throw FrameReaderError.segmentMissing(frame.videoSegmentID)
         }
         try ExactFrameImage.validate(frame, segment: segment, database: database)
-        let movie = MemoryMovie(data: try media().read(segment.file))
-        let image = try await movie.image(
-            milliseconds: frame.offsetMilliseconds,
+        let image = try await MemoryMovieFrame.image(
+            movie: try media().read(segment.file),
+            offsetMilliseconds: frame.offsetMilliseconds,
             elapsed: frame.capturedAt.timeIntervalSince(segment.startedAt)
         )
         guard try database.video.segment(id: frame.videoSegmentID) == segment else {
@@ -65,54 +64,6 @@ struct RecordedFeedbackStore: FeedbackStore {
         }
         try ExactFrameImage.validate(frame, segment: segment, database: database)
         return image
-    }
-}
-
-final class MemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
-    let data: Data
-
-    init(data: Data) { self.data = data }
-
-    func resourceLoader(
-        _ resourceLoader: AVAssetResourceLoader,
-        shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
-    ) -> Bool {
-        if let info = request.contentInformationRequest {
-            info.contentType = UTType.mpeg4Movie.identifier
-            info.contentLength = Int64(data.count)
-            info.isByteRangeAccessSupported = true
-        }
-        if let read = request.dataRequest {
-            let offset = read.currentOffset > 0 ? read.currentOffset : read.requestedOffset
-            guard offset >= 0, offset <= Int64(data.count) else {
-                request.finishLoading(with: CocoaError(.fileReadCorruptFile))
-                return true
-            }
-            let requestedEnd = read.requestedOffset + Int64(read.requestedLength)
-            let end =
-                read.requestsAllDataToEndOfResource
-                ? data.count : Int(min(Int64(data.count), max(offset, requestedEnd)))
-            read.respond(with: data.subdata(in: Int(offset)..<end))
-        }
-        request.finishLoading()
-        return true
-    }
-
-    func image(milliseconds: Int, elapsed: TimeInterval) async throws -> CGImage {
-        guard let url = URL(string: "recall-memory://feedback/movie.mp4") else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let asset = AVURLAsset(url: url)
-        asset.resourceLoader.setDelegate(
-            self,
-            queue: DispatchQueue(label: "recall.feedback.memory")
-        )
-        let image = try await ExactFrameImage.image(
-            in: asset,
-            milliseconds: milliseconds,
-            elapsed: elapsed
-        )
-        return withExtendedLifetime(self) { image }
     }
 }
 
