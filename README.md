@@ -854,7 +854,7 @@ recall ui --no-open    # print the link instead of opening the browser
 recall ui --at "2h ago"  # open that moment, with the time filter 30 minutes either side
 ```
 
-`--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05` or `yesterday 10:00`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
+`--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05` or `yesterday 10:00`, or Unix seconds. When you want to see a moment an AI app found, it's told to point you to **Search Recall…** in the menu, which needs no Terminal and no local server.
 
 With the server off, `recall ui` starts nothing and prints how to turn it on.
 
