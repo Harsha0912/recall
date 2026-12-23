@@ -91,19 +91,45 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         model.refresh()
     }
 
-    func askBeforeDiscarding(then proceed: @escaping @MainActor () -> Void) {
-        guard let window, let model, model.checkAccess(), model.hasUncopiedEdits else {
+    enum Moment {
+        case closing, quitting, refusedQuit
+    }
+
+    var holdsUncopiedEdits: Bool {
+        guard let model, model.checkAccess() else { return false }
+        return model.hasUncopiedEdits
+    }
+
+    var blocksUpdates: Bool { model?.hasUncopiedEdits == true }
+
+    var updateWait: UpdateWait? { blocksUpdates ? .held(.userInteraction) : nil }
+
+    func refusesToQuit() -> Bool {
+        guard holdsUncopiedEdits else { return false }
+        askBeforeDiscarding(.refusedQuit) {}
+        window?.level = .floating
+        window?.orderFrontRegardless()
+        return true
+    }
+
+    func askBeforeDiscarding(
+        _ moment: Moment = .closing,
+        then proceed: @escaping @MainActor () -> Void
+    ) {
+        guard let window, holdsUncopiedEdits else {
             proceed()
             return
         }
         afterQuestion = proceed
         if window.isMiniaturized { window.deminiaturize(nil) }
         present(window)
-        guard question == nil else { return }
+        if let question {
+            word(question, for: moment)
+            question.layout()
+            return
+        }
         let alert = NSAlert()
-        alert.messageText = "Copy your meeting notes before closing?"
-        alert.informativeText =
-            "Recall doesn’t save meeting notes. If you don’t copy them, your edits will be lost."
+        word(alert, for: moment)
         alert.addButton(withTitle: "Copy Notes")
         alert.addButton(withTitle: "Cancel")
         let discard = alert.addButton(withTitle: "Discard Edits")
@@ -119,10 +145,24 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    private func word(_ alert: NSAlert, for moment: Moment) {
+        alert.messageText =
+            switch moment {
+            case .closing: "Copy your meeting notes before closing?"
+            case .quitting: "Copy your meeting notes before quitting Recall?"
+            case .refusedQuit: "Recall didn’t quit because of your meeting notes"
+            }
+        alert.informativeText =
+            moment == .refusedQuit
+            ? "Recall doesn’t save meeting notes. Copy or discard your edits, then quit, log out or update again."
+            : "Recall doesn’t save meeting notes. If you don’t copy them, your edits will be lost."
+    }
+
     private func answer(_ response: NSApplication.ModalResponse) {
         let proceed = afterQuestion
         question = nil
         afterQuestion = nil
+        window?.level = .normal
         guard let model, model.checkAccess() else { return }
         switch response {
         case .alertFirstButtonReturn:
@@ -157,9 +197,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard sender === window, let model, model.checkAccess(), model.hasUncopiedEdits else {
-            return true
-        }
+        guard sender === window, holdsUncopiedEdits else { return true }
         if question == nil { askBeforeDiscarding {} }
         return false
     }
