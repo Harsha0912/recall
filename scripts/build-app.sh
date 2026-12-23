@@ -50,6 +50,7 @@ cp "$BIN/RecallApp" "$CONTENTS/MacOS/RecallApp"
 cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
 embed_sparkle "$BIN" "$CONTENTS" "$CONTENTS/MacOS/RecallApp"
+embed_swift_libraries "$CONTENTS" "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"
 
 mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do
@@ -83,6 +84,7 @@ rm -rf "$(dirname "$ICONSET")"
 for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"; do
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$binary"
 done
+forget_builder_folders "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"
 
 cat >"$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -175,10 +177,12 @@ sign() {
 xattr -cr "$APP"
 sign_sparkle "$IDENTITY" "$CONTENTS/Frameworks/Sparkle.framework"
 sign "$CONTENTS/Frameworks/SQLCipher.framework"
+sign_swift_libraries "$IDENTITY" "$CONTENTS/Frameworks"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$CONTENTS/MacOS/recall"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 
 echo "==> Verifying"
+check_libraries "$CONTENTS" "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "device.audio-input" ||
     { echo "error: the app is missing the microphone entitlement"; exit 1; }

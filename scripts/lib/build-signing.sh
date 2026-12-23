@@ -172,6 +172,91 @@ embed_sparkle() {
     fi
 }
 
+swift_libraries() {
+    local linked
+    linked="$(otool -L "$1" 2>/dev/null)" || return 1
+    sed -n 's|^[[:space:]]*@rpath/\(libswift[A-Za-z0-9_]*\.dylib\) .*|\1|p' <<<"$linked"
+}
+
+builder_folders() {
+    local commands
+    commands="$(otool -l "$1" 2>/dev/null)" || return 1
+    sed -n -e '/^[[:space:]]*path \/usr\/lib\//d' \
+        -e 's|^[[:space:]]*path \(/.*\) (offset [0-9]*)$|\1|p' <<<"$commands"
+}
+
+embed_swift_libraries() {
+    local contents="$1" binary libraries folders library folder source target
+    shift
+    for binary in "$@"; do
+        libraries="$(swift_libraries "$binary")" && folders="$(builder_folders "$binary")" || {
+            echo "error: could not read which libraries $(basename "$binary") needs" >&2
+            return 1
+        }
+        while IFS= read -r library; do
+            [[ -n "$library" ]] || continue
+            target="$contents/Frameworks/$library"
+            [[ ! -f "$target" ]] || continue
+            source=""
+            while IFS= read -r folder; do
+                if [[ -n "$folder" && -f "$folder/$library" ]]; then
+                    source="$folder/$library"
+                    break
+                fi
+            done <<<"$folders"
+            if [[ -z "$source" ]]; then
+                echo "error: $(basename "$binary") needs $library, but the toolchain doesn't have it" >&2
+                return 1
+            fi
+            lipo -thin arm64 -output "$target" "$source" || return 1
+        done <<<"$libraries"
+    done
+}
+
+forget_builder_folders() {
+    local binary folders folder
+    for binary in "$@"; do
+        folders="$(builder_folders "$binary")" || {
+            echo "error: could not read where $(basename "$binary") looks for libraries" >&2
+            return 1
+        }
+        while IFS= read -r folder; do
+            [[ -n "$folder" ]] || continue
+            install_name_tool -delete_rpath "$folder" "$binary" || return 1
+        done <<<"$folders"
+    done
+}
+
+check_libraries() {
+    local contents="$1" binary linked folders library
+    shift
+    for binary in "$@"; do
+        linked="$(otool -L "$binary" 2>/dev/null)" && folders="$(builder_folders "$binary")" || {
+            echo "error: could not read which libraries $(basename "$binary") needs" >&2
+            return 1
+        }
+        if [[ -n "$folders" ]]; then
+            echo "error: $(basename "$binary") still looks for libraries on the Mac that built it" >&2
+            return 1
+        fi
+        while IFS= read -r library; do
+            [[ -n "$library" ]] || continue
+            if [[ ! -f "$contents/Frameworks/$library" ]]; then
+                echo "error: $(basename "$binary") needs $library, but the app doesn't have it" >&2
+                return 1
+            fi
+        done < <(sed -n 's|^[[:space:]]*@rpath/\(.*\) (compatibility version .*|\1|p' <<<"$linked")
+    done
+}
+
+sign_swift_libraries() {
+    local identity="$1" library
+    for library in "$2"/libswift*.dylib; do
+        [[ -f "$library" ]] || continue
+        sign_code "$identity" "$library" || return 1
+    done
+}
+
 sign_sparkle() {
     local identity="$1" framework="$2"
     [[ -d "$framework" ]] || return 0
@@ -255,6 +340,9 @@ check_shipping_signatures() (
         "$contents/MacOS/recall|$entitlements"
         "$(dirname "$contents")|$entitlements"
     )
+    for item in "$contents"/Frameworks/libswift*.dylib; do
+        [[ ! -f "$item" ]] || items+=("$item|/dev/null")
+    done
     teams=""
     for item in "${items[@]}"; do
         team="$(check_shipping_signature "${item%|*}" "${item##*|}")" || return 1
