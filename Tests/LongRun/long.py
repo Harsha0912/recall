@@ -335,6 +335,12 @@ def rest(kind, length):
     watch.present = True
 
 
+def sound_line(with_safari):
+    for line in watch.status().get("sources") or []:
+        if "system" in line.lower():
+            say("CALL SOUND Safari open", with_safari, "|", line.replace("\n", " ")[:400])
+
+
 def block(kind, length, cycle):
     before = watch.fresh_block()
     if kind == "break":
@@ -347,6 +353,8 @@ def block(kind, length, cycle):
         if arm != "steady" and watch.recall:
             say("  CALL MODE", command("call-mode", "on"))
         began = time.time()
+        for part in (0.4, 0.8) if watch.recall else ():
+            threading.Timer(length * part, sound_line, (with_safari,)).start()
         drive("call", length)
         calls.append({"from": began, "to": time.time(), "safari": with_safari, "measured": bool(watch.recall)})
         if arm != "steady" and watch.recall:
