@@ -64,6 +64,7 @@ extension MomentStore {
                     FROM moments_fts
                     JOIN moments AS m ON m.rowid = moments_fts.rowid
                     WHERE moments_fts MATCH ?3
+                      AND NOT \(EmptiedPage.sql("m"))
                       AND (?4 IS NULL OR m.app_name = ?4 COLLATE NOCASE OR m.bundle_id = ?4)
                       AND (?5 IS NULL OR m.timestamp >= ?5)
                       AND (?6 IS NULL OR m.timestamp < ?6)
@@ -148,6 +149,7 @@ extension MomentStore {
                     FROM moments_fts
                     JOIN moments AS m ON m.rowid = moments_fts.rowid
                     WHERE moments_fts MATCH ?3
+                      AND NOT \(EmptiedPage.sql("m"))
                       AND (?4 IS NULL OR m.app_name = ?4 COLLATE NOCASE OR m.bundle_id = ?4)
                       AND (?5 IS NULL OR m.timestamp >= ?5)
                       AND (?6 IS NULL OR m.timestamp < ?6)
