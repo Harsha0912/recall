@@ -391,7 +391,7 @@ extension AppUpdateMenuState {
 
     func recentResult(at now: Date) -> UpdateNowResult? {
         guard let nowResult, let nowResultAt, now >= nowResultAt,
-            now.timeIntervalSince(nowResultAt) < UpdateNowResult.shownFor
+            now.timeIntervalSince(nowResultAt) < nowResult.shownFor
         else { return nil }
         return nowResult
     }

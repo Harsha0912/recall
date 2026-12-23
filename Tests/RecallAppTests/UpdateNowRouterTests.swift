@@ -11,6 +11,7 @@ private final class FakeOwner: UpdateNowOwner {
     var failed: [String] = []
     var retries: [() -> Void] = []
     var closed = 0
+    var windowFailures = 0
 
     func updateNowFound(_ offer: UpdateOffer) -> UpdateOffer.Decision {
         offers.append(offer)
@@ -31,6 +32,10 @@ private final class FakeOwner: UpdateNowOwner {
 
     func updateNowSessionClosed() {
         closed += 1
+    }
+
+    func relaunchFailed() {
+        windowFailures += 1
     }
 }
 
@@ -121,6 +126,7 @@ struct UpdateNowRouterTests {
         #expect(session.router.installed() == .standard)
         #expect(session.router.notFound(.upToDate) == .standard)
         #expect(session.router.failed("Offline.") == .standard)
+        #expect(session.owner.windowFailures == 1)
         #expect(session.router.focus() == .standard)
         session.router.dismissed()
         #expect(session.owner.offers.isEmpty)

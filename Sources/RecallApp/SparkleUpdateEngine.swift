@@ -92,12 +92,24 @@ extension SparkleUpdateEngine: SPUUpdaterDelegate {
             ?? false
     }
 
+    func updater(
+        _ updater: SPUUpdater,
+        shouldProceedWithUpdate updateItem: SUAppcastItem,
+        updateCheck: SPUUpdateCheck
+    ) throws {
+        guard updateCheck == .updatesInBackground,
+            owner?.refusesInBackground(version: updateItem.versionString) == true
+        else { return }
+        throw UpdateWayBack.Failure.unavailable
+    }
+
     func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
         owner?.relaunching()
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
         owner?.log("update stopped: \(error.localizedDescription)")
+        owner?.relaunchFailed()
     }
 
     func updater(

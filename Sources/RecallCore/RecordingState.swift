@@ -249,6 +249,8 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     public var recordsScreenPixels: Bool { recordsScreen && visualRecordEnabled }
 
+    package static func knows(_ name: String) -> Bool { CodingKeys(stringValue: name) != nil }
+
     enum CodingKeys: String, CodingKey, CaseIterable {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
         case simulation, request, updateStop
