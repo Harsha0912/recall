@@ -44,9 +44,10 @@ private final class Client: Sendable {
         _ = bytes.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, bytes.count, 0) }
     }
 
-    func readSlowly() async -> Data {
+    func readSlowly(after wait: TimeInterval = 0) async -> Data {
         await withCheckedContinuation { continuation in
             Thread.detachNewThread { [self] in
+                Thread.sleep(forTimeInterval: wait)
                 var buffer = [UInt8](repeating: 0, count: 1 << 20)
                 var received = Data()
                 while true {
@@ -223,9 +224,8 @@ private func bigReply(
     defer { server.stop() }
     let client = try Client(port: port)
     client.send(request)
-    try await Task.sleep(for: .seconds(2.5))
 
-    let received = await client.readSlowly()
+    let received = await client.readSlowly(after: 2.5)
 
     #expect(received.count > 8_000_000)
     #expect(await eventually { !activity.isBusy })

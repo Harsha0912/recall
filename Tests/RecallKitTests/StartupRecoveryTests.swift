@@ -282,7 +282,7 @@ import Testing
         let kept = folder.appendingPathComponent("kept.db")
         let locked = DispatchSemaphore(value: 0)
         let asked = DispatchSemaphore(value: 0)
-        async let otherStart: Void = onItsOwnThread { [file, folder] in
+        let otherStart = startedOnItsOwnThread { [file, folder] in
             try ProcessLock.schema.held(in: folder) {
                 locked.signal()
                 try wait(for: asked, "this start to read its key")
@@ -297,7 +297,7 @@ import Testing
                 try open(recovery, keys: MovingKeyStore(keys) { asked.signal() })
             }
         }
-        try await otherStart
+        for try await _ in otherStart {}
         #expect(failure is StorageError)
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(FileManager.default.fileExists(atPath: kept.path))
@@ -309,7 +309,7 @@ import Testing
         var recovery = StartupRecovery(dataDirectory: folder)
         let locked = DispatchSemaphore(value: 0)
         let gaveUp = DispatchSemaphore(value: 0)
-        async let otherStart: Void = onItsOwnThread { [file, folder] in
+        let otherStart = startedOnItsOwnThread { [file, folder] in
             try ProcessLock.schema.held(in: folder) {
                 try DatabaseUpgrade().makeBackup(of: file)
                 locked.signal()
@@ -322,7 +322,7 @@ import Testing
             try wait(for: locked, "the other start to take the lock")
             return errorThrown { try open(recovery) }
         }
-        try await otherStart
+        for try await _ in otherStart {}
         let lock = folder.appendingPathComponent(ProcessLock.schema.fileName).path
         let seconds = RecallDatabase.automaticWait
         #expect(failure as? StorageError == .lockWaitTimedOut(path: lock, seconds: seconds))
@@ -402,6 +402,14 @@ private func errorThrown(_ work: () throws -> some Any) -> (any Error)? {
     } catch {
         return error
     }
+}
+
+private func startedOnItsOwnThread(
+    _ work: @escaping @Sendable () throws -> Void
+) -> AsyncThrowingStream<Void, any Error> {
+    let (ends, end) = AsyncThrowingStream<Void, any Error>.makeStream()
+    Thread.detachNewThread { end.finish(throwing: errorThrown(work)) }
+    return ends
 }
 
 private func onItsOwnThread<Value: Sendable>(
