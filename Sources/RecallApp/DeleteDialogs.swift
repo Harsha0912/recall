@@ -51,6 +51,29 @@ enum DeleteDialogs {
         return alert
     }
 
+    static func showResult(
+        _ report: DeletionReport,
+        askedFrom place: AskedWindow.Place,
+        answering: @MainActor (AskedWindow.Place, Bool, () -> Void) -> Void = {
+            AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
+        }
+    ) {
+        let records = report.records
+        let isClean = !report.hasFailures && records.purged && !records.mayHaveKeptOpenPage
+        answering(place, isClean) { showResult(report) }
+    }
+
+    static func wantsRetry(
+        of period: DeletionPeriod,
+        after error: any Error,
+        askedFrom place: AskedWindow.Place,
+        answering: @MainActor (AskedWindow.Place, Bool, () -> Bool) -> Bool = {
+            AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
+        }
+    ) -> Bool {
+        answering(place, false) { wantsRetry(of: period, after: error) }
+    }
+
     static func showResult(_ report: DeletionReport) {
         guard !report.hasFailures else { return showProblem(report) }
         let alert = NSAlert()
