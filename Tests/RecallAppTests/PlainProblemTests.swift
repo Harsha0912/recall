@@ -27,6 +27,8 @@ struct PlainProblemTests {
         (StorageError.keyLockFailed(path: "/tmp/a", errno: EACCES), "didn’t let it use a file"),
         (StorageError.sqlite(code: 10 | 3 << 8, message: "disk I/O error"), "read or save"),
         (StorageError.sqlite(code: 11, message: "malformed"), "couldn’t read your saved history"),
+        (StorageError.historyMissing(path: "/tmp/a"), "Don’t choose Retry yet"),
+        (StartupRecovery.DatabaseChanged(), "Don’t choose Retry yet"),
         (StorageError.corruptRow("7"), "couldn’t read your saved history"),
         (StorageError.wrongKey, "right key"),
         (StorageError.badKeyLength(0), "right key"),

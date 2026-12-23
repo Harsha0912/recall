@@ -27,6 +27,13 @@ struct PlainProblem: Equatable {
                     : "Free up space on this disk to keep recording."
             )
         }
+        if has("lost its history", "The database was moved or replaced") {
+            return PlainProblem(
+                what: "it couldn’t find your original history.",
+                help: "Don’t choose Retry yet. First check that your original recall.db is in "
+                    + "Recall’s data folder."
+            )
+        }
         if error.hasPrefix("Cannot use "), has("config.json") {
             return PlainProblem(
                 what: "there is a problem in config.json.",
