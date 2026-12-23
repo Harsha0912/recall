@@ -2,14 +2,14 @@
 
 ## Install from the download
 
-The free RC4 preview is for **fresh installs** on Apple Silicon Macs running macOS 14 or later. You won’t need the App Store, Terminal or Xcode. The app is signed ad hoc. It has no Developer ID signature or Apple notarization, so macOS may block it. This preview has no automatic updates, Google Drive sign-in or MCP screen image sharing.
+Recall 1.0.1 runs on Apple Silicon Macs with macOS 14 or later. You won’t need the App Store, Terminal or Xcode. The app is signed with a Developer ID and notarized by Apple, and it can update itself.
 
-**Already using Recall?** Keep your existing copy. Never replace a certificate-signed app with the ad hoc preview. See [Upgrade an existing copy](#upgrade-an-existing-copy).
+**Already using Recall?** Follow [Upgrade an existing copy](#upgrade-an-existing-copy) instead.
 
-1. Look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The automatic **Source code** archives are for [building with Xcode](../README.md#build-from-source). If the disk image isn’t listed, the preview download isn’t available there yet.
+1. Download `Recall-1.0.1.dmg` from the [latest release](https://github.com/Harsha0912/recall/releases/latest). The automatic **Source code** archives are for [building with Xcode](../README.md#build-from-source).
 2. Double-click the DMG in Downloads. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
 3. In Finder, eject the Recall disk. Open the Applications folder you used and double-click **Recall**.
-4. If macOS can’t verify the developer, read [Apple’s first-open guidance](https://support.apple.com/en-us/102445). Only if you trust the source and are sure the download is intact, look for **Open Anyway** for Recall in **System Settings → Privacy & Security** after trying to open it. Leave system-wide protections on. Stop if macOS reports damage or malware, or if your administrator blocks the app.
+4. macOS asks whether you want to open an app downloaded from the internet. Choose **Open**. If macOS says it can’t verify the developer, or reports damage or malware, stop: the download isn’t the one we published. Delete it and download it again from the link above.
 5. Look for **Welcome to Recall** and the Recall icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
 6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the Recall menu later.
 
@@ -17,10 +17,10 @@ If you see **Open Recall from Applications**, choose **Close This Copy**. Open t
 
 ## Upgrade an existing copy
 
-The RC4 preview DMG is not an upgrade. To keep building from source, follow the [source upgrade steps](../README.md#upgrade). For a future manual upgrade to a Developer ID signed and notarized download, follow these steps.
+RC4 and copies you built yourself can’t update to the signed download on their own. Move by hand once, with these steps. To keep building from source, follow the [source upgrade steps](../README.md#upgrade).
 
 1. In Finder, check **Applications**, then choose **Go → Home** and check the **Applications** folder there too. The source installer normally uses the second one. Installing in a different folder leaves two copies. If both exist or you chose a custom folder, identify the copy you use before continuing.
-2. If you built Recall yourself, check the release notes for compatibility with your existing history before switching. A new signing identity can require fresh permission and Keychain approval. If the upgrade path is unclear, keep your working copy.
+2. The download has a different signer than RC4 or your own build. macOS asks for your Mac login password so the new copy can read **Recall database key** in your Keychain: choose **Always Allow**. You also allow the permissions again. If you choose **Deny**, nothing is deleted. Quit Recall, open it again and choose **Always Allow**.
 3. Choose **Quit Recall** from the Recall menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
 4. If you use the command line or an AI connection, check which copy it opens. The source installer's default link at `~/.local/bin/recall` continues to point at the original location. Keep that location, or update your connections before using a moved copy.
 
@@ -28,7 +28,7 @@ Once a Developer ID signed copy with signed updates is installed, later releases
 
 ## Notarized release files
 
-The rest of this guide covers the separate Developer ID channel. Its release tools require a signed update feed and reject ad hoc builds, including the RC4 preview. A notarized release has four files.
+The rest of this guide is for making a release. The release tools require a signed update feed and reject ad hoc builds. A notarized release has four files.
 
 | File | For |
 |---|---|
