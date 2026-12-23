@@ -278,3 +278,27 @@ func keepsSeparatorsAfterLongPasswords(separator: String) {
     let rule = Redactor(rules: [.passwordAssignment])
     #expect(rule.redact("pwd=\(value); next") == "pwd=[REDACTED:password]; next")
 }
+
+@Test(arguments: ["\"", "'"], [255, 256, 257, 4097])
+func masksTheWholeQuotedAssignment(quote: String, length: Int) {
+    let value = quote + String(repeating: "x", count: length - 1) + "Z" + quote
+    let result = redactor.redactCollectingSecrets("password=\(value), next")
+    #expect(result.text == "password=[REDACTED:password], next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test(arguments: ["\"", "'"], [1, 2, 3, 4])
+func onlyAnEvenNumberOfBackslashesLetsTheQuoteClose(quote: String, count: Int) {
+    let prefix = quote + longPassword + String(repeating: "\\", count: count) + quote
+    let value = count.isMultiple(of: 2) ? prefix : prefix + ", still; secret" + quote
+    let result = redactor.redactCollectingSecrets("pwd=\(value); next")
+    #expect(result.text == "pwd=[REDACTED:password]; next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test(arguments: ["\"", "'"], ["", "\nnext", "\r\nnext"])
+func anUnclosedQuotedAssignmentEndsAtTheLineBoundary(quote: String, boundary: String) {
+    let value = quote + String(repeating: "x, y; \\" + quote, count: 65_536) + "end\\"
+    let rule = Redactor(rules: [.passwordAssignment])
+    #expect(rule.redact("pwd=\(value)\(boundary)") == "pwd=[REDACTED:password]\(boundary)")
+}
