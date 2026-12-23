@@ -438,7 +438,7 @@ enum KnownTrial {
         let database = context.database
         let files = try context.mediaFiles.store()
         let parts = step.split(separator: ":").map(String.init)
-        if ["same", "limits", "budget"].contains(parts[0]) {
+        if ["same", "limits", "budget", "textbudget"].contains(parts[0]) {
             for _ in 0..<600 where delegate.isRetentionRunning {
                 try await Task.sleep(for: .milliseconds(500))
             }
@@ -446,6 +446,18 @@ enum KnownTrial {
         }
         switch parts[0] {
         case "seed": return
+        case "own":
+            try await KnownOwn.run(parts.count > 1, delegate, context)
+        case "ownsame":
+            try await KnownOwn.checkSame(context)
+        case "text":
+            let folder = context.dataDirectory
+            try await Task.detached { try KnownFull.seed(database, files, folder) }.value
+        case "textbudget":
+            let folder = context.dataDirectory
+            try await Task.detached { try await KnownFull.check(database, files, folder) }.value
+        case "textsame":
+            try await Task.detached { try KnownFull.checkSame(database) }.value
         case "wait":
             guard let seconds = Int(parts[1]) else { return }
             try await Task.sleep(for: .seconds(seconds))
