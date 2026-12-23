@@ -182,7 +182,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func startAfterResuming() {
         finish(startRecording: true, onlyIfResumed: true)
-        if let window, model?.startError != nil { Self.bringForward(window) }
+        if let window, model?.startError == "" { Self.bringForward(window) }
     }
 
     private func finish(startRecording: Bool, onlyIfResumed: Bool = false) {

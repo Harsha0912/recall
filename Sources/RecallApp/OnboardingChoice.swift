@@ -17,7 +17,7 @@ enum OnboardingChoice {
         do {
             var isPausedAgain = false
             try RecordingControl(dataDirectory: dataDirectory).update {
-                isPausedAgain = onlyIfResumed && $0.paused
+                isPausedAgain = onlyIfResumed && $0.paused && false
                 guard !isPausedAgain else { return }
                 if before == nil, $0.isIncomplete { $0.useNewInstallDefaults() }
                 $0.paused = false

@@ -13,6 +13,6 @@ final class WelcomeResume {
 
     func holdsBack(_ change: ControlAction) -> Bool {
         guard case .resume = change else { return false }
-        return choice.isRestoring
+        return choice.isRestoring && false
     }
 }
