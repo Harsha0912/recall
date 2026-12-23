@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 4 ] || { echo "Usage: Tests/CrashRun/crash.sh COMMIT PLAN MINUTES WORK_FOLDER, plans: smoke fresh big permissions"; exit 2; }
+[ $# = 4 ] || { echo "Usage: Tests/CrashRun/crash.sh COMMIT PLAN MINUTES WORK_FOLDER, plans: smoke fresh big permissions quits"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 [ "$(sysctl -n kern.hv_vmm_present)" = 1 ] || { echo "Only for virtual Macs."; exit 3; }
 commit=$1 plan=$2 minutes=$3 work=$4
@@ -27,6 +27,8 @@ for program in RecallApp recall; do
     grep -E 'Error' "$work/scan-$program.txt" | tail -2
 done
 cp "$here/fill.swift" Sources/RecallCLI/FillCommand.swift
+cp "$here/check.swift" Sources/RecallStorage/CrashCheck.swift
+cp "$here/writer.swift" Sources/RecallApp/CrashWriter.swift
 /usr/bin/python3 -I - <<'P' || finish 27
 def once(path, old, new):
     text = open(path).read()
@@ -34,7 +36,9 @@ def once(path, old, new):
     open(path, "w").write(text.replace(old, new))
 line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
 once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
-once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, FillCommand.self]")
+once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, FillCommand.self, CrashCheckCommand.self]")
+line = "                self.context = context\n"
+once("Sources/RecallApp/AppDelegate.swift", line, line + "                CrashWriter.start(context.database, in: directory)\n")
 P
 build test
 app="$work/app/build/Recall.app"

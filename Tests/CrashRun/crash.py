@@ -526,6 +526,9 @@ def session(name, settings, fill, steady, length):
             part.replace(file)
         recall.start(wait=10)
     health(recall, "first")
+    if plan == "quits":
+        quits_while_writing(recall, length)
+        return
     crowd = spawn(HELPER, "crowd", "40")
     end, number = time.time() + length * 60, 0
     names, weights = list(ACTIONS), list(ACTIONS.values())
@@ -578,6 +581,48 @@ def session(name, settings, fill, steady, length):
     recall.quit()
     if recall.memory:
         say(f"MEMORY first {recall.memory[0]:.0f} highest {max(recall.memory):.0f} last {recall.memory[-1]:.0f} MB, starts {recall.starts}")
+
+
+def checked(recall, before):
+    try:
+        written = int.from_bytes((recall.data / "written").read_bytes()[:8], "little")
+    except OSError:
+        written = 0
+    code, text = recall.cli("debug", "crash-check", limit=300)
+    counts["checked after a quit"] += 1
+    counts["saved by the writer"] += written
+    total = int(text.split()[-1]) if code == 0 and "ROWS" in text else None
+    if code != 0 or not text.startswith("SOUND"):
+        problem("HISTORY DAMAGED", text[-400:])
+        return None
+    if before is not None and total < before + written:
+        problem("SAVED ROWS LOST", f"{before} and {written} written, now {total}")
+    return total
+
+
+def quits_while_writing(recall, length):
+    recall.quit()
+    recall.env["CRASH_WRITER"] = "1"
+    go, end = recall.data / "write-now", time.time() + length * 60
+    total = checked(recall, None)
+    while time.time() < end and len(problems) < 60:
+        go.unlink(missing_ok=True)
+        recall.start(wait=0)
+        recall.opened()
+        time.sleep(pick.uniform(0, 3))
+        go.touch()
+        time.sleep(pick.uniform(0.1, 0.6))
+        how = pick.choice(["quit", "quit", "quit", "kill"])
+        history.append(f"{how} while writing@{time.time() - started_at:.0f}")
+        counts[f"{how} while writing"] += 1
+        recall.quit(how)
+        read_reports()
+        total = checked(recall, total)
+        if total is None:
+            say("THE HISTORY IS DAMAGED, stopping this session")
+            return
+    go.unlink(missing_ok=True)
+    recall.env.pop("CRASH_WRITER")
 
 
 def permissions(recall):
@@ -654,7 +699,7 @@ def first_windows():
 
 
 BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}
-PLANS = {"smoke": (None, 2000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False)}
+PLANS = {"smoke": (None, 2000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True)}
 seen |= reports()
 settings, fill, steady = PLANS[plan]
 try:

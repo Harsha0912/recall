@@ -54,3 +54,18 @@ struct FillCommand: ParsableCommand {
         print("FILLED \(count)")
     }
 }
+
+struct CrashCheckCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "crash-check")
+
+    @OptionGroup var data: DataOptions
+
+    func run() throws {
+        let directory = data.directory
+        try TestHooksGate.check(directory)
+        guard let database = try RecallDatabase.openExisting(in: directory) else {
+            throw ValidationError("No history yet.")
+        }
+        print(try crashCheck(database), "ROWS", try database.moments.count())
+    }
+}
