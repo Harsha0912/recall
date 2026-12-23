@@ -322,11 +322,12 @@ extension MenuState {
             permissionProblem == Self.screenAccessNeeded && control.recordsMicrophone
             && !lacksMicrophone
             && !sourceLines.contains { $0.hasPrefix("Audio: mic needs ") }
-        return sourceFailure { line in
-            others.contains(where: line.hasPrefix)
-                || speechFails && line.hasPrefix("Transcription: ")
-                    && line.contains(" failed, last: ")
-        }
+        return isScreenStuck
+            || sourceFailure { line in
+                others.contains(where: line.hasPrefix)
+                    || speechFails && line.hasPrefix("Transcription: ")
+                        && line.contains(" failed, last: ")
+            }
     }
 
     var sourceFailure: Bool { isScreenStuck || sourceFailure { _ in true } }
