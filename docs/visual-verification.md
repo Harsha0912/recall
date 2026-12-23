@@ -39,6 +39,8 @@ For a repeatability check, append `--repeat 3`. Each run creates new patterns, a
 
 ## Run with a person at the test Mac
 
+This check can't pass in the current version, because Recall doesn't send screen images to AI apps yet. The other checks still work.
+
 Follow [test Mac preparation](test-mac.md) and [verification build instructions](verification-builds.md). Use a dedicated, empty standard account with a local console, one awake display and a stable path ending in `app/Recall.app`. Close unrelated apps. Sign out of personal accounts and suppress notifications before starting. **The recorder can capture the entire display, including alerts or another window.** The pixel checks cover the pattern and sample its margins. They cannot guarantee that nothing else appeared on screen.
 
 The launcher expects a standard account by default. If the owner specifically authorizes an existing dedicated administrator test login, add `--allow-admin-test-account` to both commands below. This option permits that account's group membership. It does not elevate the process or permit a remote session. Never run the test with sudo. Do not use a daily login.
