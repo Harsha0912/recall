@@ -431,7 +431,7 @@ def line_of(now):
     return next((x.strip() for x in now.get("sources") or [] if x.startswith("Recall windows")), "")
 
 
-def again(starts=6, tries=4):
+def again(starts=6):
     global marking
     marking = "always"
     record = {"name": "again", "tries": [], "began": time.time()}
@@ -457,7 +457,7 @@ def again(starts=6, tries=4):
     def shortcut():
         drive("key", 15, "toc")
 
-    ways = {"command line": (lambda: cli("pause"), lambda: cli("resume")), "app": (shortcut, shortcut), "command line then app": (lambda: cli("pause"), shortcut)}
+    ways = {"command line": (lambda: cli("pause"), lambda: cli("resume")), "app": (shortcut, shortcut)}
     threading.Thread(target=change, daemon=True).start()
     words = ["copper", "walnut", "amber", "violet"]
     for start in range(starts):
@@ -473,23 +473,30 @@ def again(starts=6, tries=4):
             time.sleep(2)
         launch("always")
         notes.line("place|10|90|265|640")
-        for number in range(tries):
-            way = "command line" if number < tries - 1 else ("app" if start % 2 else "command line then app")
+        gaps = [0, 0.2, 0.4, 0.55, 0.7, 1.2] if start % 2 else [0.1, 0.3, 0.5, 0.65, 0, 1.5]
+        for number, wait in enumerate(gaps + [2.5]):
+            way = "app" if number < len(gaps) else "command line"
             stop, go = ways[way]
             first, second, third = (words[(number + k) % 4] for k in range(3))
             close()
             write(first)
             changing.set()
             time.sleep(3)
-            row = {"start": start, "try": number, "way": way, "words": [first, second, third], "before": line_of(status())}
+            row = {"start": start, "try": number, "way": way, "gap": wait, "words": [first, second, third], "before": line_of(status())}
             row["pause"] = time.time()
             stop()
             row["paused"] = time.time()
-            time.sleep(2.5)
-            row["wasPaused"] = json.loads((data / "control.json").read_text()).get("paused")
+            time.sleep(wait)
+            if wait >= 1:
+                row["wasPaused"] = json.loads((data / "control.json").read_text()).get("paused")
             row["resume"] = time.time()
             go()
             row["resumed"] = time.time()
+            time.sleep(1.5)
+            if json.loads((data / "control.json").read_text()).get("paused"):
+                row["again"] = True
+                shortcut()
+                row["resumed"] = time.time()
             time.sleep(5)
             now = status()
             row["said"], row["saidAt"] = line_of(now), now.get("writtenAt")
@@ -510,7 +517,7 @@ def again(starts=6, tries=4):
                 control("always")
                 time.sleep(2)
             record["tries"].append(row)
-            say("TRY", label, json.dumps({k: row[k] for k in ("start", "try", "way", "before", "wasPaused", "isPaused", "said")}))
+            say("TRY", label, json.dumps({k: row.get(k) for k in ("start", "try", "way", "gap", "before", "wasPaused", "again", "isPaused", "said")}))
     done.set()
     close()
     time.sleep(14)
@@ -557,7 +564,7 @@ def judge_again(record):
         kept[1] += off
         kept[2] += row["said"].endswith("paused")
         kept[3] += len(saved)
-        say("AGAIN", label, row["start"], row["try"], row["way"], "text and pictures", json.dumps(parts), "ordinary text again", ordinary, "saved inside the pause", len(saved), "status", repr(row["said"]))
+        say("AGAIN", label, row["start"], row["try"], row["way"], row["gap"], "text and pictures", json.dumps(parts), "ordinary text again", ordinary, "saved inside the pause", len(saved), "status", repr(row["said"]))
     for way, (count, off, said, inside) in total.items():
         say(f"RESUMED {label} {way}: tries {count} stayed off {off} status said paused {said} things saved inside a pause {inside}")
     say(f"PART DONE again {label}")
