@@ -315,6 +315,80 @@ private func movingFrame(_ second: Double) -> ScreenFrame {
     await frames.stop()
 }
 
+@Test func aStillScreenIsSavedOnceItsVideoIsFiveMinutesLong() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(1)
+    let gate = WaitGate()
+    let frames = recorder(test, clock: clock, gate: gate)
+    try await frames.start()
+    let still = squareFrame(x: 0, at: 0)
+    await frames.handle(still)
+
+    clock.set(309)
+    await frames.checkVideoSpace()
+    #expect(await frames.settling.isEmpty)
+    #expect(await frames.openSegments.count == 1)
+
+    clock.set(310)
+    await frames.checkVideoSpace()
+    #expect(await frames.openSegments.isEmpty)
+    try await waitUntil { (try? savedSegments(test).count) == 1 }
+    let segment = try #require(try savedSegments(test).first)
+    #expect(segment.startedAt == moment(0))
+    #expect(segment.endedAt == moment(300))
+
+    clock.set(1_000)
+    await frames.checkVideoSpace()
+    await frames.handle(
+        ScreenFrame(
+            pixelBuffer: still.pixelBuffer,
+            capturedAt: moment(1_000),
+            displayID: still.displayID
+        )
+    )
+    #expect(await frames.openSegments.isEmpty)
+    await frames.handle(squareFrame(x: 150, at: 1_001))
+    clock.set(1_002)
+    await frames.stop()
+    #expect(try savedFrames(test).map(\.capturedAt) == [moment(0), moment(1_001)])
+    #expect(try savedSegments(test).count == 2)
+}
+
+@Test func aPauseAfterFiveStillMinutesKeepsTheSavedVideo() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(1)
+    let gate = WaitGate()
+    let frames = recorder(test, clock: clock, gate: gate)
+    try await frames.start()
+    await frames.handle(squareFrame(x: 0, at: 0))
+    await frames.handle(squareFrame(x: 0, at: 200, displayID: 2))
+    clock.set(320)
+    await frames.checkVideoSpace()
+    try await waitUntil { (try? savedSegments(test).count) == 1 }
+    #expect(await Array(frames.openSegments.keys) == [2])
+
+    await frames.apply(RecordingState(paused: true))
+    #expect(try savedFrames(test).map(\.capturedAt) == [moment(0)])
+    await frames.stop()
+}
+
+@Test func aStillScreenIsNotSavedWhileAway() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(1)
+    let gate = WaitGate()
+    let away = Flag()
+    let frames = recorder(test, clock: clock, gate: gate, isAway: { away.isSet })
+    try await frames.start()
+    await frames.handle(squareFrame(x: 0, at: 0))
+    away.set(true)
+    clock.set(400)
+    await frames.checkVideoSpace()
+    #expect(await frames.openSegments.count == 1)
+    #expect(try savedSegments(test).isEmpty)
+    away.set(false)
+    await frames.stop()
+}
+
 @Test func discardingWhileAnEarlySaveWaitsSavesNothing() async throws {
     let test = try VisualTestFolder()
     let clock = TestClock(1)
