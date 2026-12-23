@@ -98,6 +98,17 @@ look() {
   always; begin "$one"; w "$1 always" role; sleep 3; w "$1 always" menu; w "$1 always" parts; w "$1 always" recall; shot "always$2"; end; usual
 }
 look now 1
+mkdir -p "$p/apps/ext" && cp -R "$fox" "$p/apps/ext/" && fox="$p/apps/ext/Firefox.app" && mkdir -p "$fox/Contents/Resources/distribution"
+cat > "$fox/Contents/Resources/distribution/policies.json" <<'POLICY'
+{"policies":{"DisplayBookmarksToolbar":"always","Bookmarks":[{"Title":"Example","URL":"http://127.0.0.1:8931/two.html","Placement":"toolbar"}],"ExtensionSettings":{"uBlock0@raymondhill.net":{"installation_mode":"force_installed","private_browsing":true,"default_area":"navbar","install_url":"https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"}}}}
+POLICY
+begin "$one"; sleep 20; w "extension" role; sleep 3; w "extension" parts; w "extension" recall
+more --private-window "$one"; sleep 6; w "extension, second window" parts; w "extension, second window" recall; shot ext; end
+echo 'user_pref("sidebar.revamp", true); user_pref("sidebar.verticalTabs", true);' >> "$p/profile/user.js"
+begin "$one"; w "vertical" role; sleep 3; w "vertical" parts
+more --private-window "$one"; sleep 6; w "vertical, second window" parts; w "vertical, second window" recall; shot vertical; end
+sed -i '' '/verticalTabs/d' "$p/profile/user.js"; echo 'user_pref("sidebar.verticalTabs", false);' >> "$p/profile/user.js"
+fox="$base"
 for round in 1 2; do
   begin "http://127.0.0.1:8931/busy.html"; sleep 5; spent "$round busy page, not asked, start"; sleep 25; spent "$round busy page, not asked, 25 s later"
   end; begin "http://127.0.0.1:8931/busy.html"; w "busy page" role; sleep 5; spent "$round busy page, asked, start"; sleep 25; spent "$round busy page, asked, 25 s later"

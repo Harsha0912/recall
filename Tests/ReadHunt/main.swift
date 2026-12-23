@@ -162,14 +162,16 @@ func browserParts(_ name: String) {
             let names = [
                 kAXSubroleAttribute, "AXDOMIdentifier", kAXTitleAttribute,
                 kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXValueAttribute,
-                kAXURLAttribute, "AXLanguage",
+                kAXURLAttribute, "AXLanguage", "AXPopupValue", "AXRoleDescription",
+                kAXHelpAttribute,
             ]
+            let popup = value(node, "AXHasPopup") as? Bool ?? false
             let facts = names.compactMap { attribute in
                 let found = text(node, attribute)
                 return found.isEmpty ? nil : "\(attribute.dropFirst(2))=[\(found)]"
             }
             let line = facts.joined(separator: " ")
-            say("PART \(index) \(depth) \(role) \(line) classes \(classes)")
+            say("PART \(index) \(depth) \(role) \(line) classes \(classes) popup \(popup)")
             guard role != "AXWebArea" else { continue }
             let children = value(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
             waiting += children.reversed().map { ($0, depth + 1) }
