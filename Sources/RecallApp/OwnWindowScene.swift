@@ -86,7 +86,7 @@ final class OwnWindowScene {
                 && (player.frameLoading || player.isFindingNeighbors)
         }
         guard model.detail != nil else {
-            return model.showsOlderResults || model.pictures?.isLoading == true
+            return model.showsOlderResults
         }
         guard let player = model.detailPlayer else { return true }
         return !player.playing && (player.frameLoading || player.loading)
@@ -133,7 +133,7 @@ final class OwnWindowScene {
             guard let player = model.detailPlayer else { return nil }
             return view(of: item, player: player, windowID: windowID)
         }
-        guard !model.showsOlderResults, model.pictures?.isLoading != true else { return nil }
+        guard !model.showsOlderResults else { return nil }
         let items = model.items
         guard !(more && growsByItself(model)) else { return nil }
         guard vouches(for: model.request.app, in: items) else { return nil }
@@ -297,7 +297,7 @@ final class OwnWindowScene {
 extension OwnWindowRecording {
     static let settingsTitle = "Record Recall’s Own Windows"
     static let settingsNote =
-        "Saves Quick Search, opened memories, the Timeline and most Settings pages as pictures and text while one is in front, with anything else visible on that display. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen."
+        "Saves Quick Search, opened memories, the Timeline and most Settings pages as pictures and text while one is in front. Deleting anything also deletes every recording of a Recall window made since then."
     static let settingsDetails =
         "Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, or a picture with no saved list of its apps. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Cloud AI Apps, Remote MCP and Replay are never recorded. Record More of Recall’s Windows adds some of what is left out."
 

@@ -209,6 +209,13 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
+    func owePicture(on displayIDs: Set<UInt32>) {
+        lock.withLock {
+            let time = now()
+            for displayID in displayIDs { owed[displayID] = time }
+        }
+    }
+
     func owesPicture(on displayID: UInt32) -> Bool {
         lock.withLock { owed[displayID] != nil }
     }
@@ -246,6 +253,7 @@ final class CaptureGate: @unchecked Sendable {
     enum Verdict: Equatable, Sendable {
         case allowed(FilterInEffect)
         case filterChanging
+        case ownWindowUnchecked
         case unjudgedWindow
     }
 
@@ -264,6 +272,7 @@ final class CaptureGate: @unchecked Sendable {
     enum Admission: Equatable, Sendable {
         case allowed(Admitted)
         case filterChanging
+        case ownWindowUnchecked
         case unjudgedWindow
     }
 
@@ -287,6 +296,7 @@ final class CaptureGate: @unchecked Sendable {
         case .allowed(let admitted):
             return admitted.visibility.isLocalOnly ? .unjudgedWindow : .allowed(admitted.filter)
         case .filterChanging: return .filterChanging
+        case .ownWindowUnchecked: return .ownWindowUnchecked
         case .unjudgedWindow: return .unjudgedWindow
         }
     }
@@ -306,7 +316,7 @@ final class CaptureGate: @unchecked Sendable {
         let windows = listWindows()
         let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
         guard case .allowed(var admitted) = judged else {
-            if judged == .filterChanging { noteRefusal(on: displayID) }
+            if judged == .ownWindowUnchecked { noteRefusal(on: displayID) }
             return judged
         }
         noteOwnWindow(in: admitted, on: displayID)
@@ -398,12 +408,12 @@ final class CaptureGate: @unchecked Sendable {
         let own = windows.filter { $0.processID == plan.ownProcessID }
         for windowID in plan.ownWindows.keys {
             guard let window = own.first(where: { $0.windowID == windowID }) else {
-                return .filterChanging
+                return .ownWindowUnchecked
             }
             let token = ownWindows.admitted(windowID)
             seeOwnWindow(at: window.frame, token: token)
             guard window.frame.intersects(displayFrame) else { continue }
-            guard let token else { return .filterChanging }
+            guard let token else { return .ownWindowUnchecked }
             guard
                 !own.contains(where: {
                     $0.windowID != windowID && $0.frame.intersects(window.frame)
@@ -415,7 +425,7 @@ final class CaptureGate: @unchecked Sendable {
         if ownWindow == nil {
             switch ownTrace(on: displayFrame) {
             case .none: break
-            case .late, .marked(nil, _): return .filterChanging
+            case .late, .marked(nil, _): return .ownWindowUnchecked
             case .marked(let token?, let seenAt):
                 ownWindow = token
                 ownWindowSeenAt = seenAt

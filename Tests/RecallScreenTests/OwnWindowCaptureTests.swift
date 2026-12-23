@@ -75,11 +75,12 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     #expect(FilterInEffect(chosen).hides(windowID: 8, processID: me))
 }
 
-@Test func addingWidensRemovingTightensAndNewContentRefreshes() {
+@Test func addingWidensRemovingTightensAndNewContentNeedsNoUpdate() {
     let token = UUID()
     #expect(plan([9: token]).streamChange(from: plan([:])) == .widens)
     #expect(plan([:]).streamChange(from: plan([9: token])) == .tightens)
-    #expect(plan([9: UUID()]).streamChange(from: plan([9: token])) == .refreshesEvidence)
+    #expect(plan([9: UUID()]).streamChange(from: plan([9: token])) == .none)
+    #expect(plan([8: token]).streamChange(from: plan([9: token])) == .tightens)
     #expect(plan([9: token]).streamChange(from: plan([9: token])) == .none)
 }
 
@@ -772,4 +773,163 @@ func aLateFrameOfARecallWindowIsMarkedOrDropped(late: Int) async {
         ) { _ in true }.released
         #expect(kept.map(\.ownWindow) == (isHeld ? [] : [desk.token]))
     }
+}
+
+private struct Rechecks {
+    let desk = Desk()
+    let flow: FrameFlow
+    let updates = Updates()
+
+    final class Updates: @unchecked Sendable {
+        private let lock = NSLock()
+        private var made = 0
+        var count: Int { lock.withLock { made } }
+        func add() { lock.withLock { made += 1 } }
+    }
+
+    init() async {
+        flow = FrameFlow(
+            maxFramesPerSecond: 10,
+            displays: 1,
+            exclusions: .defaults,
+            ledger: FrameLedger(),
+            listWindows: { [listed = desk.listed] in listed.get() },
+            now: { [clock = desk.clock] in clock.time },
+            ownWindows: desk.own
+        )
+        await flow.started(plan: plan([9: desk.token]), displays: [1])
+    }
+
+    func drawn(_ x: Int, ticket: FillTicket? = nil, hasDrawnTime: Bool = true) -> ScreenFrame {
+        var frame = ScreenFrame(
+            pixelBuffer: squareFrame(x: x, at: 0).pixelBuffer,
+            capturedAt: moment(TimeInterval(x)),
+            displayID: 1,
+            heldAt: desk.clock.time,
+            origin: ticket == nil ? .stream : .snapshot
+        )
+        frame.fillTicket = ticket
+        frame.drawnAt = desk.clock.time
+        frame.hasDrawnTime = hasDrawnTime
+        desk.clock.pass(.milliseconds(20))
+        return frame
+    }
+
+    func arrive(_ frames: [ScreenFrame]) {
+        for var frame in frames {
+            frame.heldAt = desk.clock.time
+            _ = flow.arrived(frame, onDisplayAt: display)
+        }
+        desk.clock.pass(.milliseconds(20))
+    }
+
+    func survey(_ own: [UInt32: UUID]) async -> [Date] {
+        await flow.surveyed(startedAt: desk.clock.time, plan: plan(own), displays: [1]) {
+            [updates] _ in
+            updates.add()
+            return true
+        }.released.map(\.capturedAt)
+    }
+}
+
+@Test(arguments: [true, false])
+func aRefusedPageIsNeverKeptWhenTheFilterStaysTheSame(surveysBetween: Bool) async {
+    let run = await Rechecks()
+    let desk = run.desk
+    var kept: [Date] = []
+
+    let allowed = run.drawn(1)
+    let asked = run.flow.fillTicket(onDisplay: 1, at: display)
+    #expect(asked?.ownWindow == desk.token)
+    run.arrive([allowed])
+
+    let refused = UUID()
+    desk.own.show(9, as: refused)
+    #expect(run.flow.fillTicket(onDisplay: 1, at: display) == nil)
+    let unchecked = run.drawn(2)
+    run.arrive([unchecked, run.drawn(3, ticket: asked)])
+    if surveysBetween { kept += await run.survey([9: refused]) }
+    let secret = run.drawn(4)
+    desk.own.leaveOut(refused)
+    let secretAfter = run.drawn(5)
+    run.arrive([secret, secretAfter])
+    #expect(run.flow.fillTicket(onDisplay: 1, at: display) == nil)
+
+    let next = UUID()
+    desk.own.show(9, as: next)
+    let early = run.drawn(6)
+    desk.own.approve(next)
+    kept += await run.survey([9: next])
+    run.arrive([
+        unchecked, secret, secretAfter, early, run.drawn(7, ticket: asked),
+    ])
+    let checked = run.drawn(8)
+    run.arrive([checked])
+    kept += await run.survey([9: next])
+
+    #expect(kept == [allowed.capturedAt, checked.capturedAt])
+    #expect(run.updates.count == 0)
+}
+
+@Test func aPageRefusedForGoodLeavesTheFilterAndIsNeverKept() async {
+    let run = await Rechecks()
+    let desk = run.desk
+    let refused = UUID()
+    desk.own.show(9, as: refused)
+    #expect(await run.survey([9: refused]).isEmpty)
+    #expect(run.updates.count == 0)
+    desk.own.leaveOut(refused)
+    run.arrive([run.drawn(1), run.drawn(2, hasDrawnTime: false)])
+    #expect(await run.survey([:]).isEmpty)
+    #expect(run.updates.count == 1)
+    run.arrive([run.drawn(3)])
+    #expect(await run.survey([:]).isEmpty)
+    #expect(run.updates.count == 1)
+}
+
+@Test func anUncheckedRecallWindowHasItsOwnReasonInTheLog() async {
+    let run = await Rechecks()
+    run.desk.own.hold(run.desk.token)
+    run.arrive([run.drawn(1)])
+    #expect(run.flow.ledger.snapshot.drops == [.ownWindowUnchecked: 1])
+    run.flow.gate.filterChanging()
+    run.arrive([run.drawn(2)])
+    #expect(
+        run.flow.ledger.snapshot.drops == [.ownWindowUnchecked: 1, .filterChanging: 1]
+    )
+}
+
+@Test func aScreenshotAskedForBeforeAHoldIsDroppedThoughTheSamePageIsApprovedAgain() async throws {
+    let run = await Rechecks()
+    let ticket = try #require(run.flow.fillTicket(onDisplay: 1, at: display))
+    #expect(ticket.ownWindow == run.desk.token)
+    run.desk.clock.pass(.milliseconds(20))
+    run.desk.own.hold(run.desk.token)
+    run.desk.clock.pass(.milliseconds(20))
+    run.desk.own.approve(run.desk.token)
+    run.desk.clock.pass(.milliseconds(20))
+    var late = run.drawn(1, ticket: ticket)
+    late.drawnAt = nil
+    run.arrive([late])
+    #expect(run.flow.ledger.snapshot.drops == [.ownWindowUnchecked: 1])
+    let fresh = try #require(run.flow.fillTicket(onDisplay: 1, at: display))
+    var kept = run.drawn(2, ticket: fresh)
+    kept.drawnAt = nil
+    run.arrive([kept])
+    #expect(await run.survey([9: run.desk.token]) == [kept.capturedAt])
+}
+
+@Test func aRefusedFrameMakesTheSamePageAskForItsPictureAgain() async {
+    let run = await Rechecks()
+    let desk = run.desk
+    #expect(run.flow.gate.ownWindowNeedsPicture)
+    run.arrive([run.drawn(1)])
+    #expect(!run.flow.gate.ownWindowNeedsPicture)
+    desk.own.hold(desk.token)
+    desk.own.approve(desk.token)
+    #expect(!run.flow.gate.ownWindowNeedsPicture)
+    desk.own.hold(desk.token)
+    run.arrive([run.drawn(2)])
+    desk.own.approve(desk.token)
+    #expect(run.flow.gate.ownWindowNeedsPicture)
 }

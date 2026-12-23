@@ -500,7 +500,7 @@ Recall leaves its own windows out unless you choose otherwise. **Settings… > R
 
 With it on, Recall saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text labelled Recall, while one of them is the window in front. This lets you mark a range, show what you mean in Recall, and hand both your words and those windows to an agent.
 
-A Recall window can show old history, so Recall checks each one first, which takes about a second. It leaves the window out when it shows:
+A Recall window can show old history, so Recall checks it again each time what it shows changes, before it saves anything. While you type, that's about once a second, or sooner when you stop for a moment. It leaves the window out when it shows:
 
 - text from an app or site you excluded or hid from AI apps, a browser page with no saved address, or something already deleted
 - a picture showing an app you excluded or hid from AI apps
@@ -511,7 +511,7 @@ A Recall window can show old history, so Recall checks each one first, which tak
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
 - text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
 
-Always left out, apart from the two Settings pages named below: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Cloud AI Apps** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+Always left out, apart from the two Settings pages named below: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Cloud AI Apps** and **Remote MCP**. A picture shows the whole Recall window, even where a menu or another app's window covers it. What covers it isn't in the picture.
 
 **Record More of Recall’s Windows**, below that choice, is off unless you turn it on, and does nothing while the choice is **Off**. With it on, Recall also records:
 
@@ -524,7 +524,8 @@ Menus, dialogs, approvals, Cloud AI Apps, Remote MCP, Replay, deleted items and 
 
 What happens to these recordings:
 
-- The picture is of the whole display, so other apps visible beside the Recall window are in it. That video belongs to the Recall-window recording and goes when it goes.
+- The picture shows only the Recall window. Recall draws it itself instead of asking macOS, so shadows and see-through backgrounds can look a little different. It takes a picture at most twice a second, and only when something in the window changed. The pointer is in it only with **Steady Video Sampling** on.
+- Screen video goes on and never contains a Recall window. With **Steady Video Sampling** off, it can skip a few seconds after a picture of Recall. The picture is saved as a short video of its own, which belongs to the Recall-window recording and goes when it goes.
 - Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
 - Changing what's hidden from AI apps, or what's excluded, hides every earlier Recall-window recording from AI apps while any hide rule is on. They stay hidden through later settings changes, clock changes and restored files. They show again only if you go back to the rules they were made under before Recall records another window, or remove every hide rule, which shows the originals too. Hiding Recall itself hides them all. With no hide rule on, changing what's excluded still hides their earlier pictures from AI apps, but not their text.
 - Recall keeps a small file for this, `own-windows.json`. It holds a fingerprint of the rules, the first and last recording they cover and the last one's ID, no history. It's written only when a Recall window is recorded. If it's missing or unreadable, or the last recording it names was deleted, the earlier recordings stay hidden while any hide rule is on.
@@ -534,8 +535,6 @@ What happens to these recordings:
 - If you shorten the text or video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing something that was removed until the recording itself goes.
 - If `storage.deleteOldTextWhenFull` is on and cleanup deletes old text to save space, it also deletes every Recall-window recording made since that text.
 - They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them, but the list of recent errors never does.
-- When a Recall window closes or leaves a display, at most 2 more seconds of that display's video count as part of its recording and are deleted with it. The same goes for a display it crossed on the straight path between two places Recall saw it. No other display is included.
-- When a recorded Recall window closes or stops being recorded, video of every display skips a few seconds while the capture filter changes. Then Recall takes a fresh picture, even if nothing moves. If it can't, for example because recording is paused, those moments have no video. That display's video also waits while a Recall window loads a picture, up to about 4 seconds, and for as long as you keep typing or stepping through the timeline.
 - An older version of Recall treats these recordings as ordinary history. Delete them before going back to one, and restart AI apps that were connected before an update.
 
 ### Record private windows

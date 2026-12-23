@@ -111,7 +111,7 @@ struct OwnWindowPicturesTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aPictureThatIsStillLoadingKeepsResultsOut() async throws {
+    func resultsAreRecordedWhileAPictureLoadsWithOnlyThePicturesDrawn() async throws {
         let rig = try await PictureRig(apps: [notes])
         defer { rig.fixture.clean() }
         let model = SearchPanelModel()
@@ -121,8 +121,8 @@ struct OwnWindowPicturesTests {
         defer { watching.cancel() }
         #expect(!OwnWindowScene.waits(for: model))
         pictures.want([rig.line])
-        #expect(changes == 1 && OwnWindowScene.waits(for: model))
-        #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+        #expect(changes == 1 && !OwnWindowScene.waits(for: model))
+        #expect(OwnWindowScene.view(of: model, windowID: 9)?.frames.isEmpty == true)
         await pictures.settled()
         #expect(changes == 2 && !OwnWindowScene.waits(for: model))
         #expect(OwnWindowScene.view(of: model, windowID: 9)?.frames.isEmpty == true)

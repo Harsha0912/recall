@@ -12,6 +12,7 @@ actor FrameFlow {
     nonisolated let held: HeldFrames
     nonisolated let ledger: FrameLedger
     nonisolated let witness = AppWitness()
+    nonisolated let ownPictures = OwnWindowPictures()
     private nonisolated let missed: MissedPictures?
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -68,6 +69,7 @@ actor FrameFlow {
         sync.reset()
         gate.reset()
         held.reset()
+        ownPictures.reset()
         missed?.reset()
         witness.reset()
     }
@@ -102,7 +104,7 @@ actor FrameFlow {
                 gate.mayShowOwnWindow(on: frame.displayID, at: displayFrame, drawn: drawn)
             {
                 witness.forget(frame.displayID)
-                ledger.dropped(.filterChanging)
+                ledger.dropped(.ownWindowUnchecked)
                 return false
             }
             if let token = admitted.ownWindow,
@@ -113,7 +115,7 @@ actor FrameFlow {
                 )
             {
                 witness.forget(frame.displayID)
-                ledger.dropped(.filterChanging)
+                ledger.dropped(.ownWindowUnchecked)
                 return false
             }
             let front = gate.frontWindow()
@@ -168,6 +170,10 @@ actor FrameFlow {
             witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
             return false
+        case .ownWindowUnchecked:
+            witness.forget(frame.displayID)
+            ledger.dropped(.ownWindowUnchecked)
+            return false
         case .unjudgedWindow:
             witness.forget(frame.displayID)
             ledger.dropped(.unjudgedWindow)
@@ -179,7 +185,35 @@ actor FrameFlow {
         held.windowAppeared(at: time)
     }
 
+    nonisolated func pictured(_ frame: ScreenFrame) {
+        ledger.received()
+        ledger.held()
+        if !ownPictures.add(frame) { ledger.dropped(.holdFull) }
+    }
+
     func surveyed(
+        startedAt: ContinuousClock.Instant,
+        plan: CaptureFilterPlan,
+        displays: [UInt32],
+        apply: @Sendable (UInt32) async -> Bool
+    ) async -> Surveyed {
+        let current = session
+        var result = await judged(
+            startedAt: startedAt,
+            plan: plan,
+            displays: displays,
+            apply: apply
+        )
+        guard current == session else { return Surveyed() }
+        let own = ownPictures.take(upTo: startedAt)
+        guard !own.isEmpty else { return result }
+        ledger.released(own.count)
+        gate.owePicture(on: Set(own.map(\.displayID)))
+        result.released = (result.released + own).sorted { $0.capturedAt < $1.capturedAt }
+        return result
+    }
+
+    private func judged(
         startedAt: ContinuousClock.Instant,
         plan target: CaptureFilterPlan,
         displays: [UInt32],
