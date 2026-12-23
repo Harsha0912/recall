@@ -133,6 +133,6 @@ func aCallBesideAnUnreadableBrowserWindowWarnsFromStartToEnd() async throws {
     mac.closeHiddenWindow()
     await input.refreshFilter()
     state.sourceLines = ["Audio: " + (await recorder.statusLine())]
-    #expect(words(MenuModel.entries(for: state)) == ["Recording"])
+    #expect(words(MenuModel.entries(for: state)) == ["Recording Limited"])
     await recorder.stop()
 }

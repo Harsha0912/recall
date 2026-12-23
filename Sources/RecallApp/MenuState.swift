@@ -111,6 +111,10 @@ struct MenuState: Equatable {
             && sourceLines.contains { $0.hasPrefix("Audio: mic not connected") }
     }
 
+    var callSoundIsNotSaved: Bool {
+        phase == .recording && audioIssue == .unavailable && !systemStatus.hasPrefix("off")
+    }
+
     var systemAudioWarning: String? {
         audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }
