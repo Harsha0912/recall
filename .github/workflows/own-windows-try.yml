@@ -1,0 +1,59 @@
+name: Own windows try
+
+on:
+  push:
+    branches: [test/own-windows]
+
+concurrency:
+  group: own-windows-try
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LAUNCH: 26ae305b81b1d688c8d92a3c6ce7033e58ac91ef
+
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the app code is the launch version
+        run: |
+          sw_vers
+          git diff --exit-code "$LAUNCH" -- Sources Package.swift Package.resolved Resources scripts/build-app.sh
+
+      - name: Build Recall.app
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          python3 scripts/try/fixed-key.py
+          RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$RUNNER_TEMP/build.txt" 2>&1 || { grep error: "$RUNNER_TEMP/build.txt" | head -20; tail -5 "$RUNNER_TEMP/build.txt"; exit 1; }
+          mkdir "$RUNNER_TEMP/app" && ditto build/Recall.app "$RUNNER_TEMP/app/Recall.app"
+          git checkout -- Sources
+
+      - name: Switch it off, on and off again, then ask
+        timeout-minutes: 23
+        run: scripts/try/own-windows.sh "$RUNNER_TEMP/app/Recall.app" "$PWD/pictures"
+
+      - name: Compare the saved pictures with the window
+        if: always()
+        timeout-minutes: 45
+        env:
+          RECALL_CLOUD_JOB: "1"
+        run: Tests/OwnWindowLoop/run.sh "$RUNNER_TEMP/loop" 5:normal "$LAUNCH"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: |
+            pictures
+            ${{ runner.temp }}/loop/pack
+          retention-days: 3
