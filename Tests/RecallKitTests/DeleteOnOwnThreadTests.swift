@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -48,9 +49,8 @@ struct DeleteOnOwnThreadTests {
                 Thread.detachNewThread {
                     try? database.inTransaction {
                         taken.resume()
-                        let deadline = Date().addingTimeInterval(200)
-                        while arrived.withLock({ $0 }) < count, Date() < deadline {
-                            Thread.sleep(forTimeInterval: 0.005)
+                        try? waitOnThisThread("every delete to arrive") {
+                            arrived.withLock { $0 } >= count
                         }
                         held.continuation.yield(arrived.withLock { $0 })
                         held.continuation.finish()

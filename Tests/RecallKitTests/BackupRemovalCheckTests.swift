@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -52,10 +53,8 @@ struct BackupRemovalCheckTests {
     private func answer(from history: BusyHistory, now: Date) async throws -> Bool {
         var answer: Bool?
         check.readIfDue(from: history.database, now: now) { answer = $0 }
-        while true {
-            if let answer { return answer }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("the check to answer") { answer != nil }
+        return try #require(answer)
     }
 
     @Test func aBusyHistoryNeverHoldsUpTheMainThread() async throws {
@@ -69,7 +68,7 @@ struct BackupRemovalCheckTests {
         #expect(answers.isEmpty)
 
         history.letGo()
-        while answers.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await waitUntil("the held check to answer") { !answers.isEmpty }
         #expect(answers == [false])
         check.readIfDue(from: history.database, now: start + 29) { answers.append(!$0) }
         #expect(try await answer(from: history, now: start + 30) == false)
@@ -85,9 +84,9 @@ struct BackupRemovalCheckTests {
         history.letGo()
 
         var fresh: Bool?
-        while fresh == nil {
+        try await waitUntil("a fresh answer") {
             check.readIfDue(from: history.database, now: start) { fresh = $0 }
-            try await Task.sleep(for: .milliseconds(5))
+            return fresh != nil
         }
         #expect(fresh == false)
         #expect(old == nil)

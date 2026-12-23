@@ -446,13 +446,8 @@ private func tableCount(_ database: RecallDatabase) throws -> Int {
         let backup = try old.backup()
         let off = Task.detached { try await backup.turnOff() }
         defer { mayFinish.signal() }
-        for _ in 0..<60_000 {
-            if try await old.files().isEmpty { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(try await old.files().isEmpty)
-        try await Task.sleep(for: .seconds(1))
-        #expect(try tableCount(watching) == 3)
+        try await waitUntil("the backup to leave the drive") { try await old.files().isEmpty }
+        #expect(try await staysFalse(for: .seconds(1)) { try tableCount(watching) != 3 })
         mayFinish.signal()
 
         if undone {

@@ -85,7 +85,7 @@ final class FakeGoogleDrive: DriveTransport, @unchecked Sendable {
     func upload(for request: URLRequest, fromFile file: URL) async throws -> (Data, URLResponse) {
         if lock.withLock({ hangs }) {
             lock.withLock { log.append("\(currentAccount) HANG") }
-            try await Task.sleep(for: .seconds(60))
+            try await Task.sleep(for: .seconds(3_600))
         }
         return try answer(request, file: file)
     }

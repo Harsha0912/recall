@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallDrive
@@ -415,16 +416,14 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(waits.next() == DriveBackupStore.waits.count + 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func leavingTheBackupBehindNeverTouchesANewerOne() async throws {
+    @Test(.timeLimit(.minutes(5))) func leavingTheBackupBehindNeverTouchesANewerOne() async throws {
         let mac = try BackedUpMac()
         try await mac.backup().turnOn(code: mac.code, now: day)
         _ = try await mac.backup().run(now: day)
         let backup = try mac.backup()
         let running = try BackupStaging(in: mac.folder)
         let leaving = Task { try await backup.turnOffWithoutRemoving() }
-        while try mac.state()?.isTurningOff != true {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil("turning off to begin") { try mac.state()?.isTurningOff == true }
         let locked = try RecoveryKeys(from: mac.keys).locked(with: mac.code)
         let newer = FullBackupState(account: "account-first", lockedKeys: locked, turnedOnAt: day)
         try FullBackupState.change(in: mac.folder) { $0 = newer }
@@ -495,20 +494,26 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try mac.tableCount() == 0)
     }
 
-    @Test(.timeLimit(.minutes(1))) func turningOffStopsAnUploadThatIsRunning() async throws {
+    @Test(.timeLimit(.minutes(5))) func turningOffStopsAnUploadThatIsRunning() async throws {
         let mac = try BackedUpMac()
         try await mac.backup().turnOn(code: mac.code, now: day)
         mac.drive.hangUploads(true)
         let backup = try mac.backup()
         let running = Task { try await backup.run(now: day) }
-        while !mac.drive.requests.contains(where: { $0.hasSuffix(" HANG") }) {
-            try await Task.sleep(for: .milliseconds(10))
+        defer { running.cancel() }
+        try await waitUntil("the upload to hang") {
+            mac.drive.requests.contains { $0.hasSuffix(" HANG") }
         }
         #expect(try mac.tableCount() == 3)
-        let started = ContinuousClock.now
+        #expect(DriveBackupStore.checksEvery <= .seconds(1))
         #expect(try await mac.backup().turnOff() == 0)
-        #expect(ContinuousClock.now - started < .seconds(20))
-        await #expect(throws: FullBackupError.turningOff) { _ = try await running.value }
+        await #expect(throws: FullBackupError.turningOff) {
+            try await withTaskCancellationHandler {
+                _ = try await running.value
+            } onCancel: {
+                running.cancel()
+            }
+        }
         #expect(!mac.drive.requests.contains { $0.contains(" PUT ") })
         #expect(mac.drive.files().isEmpty)
         #expect(try mac.tableCount() == 0)

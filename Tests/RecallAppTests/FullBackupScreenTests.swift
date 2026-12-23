@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallDrive
 import RecallKit
+import RecallProcessTestSupport
 import RecallTestSupport
 import Testing
 
@@ -321,10 +322,9 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
         #expect(clipboard.copy("SECRET", lifetime: .milliseconds(50)))
         #expect(board.string(forType: .string) == "SECRET")
         #expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
-        for _ in 0..<200 where board.string(forType: .string) != nil {
-            try await Task.sleep(for: .milliseconds(25))
+        try await waitUntil("the code to leave the clipboard") {
+            board.string(forType: .string) == nil
         }
-        #expect(board.string(forType: .string) == nil)
 
         #expect(clipboard.copy("SECRET", lifetime: .milliseconds(50)))
         board.clearContents()
