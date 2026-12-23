@@ -527,6 +527,29 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(state.menuWarning == nil)
 }
 
+@Test(arguments: [
+    ("recording (silenced: a synthetic window)", true),
+    ("saving nothing (no system audio arrived; silenced: a synthetic window)", true),
+    ("saving nothing (mostly silenced by a rule; silenced: a synthetic window)", true),
+    ("saving nothing (no system audio arrived)", false),
+    (
+        "saving nothing (no system audio arrived; silenced: a synthetic window), last save failed: synthetic",
+        false
+    ),
+])
+func mutedSystemAudioKeepsTheBrowserAdvice(system: String, advises: Bool) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.control.callMode = true
+    state.sourceLines = ["Audio: mic recording, system \(system)"]
+    #expect(state.menuWarning?.title == "System Audio Limited…")
+    let entries = SettingsSection.diagnostics.entries(for: state)
+    let advice = infoLines(entries).contains { $0.contains("quit the browser completely") }
+    #expect(advice == advises)
+    let sendsToPermissions = buttons(entries).contains { $0.action == .settings(.permissions) }
+    #expect(sendsToPermissions == !advises)
+}
+
 @Test func manualAndTimedPauseShowOnlyTheActualResumeTime() {
     var state = MenuState()
     state.control.paused = true
