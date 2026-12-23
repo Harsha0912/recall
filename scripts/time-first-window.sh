@@ -19,4 +19,6 @@ turn() {
   [ -f "$out/$name.txt" ] && { echo "  SAMPLE"; sed -n '/Call graph:/,$p' "$out/$name.txt" | head -60 | cut -c1-200; }
 }
 turn 1 small; turn 2 recall; turn 3 recall; turn 4 small
+echo "== SOUND DEVICES"; system_profiler SPAudioDataType | grep -v '^$'
+osascript -l JavaScript -e 'ObjC.import("AVFoundation"); const e=$.AVAudioEngine.alloc.init, i=e.inputNode, o=i.outputFormatForBus(0), h=i.inputFormatForBus(0); ["app side",o.sampleRate,o.channelCount,"device side",h.sampleRate,h.channelCount].join(" ")'
 echo "== DONE"
