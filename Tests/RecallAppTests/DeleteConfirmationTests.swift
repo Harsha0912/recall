@@ -95,3 +95,23 @@ func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     #expect(text.contains("copies of your history it made on this Mac before an upgrade"))
     #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
 }
+
+@MainActor @Test func onlyACleanDeletionTakesTheKeyboard() {
+    let place = AskedWindow.Place(app: .current, windows: [])
+    func takesKeyboard(_ report: DeletionReport) -> [Bool] {
+        var answers: [Bool] = []
+        DeleteDialogs.showResult(report, askedFrom: place) { asked, takes, _ in
+            #expect(asked.app == place.app)
+            answers.append(takes)
+        }
+        return answers
+    }
+    let clean = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
+    var leftFile = clean
+    leftFile.fileErrors = ["a file"]
+    var leftCopy = clean
+    leftCopy.records.backupErrors = ["a copy"]
+    #expect(takesKeyboard(clean) == [true])
+    #expect(takesKeyboard(leftFile) == [false])
+    #expect(takesKeyboard(leftCopy) == [false])
+}

@@ -35,6 +35,20 @@ enum DeleteDialogs {
         return alert
     }
 
+    static func showResult(
+        _ report: DeletionReport,
+        askedFrom place: AskedWindow.Place,
+        answering: @MainActor (AskedWindow.Place, Bool, () -> Void) -> Void = {
+            AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
+        }
+    ) {
+        answering(place, !report.hasFailures) { showResult(report) }
+    }
+
+    static func showProblem(_ error: any Error, askedFrom place: AskedWindow.Place) {
+        AskedWindow.answering(askedFrom: place, takesKeyboard: false) { showProblem(error) }
+    }
+
     static func showResult(_ report: DeletionReport) {
         guard !report.hasFailures else { return showProblem(report) }
         let alert = NSAlert()

@@ -89,21 +89,36 @@ struct AskedWindowTests {
         try #require(others.count > 1)
         let first = others[0]
         let second = others[1]
-        func steps(from app: NSRunningApplication?, front: NSRunningApplication?) -> [String] {
+        let old = NSObject()
+        let new = NSObject()
+        func steps(
+            from app: NSRunningApplication?,
+            front: NSRunningApplication?,
+            opened: Bool = false,
+            takesKeyboard: Bool = true
+        ) -> [String] {
             var steps: [String] = []
+            let before = Set([ObjectIdentifier(old)])
             AskedWindow.answering(
-                askedFrom: app,
+                askedFrom: AskedWindow.Place(app: app, windows: before),
+                takesKeyboard: takesKeyboard,
                 front: { front },
                 comeForward: { steps.append("forward") },
                 isActive: { true },
+                windows: { opened ? before.union([ObjectIdentifier(new)]) : before },
                 giveBack: { steps.append("back to \($0.processIdentifier)") }
             ) { steps.append("answer") }
             return steps
         }
         let back = "back to \(first.processIdentifier)"
         #expect(steps(from: first, front: first) == ["forward", "answer", back])
-        #expect(steps(from: first, front: second) == ["answer"])
-        #expect(steps(from: first, front: .current) == ["forward", "answer"])
+        #expect(
+            steps(from: first, front: second) == ["answer", "back to \(second.processIdentifier)"]
+        )
+        #expect(steps(from: first, front: first, takesKeyboard: false) == ["answer", back])
+        #expect(steps(from: first, front: .current) == ["forward", "answer", back])
+        #expect(steps(from: first, front: .current, opened: true) == ["forward", "answer"])
+        #expect(steps(from: .current, front: .current) == ["forward", "answer"])
     }
 
     @Test func thePanelComesForwardOnlyWhenSomeoneAskedForIt() throws {
