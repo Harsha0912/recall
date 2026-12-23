@@ -7,14 +7,14 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
     private let syncLock = NSLock()
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.audio-output")
     private var onChange: (@Sendable (AudioOutputEvent) -> Void)?
-    private var listBlock: AudioObjectPropertyListenerBlock?
+    private var listListener: AudioPropertyListener?
     private var objects: [AudioObjectID: Watched] = [:]
 
     private struct Watched {
         var processID: Int32
         var ancestors: [Int32]
         var bundleID: String
-        var block: AudioObjectPropertyListenerBlock?
+        var listener: AudioPropertyListener?
     }
 
     public init() {}
@@ -31,46 +31,35 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
     public func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool {
         stop()
         guard Self.isAvailable else { return false }
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        let listener = AudioPropertyListener(
+            objectID: AudioObjectID(kAudioObjectSystemObject),
+            selector: kAudioHardwarePropertyProcessObjectList,
+            queue: queue
+        ) { [weak self] in
             self?.syncList()
             self?.changed(.list)
         }
-        var list = Self.address(kAudioHardwarePropertyProcessObjectList)
-        let status = AudioObjectAddPropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &list,
-            queue,
-            block
-        )
-        guard status == noErr else { return false }
+        guard let listener else { return false }
         lock.withLock {
             self.onChange = onChange
-            listBlock = block
+            listListener = listener
         }
         syncList()
         return true
     }
 
     public func stop() {
-        let (block, watched) = lock.withLock {
+        let (listener, watched) = lock.withLock {
             defer {
                 onChange = nil
-                listBlock = nil
+                listListener = nil
                 objects = [:]
             }
-            return (listBlock, objects)
+            return (listListener, objects)
         }
-        if let block {
-            var list = Self.address(kAudioHardwarePropertyProcessObjectList)
-            AudioObjectRemovePropertyListenerBlock(
-                AudioObjectID(kAudioObjectSystemObject),
-                &list,
-                queue,
-                block
-            )
-        }
-        for (objectID, object) in watched {
-            unwatch(objectID, block: object.block)
+        listener?.remove()
+        for object in watched.values {
+            object.listener?.remove()
         }
     }
 
@@ -86,7 +75,7 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
                 ancestorProcessIDs: Array(object.ancestors.dropFirst()),
                 bundleID: object.bundleID,
                 isRunningOutput: Self.isRunningOutput(objectID) ?? true,
-                watched: object.block != nil
+                watched: object.listener != nil
             )
         }
     }
@@ -100,21 +89,23 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
         syncLock.lock()
         defer { syncLock.unlock() }
         guard let current = Self.processObjectIDs() else { return nil }
-        let (known, running) = lock.withLock { (objects, listBlock != nil) }
+        let (known, running) = lock.withLock { (objects, listListener != nil) }
         guard running else { return nil }
         let wanted = Set(current)
         for objectID in current where known[objectID] == nil {
             let processID = Self.processID(of: objectID) ?? 0
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            let listener = AudioPropertyListener(
+                objectID: objectID,
+                selector: kAudioProcessPropertyIsRunningOutput,
+                queue: queue
+            ) { [weak self] in
                 self?.changed(.output(objectID: objectID))
             }
-            var output = Self.address(kAudioProcessPropertyIsRunningOutput)
-            let status = AudioObjectAddPropertyListenerBlock(objectID, &output, queue, block)
             let object = Watched(
                 processID: processID,
                 ancestors: Self.ancestors(of: processID),
                 bundleID: Self.bundleID(of: objectID) ?? "",
-                block: status == noErr ? block : nil
+                listener: listener
             )
             lock.withLock { objects[objectID] = object }
         }
@@ -123,16 +114,10 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
             for objectID in gone.keys { objects[objectID] = nil }
             return gone
         }
-        for (objectID, object) in gone {
-            unwatch(objectID, block: object.block)
+        for object in gone.values {
+            object.listener?.remove()
         }
         return current
-    }
-
-    private func unwatch(_ objectID: AudioObjectID, block: AudioObjectPropertyListenerBlock?) {
-        guard let block else { return }
-        var output = Self.address(kAudioProcessPropertyIsRunningOutput)
-        AudioObjectRemovePropertyListenerBlock(objectID, &output, queue, block)
     }
 
     private static func address(_ selector: AudioObjectPropertySelector)
