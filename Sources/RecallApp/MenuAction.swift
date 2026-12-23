@@ -25,6 +25,7 @@ enum MenuAction: Equatable {
     case openSettings
     case settings(SettingsSection)
     case chooseUpdates
+    case explainOtherCopy
     case openDataFolder
     case openSearchPage
     case openRecentReplay

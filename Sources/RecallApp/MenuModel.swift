@@ -218,6 +218,17 @@ enum MenuModel {
                 )
             )
         }
+        if state.otherCopy != nil {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Two Copies of Recall…",
+                        action: .explainOtherCopy,
+                        isEnabled: !state.isAway && !state.isAsleep
+                    )
+                )
+            )
+        }
         entries += [
             .button(
                 MenuButton(

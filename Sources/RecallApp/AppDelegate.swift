@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         start()
         wireAppUpdater()
         followAppUpdater()
+        watchForOtherCopy()
     }
 
     private func showOnboardingIfNeeded(previous: AppStatus?) {
