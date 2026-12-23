@@ -283,17 +283,32 @@ extension MenuState {
             || control.recordsSystemAudio
                 && systemStatus.hasPrefix("needs Screen Recording permission")
         {
-            return compact ? "Screen Access Needed" : "Screen Recording Access Needed"
+            return compact ? "Screen Access Needed" : Self.screenAccessNeeded
         }
         if sourceLines.contains(where: { $0.hasPrefix("Audio: mic needs Microphone permission") }) {
-            return "Microphone Access Needed"
+            return Self.microphoneAccessNeeded
         }
         return nil
     }
 
-    var sourceFailure: Bool {
+    private static let microphoneAccessNeeded = "Microphone Access Needed"
+    private static let screenAccessNeeded = "Screen Recording Access Needed"
+
+    private var hasFailureBesidesPermission: Bool {
+        let others: [String]
+        switch permissionProblem {
+        case Self.microphoneAccessNeeded: others = ["Screen text: ", "Visual record: "]
+        case Self.screenAccessNeeded: others = ["Screen text: ", "Audio: "]
+        default: return false
+        }
+        return sourceFailure { line in others.contains(where: line.hasPrefix) }
+    }
+
+    var sourceFailure: Bool { sourceFailure { _ in true } }
+
+    private func sourceFailure(in isIncluded: (String) -> Bool) -> Bool {
         guard phase == .recording else { return false }
-        return sourceLines.contains { line in
+        return sourceLines.filter(isIncluded).contains { line in
             if line.hasPrefix("Audio: mic ") {
                 let end = line.range(of: ", system ")?.lowerBound ?? line.endIndex
                 return line.hasPrefix("Audio: mic waiting to retry")
@@ -326,7 +341,9 @@ extension MenuState {
     var menuStatus: String {
         if quitCleanupPending { return "Recording Stopped • Remote Cleanup Pending" }
         if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
-        if let problem = permissionProblem(compact: true) { return problem }
+        if let problem = permissionProblem(compact: true), !hasFailureBesidesPermission {
+            return problem
+        }
         if sourceFailure { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
@@ -381,7 +398,8 @@ extension MenuState {
         if backupRemovalPending {
             return MenuButton(title: "Deletion Incomplete…", action: .settings(.diagnostics))
         }
-        if permissionProblem != nil {
+        let hidesSoundIssue = permissionProblem == Self.microphoneAccessNeeded && audioIssue != nil
+        if permissionProblem != nil, !hasFailureBesidesPermission, !hidesSoundIssue {
             return MenuButton(title: "Review Permissions…", action: .settings(.permissions))
         }
         if audioIssue != nil {
