@@ -11,6 +11,7 @@ swiftc -swift-version 5 -O Tests/KnownHistory/Stage.swift -o "$d/Stage" 2> "$d/s
 b="$d/work.app/Contents"; mkdir -p "$b/MacOS"; cp "$d/Stage" "$b/MacOS/Stage"; plist invalid.stage.work Stage "<key>StageFile</key><string>$d/work.mode</string>" > "$b/Info.plist"; echo busy > "$d/work.mode"
 export RECALL_DATA_DIR="$d/data" RECALL_KEYCHAIN_SERVICE=invalid.recall.known-history RECALL_MODELS_DIR="$d/models" RECALL_TEST_HOOKS=1 KNOWN_HISTORY="$d"
 echo '{"skipped":["accessibility","screenRecording","microphone"]}' > "$d/data/onboarding.json"
+echo '{"paused":false,"callMode":false,"visualRecordEnabled":true}' > "$d/data/control.json"
 config() { printf '{"visualRecord":{"retentionDays":%s},"audio":{"retentionDays":%s},"storage":{"textRetentionDays":%s,"budgetGB":%s,"deleteOldTextWhenFull":%s}}' "$1" "$2" "$3" "$4" "$5" > "$d/data/config.json"; }
 turn() {
   echo "TURN $1" >> "$d/app.out"; open "$d/work.app"
