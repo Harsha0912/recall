@@ -190,7 +190,7 @@ struct MomentTimeline: View {
                     ContentUnavailableView {
                         Label("Frame not shown", systemImage: "exclamationmark.triangle")
                     } description: {
-                        Text(player.frameMessage ?? "This frame is no longer available.")
+                        Text(player.frameMessage ?? "Recall couldn’t load this frame.")
                     } actions: {
                         Button("Try Again") { player.retryFrame() }
                             .accessibilityIdentifier("recall.search.timeline.frame.retry")
@@ -424,7 +424,7 @@ struct MomentTimeline: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if player.silent.contains(line.source) {
                 Label(
-                    "Audio is no longer available. Your transcript is still here.",
+                    OpeningProblem.audio,
                     systemImage: "speaker.slash"
                 )
                 .font(.caption)

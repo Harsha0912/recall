@@ -66,7 +66,7 @@ struct MomentTimelineTracks: View {
         }
         parts += speaking.map {
             silent.contains($0.source)
-                ? "\($0.source.track.name) audio unavailable" : $0.source.track.name
+                ? "\($0.source.track.name) audio can’t be played" : $0.source.track.name
         }
         if evidence.frame(at: place) == nil { parts.append("no saved frame") }
         return parts.joined(separator: ", ")

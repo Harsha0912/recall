@@ -95,7 +95,7 @@ struct MomentDetailSnapshot: Sendable {
         if !frames.isEmpty, try database.moments.rowID(for: moment.id) != rowID {
             throw CocoaError(.fileNoSuchFile)
         }
-        guard TimelineEvidence.isSaved(.screen(moment), database: database) else {
+        guard try TimelineEvidence.checkSaved(.screen(moment), database: database) else {
             throw CocoaError(.fileNoSuchFile)
         }
         return MomentDetailTimeline.frames(frames, near: moment.timestamp)

@@ -84,7 +84,7 @@ extension AppDelegate {
             context: context,
             search: search,
             offloaded: OffloadedMedia(mediaFolder: media) { [weak self] file in
-                guard let self else { throw CocoaError(.fileNoSuchFile) }
+                guard let self else { throw CocoaError(.fileReadNoSuchFile) }
                 try await fetchFromGoogleDrive(file, media: media)
             }
         )

@@ -41,7 +41,7 @@ func spokenDetailHidesItsPictureWhenALaterCheckFails() async throws {
     #expect(model.screenFrame == nil && model.screen == nil)
     #expect(model.screenAccessibilityLabel == nil)
     #expect(!model.waitingForFrames && !model.frameLoading)
-    #expect(model.previewMessage == "The screen for this speech is no longer available.")
+    #expect(model.previewMessage == "Recall couldn’t load the screen for this speech.")
 }
 
 @MainActor @Test(.timeLimit(.minutes(10)))

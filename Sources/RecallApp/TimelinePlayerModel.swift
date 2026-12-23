@@ -156,7 +156,7 @@ final class TimelinePlayerModel {
     var notice: String? {
         guard !loading else { return nil }
         if let message { return message }
-        return canShow ? nil : "This timeline is no longer available."
+        return canShow ? nil : OpeningProblem.noTimeline
     }
 
     var place: TimelinePlace? { evidence?.selection.place(at: offset) }
@@ -607,7 +607,7 @@ final class TimelinePlayerModel {
     private func fail() {
         stop()
         loading = false
-        message = "This timeline is no longer available."
+        message = OpeningProblem.timeline
     }
 
     private func quiet() {
@@ -975,7 +975,7 @@ final class TimelinePlayerModel {
                 self.localPicture = nil
                 self.localStatus = nil
                 self.image = nil
-                self.frameMessage = "This frame is no longer available."
+                self.frameMessage = OpeningProblem.localScreen
             }
         }
     }
@@ -1063,7 +1063,7 @@ final class TimelinePlayerModel {
             guard !Task.isCancelled, token == imageID, allowed() else { return }
             held = nil
             frameLoading = false
-            frameMessage = "This frame is no longer available."
+            frameMessage = OpeningProblem.frame.message(after: error)
         }
     }
 

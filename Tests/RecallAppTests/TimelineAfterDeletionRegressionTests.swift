@@ -61,5 +61,5 @@ import Testing
 
     #expect(player.evidence == nil)
     #expect(!player.canShow)
-    #expect(player.notice == "This timeline is no longer available.")
+    #expect(player.notice == "Recall couldn’t load this timeline. Open it again.")
 }
