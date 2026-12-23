@@ -21,6 +21,8 @@ Recall records four things while it is not paused:
 - **System audio** is off by default. Manual Call Mode can capture sound from several apps. Optional [meeting notes](#meeting-notes) can add sound from one supported app during a detected call. The microphone and system streams are saved separately.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or turn off **Settings… > Recording > Save Screen Video**.
 
+**Firefox isn't supported yet.** It doesn't share its pages with Recall, so their text and video are left out. A visible Firefox window can also keep system sound out of recordings. This isn't a problem with your settings. Safari and Chrome work.
+
 Audio becomes text with speaker labels, on the Mac. Screen text and transcripts are indexed for search by meaning too.
 
 What Recall never records:
