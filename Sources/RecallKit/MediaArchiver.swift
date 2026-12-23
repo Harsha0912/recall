@@ -143,8 +143,12 @@ public struct MediaArchiver: Sendable {
         return try await removeCopies(of: pending, in: stored)
     }
 
+    static func isArchived(_ driveFile: String) -> Bool {
+        driveFile.hasPrefix(MediaFolder.folderName + "/")
+    }
+
     package func deleteEveryCopy(ifAnyBelongsTo database: RecallDatabase) async throws -> Int {
-        let copies = try await drive.list()
+        let copies = try await drive.list().filter { Self.isArchived($0.name) }
         let own = try ownNames(database)
         guard copies.contains(where: { own.contains($0.name) }) else { return 0 }
         let ownLast =
@@ -236,8 +240,13 @@ public struct MediaArchiver: Sendable {
                 continue
             }
             do {
-                let copy = try await drive.upload(try mediaFolder.url(for: file), name: file)
+                let url = try mediaFolder.url(for: file)
+                let stamp = try SavedChecksum.stamp(of: url)
+                let copy = try await drive.upload(url, name: file)
                 _ = try DriveFile.onlyCopy(of: file, in: [copy])
+                if let md5 = copy.md5Checksum {
+                    SavedChecksum.save(md5, for: url, stampedBefore: stamp)
+                }
                 report.uploaded.append(file)
             } catch let error as DriveError where error == .signedOut || error == .driveFull {
                 report.errors.append("\(error)")

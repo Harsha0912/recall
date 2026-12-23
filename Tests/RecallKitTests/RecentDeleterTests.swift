@@ -378,11 +378,24 @@ func aPlaybackCopyThatCannotBeRemovedIsReported() throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
     _ = try database.backupLine()
-    let report = try RecentDeleter(
+    let deleter = RecentDeleter(
         database: database,
         mediaFolder: MediaFolder(dataDirectory: folder)
-    ).deleteLast(minutes: 5)
-    #expect(report.summary.contains("Removal from your full backup is pending."))
+    )
+    let pending = "Removal from your full backup is pending."
+    let state = folder.appendingPathComponent("full-backup.json")
+    #expect(try !deleter.deleteLast(minutes: 5).summary.contains(pending))
+    try Data(
+        """
+        {"id":"\(UUID().uuidString)","account":"a","lockedKeys":"","turnedOnAt":0,
+        "driveIsNearlyFull":false,"isTurningOff":false}
+        """.utf8
+    ).write(to: state)
+    #expect(try deleter.deleteLast(minutes: 5).summary.contains(pending))
+    try Data("{".utf8).write(to: state)
+    let unreadable = try deleter.deleteLast(minutes: 5).summary
+    #expect(unreadable.contains("may still be in your backup on Google Drive"))
+    #expect(!unreadable.contains(pending))
 
     database.database.hasDamagedBackupTables = true
     let damaged = try RecentDeleter(

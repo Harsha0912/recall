@@ -15,7 +15,7 @@ The same question also comes up when nothing is left:
 - a person removed this backup from another Mac that was restored from it
 - a crash came after a whole backup was removed and before the tables were
 
-Recall writes down when it is about to send a manifest. Without one, an upload can never be restored. So an upload that never got that far raises no question if other files of this history can be seen in the store, and the next backup forgets it. Encrypted parts of an upload that stopped early can stay on a disk that was swapped for another one since. They can never be restored.
+Recall writes down when it is about to send a manifest. Recall never restores an upload without one. So an upload that never got that far raises no question if other files of this history can be seen in the store, and the next backup forgets it. Encrypted parts of an upload that stopped early can stay on a disk that was swapped for another one since. Recall never restores them either.
 
 Turning it off anyway also drops deletions that were never sent. If the missing copy comes back and someone restores it, what was deleted since can return. A backup that Recall has already forgotten, as described in the note on deletions, does not raise the question.
 

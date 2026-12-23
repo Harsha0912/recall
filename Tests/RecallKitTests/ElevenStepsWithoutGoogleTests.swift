@@ -1,0 +1,308 @@
+import Foundation
+import RecallCore
+import RecallTestSupport
+import Testing
+
+@testable import RecallDrive
+@testable import RecallKit
+@testable import RecallStorage
+
+private let now = DeleteRig.now
+private let deletedPage = "golf"
+private let keptPages = ["delta", "echo", "foxtrot"]
+private let hoursAgo = ["delta": 27.0, "echo": 6.0, "foxtrot": 3.0, deletedPage: 0.2]
+
+private final class StepKeys: KeyStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private let store = InMemoryKeyStore()
+
+    func readKey(named name: KeyName) throws -> Data? {
+        try lock.withLock { try store.readKey(named: name) }
+    }
+
+    func addKey(_ key: Data, named name: KeyName) throws -> Bool {
+        try lock.withLock { try store.addKey(key, named: name) }
+    }
+}
+
+private final class StepCopy: @unchecked Sendable {
+    let folder: URL
+    let keys = StepKeys()
+    let drive: FakeGoogleDrive
+    private(set) var opened: RecallDatabase?
+
+    init(_ drive: FakeGoogleDrive) {
+        self.drive = drive
+        folder = temporaryFolder("recall-eleven-steps")
+    }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    var database: RecallDatabase { get throws { try #require(opened) } }
+    var recordings: MediaFolder { MediaFolder(dataDirectory: folder) }
+
+    func quit() { opened = nil }
+
+    func reopen() throws {
+        opened = try #require(try RecallDatabase.openExisting(in: folder, keyStore: keys))
+    }
+
+    func makeHistory() throws {
+        opened = try RecallDatabase.open(in: folder, keyStore: keys)
+        for (name, hours) in hoursAgo {
+            try addPage(name, at: now.addingTimeInterval(-hours * 3_600))
+        }
+    }
+
+    @discardableResult
+    func addPage(_ name: String, at time: Date, bytes: Int = 4_096) throws -> String {
+        try database.moments.insert(
+            Moment(
+                timestamp: time,
+                appName: "Drive test",
+                bundleID: "test.drive",
+                windowTitle: "Made-up \(name)",
+                text: "drivetest \(name)",
+                source: .accessibility
+            )
+        )
+        let file = try EncryptedFileStore.open(in: folder, keyStore: keys).write(
+            Data(repeating: 7, count: bytes),
+            kind: .video,
+            startedAt: time,
+            fileExtension: "mp4"
+        )
+        _ = try database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: file,
+                startedAt: time,
+                endedAt: time.addingTimeInterval(5),
+                bytes: bytes,
+                width: 2,
+                height: 2
+            ),
+            frames: [
+                PendingFrame(capturedAt: time.addingTimeInterval(1), offsetMilliseconds: 1_000)
+            ],
+            showing: []
+        )
+        return file
+    }
+
+    func has(_ name: String) throws -> Bool {
+        try database.moments.search("drivetest \(name)", limit: 20)
+            .contains { $0.moment.windowTitle == "Made-up \(name)" }
+    }
+
+    func recording(of name: String) throws -> String {
+        let time = now.addingTimeInterval(-(try #require(hoursAgo[name])) * 3_600)
+        let found = try database.video.segments(
+            from: time.addingTimeInterval(-1),
+            to: time.addingTimeInterval(1)
+        )
+        try #require(found.count == 1)
+        return found[0].file
+    }
+
+    func isHere(_ file: String) throws -> Bool {
+        FileManager.default.fileExists(atPath: try recordings.url(for: file).path)
+    }
+
+    func play(_ name: String) async throws {
+        let file = try recording(of: name)
+        _ = try await #require(try backup().player()).restore(file)
+        let store = try EncryptedFileStore.open(in: folder, keyStore: keys)
+        #expect(try store.read(file) == Data(repeating: 7, count: 4_096), "\(name)")
+    }
+
+    func backup() throws -> FullBackup {
+        let drive = drive
+        var backup = FullBackup(
+            database: try database,
+            dataDirectory: folder,
+            keys: try RecoveryKeys(from: keys),
+            connect: { drive.client }
+        )
+        backup.sleep = { _ in }
+        return backup
+    }
+
+    func copyRecordings() async throws {
+        let report = try await backup().copyRecordings(finishedBefore: now)
+        #expect(report.problem == nil)
+    }
+
+    func backUpEverything(with code: RecoveryCode) async throws {
+        try await backup().turnOn(code: code, now: now)
+        _ = try await backup().run(now: now)
+        try await copyRecordings()
+        let state = try #require(try FullBackupState.load(in: folder))
+        #expect(state.completeThrough(now: now) == now)
+    }
+
+    func deleteTheLastHour() throws {
+        let report = try RecentDeleter(database: try database, mediaFolder: recordings)
+            .deleteLast(minutes: 60, now: now)
+        #expect(report.records.moments == 1)
+        #expect(report.records.backupRemovalPending)
+        #expect(try !has(deletedPage))
+    }
+
+    func sendTheDelete() async throws {
+        try await backup().sendDeletions()
+        try await copyRecordings()
+    }
+
+    func restore(with code: RecoveryCode) async throws {
+        let drive = drive
+        var restore = FullRestore(
+            dataDirectory: folder,
+            keyStore: keys,
+            connect: { drive.client }
+        )
+        restore.sleep = { _ in }
+        _ = try await restore.run(code: code)
+        try reopen()
+    }
+
+    func removeTheOlderBackup() async throws {
+        do {
+            try await backup().removeOldMacsBackup()
+        } catch FullBackupError.oldMacHoldsMore(let extras) {
+            Issue.record("Recall asked about \(extras), which the real test didn't")
+        }
+    }
+}
+
+@Suite struct ElevenStepsWithoutGoogleTests {
+    private let drive = FakeGoogleDrive()
+    private let code = RecoveryCode()
+
+    private func copyWithABackup() async throws -> StepCopy {
+        let first = StepCopy(drive)
+        try first.makeHistory()
+        try #require(drive.names().isEmpty)
+        try await first.backUpEverything(with: code)
+        return first
+    }
+
+    private func restored() async throws -> StepCopy {
+        let new = StepCopy(drive)
+        try await new.restore(with: code)
+        return new
+    }
+
+    private func expectTheDeleteToHold(in new: StepCopy) throws {
+        #expect(try !new.has(deletedPage))
+        for name in keptPages { #expect(try new.has(name), "\(name)") }
+    }
+
+    @Test func allElevenSteps() async throws {
+        let first = try await copyWithABackup()
+        let golf = try first.recording(of: deletedPage)
+        #expect(drive.names().contains { $0.hasSuffix(golf) })
+
+        try first.deleteTheLastHour()
+        try await first.sendTheDelete()
+        #expect(!drive.names().contains { $0.hasSuffix(golf) })
+        first.quit()
+
+        let empty = StepCopy(drive)
+        await #expect(throws: RecoveryKeysError.wrongCode) {
+            try await empty.restore(with: RecoveryCode())
+        }
+        #expect(try empty.keys.readKey(named: .database) == nil)
+        #expect(try empty.keys.readKey(named: .media) == nil)
+        try await empty.restore(with: code)
+
+        let older = Set(drive.files().map(\.id))
+        try await empty.backUpEverything(with: code)
+        #expect(older.isSubset(of: drive.files().map(\.id)))
+
+        try expectTheDeleteToHold(in: empty)
+        #expect(try !empty.isHere(empty.recording(of: "delta")))
+        try await empty.play("delta")
+
+        let newer = drive.files().filter { !older.contains($0.id) }
+        #expect(newer.compactMap { RecordingName($0.name) }.count == keptPages.count)
+        try await empty.removeTheOlderBackup()
+        let left = drive.files()
+        #expect(left.map(\.id) == newer.map(\.id))
+        #expect(left.map(\.data) == newer.map(\.data))
+
+        for name in ["echo", "foxtrot"] {
+            #expect(try !empty.isHere(empty.recording(of: name)), "\(name)")
+            try await empty.play(name)
+        }
+
+        _ = try await empty.backup().turnOff()
+        #expect(drive.names().isEmpty)
+        try expectTheDeleteToHold(in: empty)
+        try first.reopen()
+        try expectTheDeleteToHold(in: first)
+    }
+
+    @Test func aDeleteIsSentAfterRecallQuitTooEarly() async throws {
+        let first = try await copyWithABackup()
+        try first.deleteTheLastHour()
+        first.quit()
+        #expect(try await restored().has(deletedPage))
+
+        try first.reopen()
+        #expect(try first.database.hasDeletionsWaitingForBackup())
+        try await first.sendTheDelete()
+        try expectTheDeleteToHold(in: try await restored())
+    }
+
+    @Test func aDeleteMadeOfflineIsSentOnceDriveIsBack() async throws {
+        let first = try await copyWithABackup()
+        drive.onRequest { _, _ in .offline }
+        try first.deleteTheLastHour()
+        await #expect(throws: (any Error).self) { try await first.backup().sendDeletions() }
+        #expect(try FullBackupState.load(in: first.folder)?.deletionProblem != nil)
+        #expect(try first.database.hasDeletionsWaitingForBackup())
+
+        drive.onRequest { _, _ in nil }
+        try await first.sendTheDelete()
+        #expect(try FullBackupState.load(in: first.folder)?.deletionProblem == nil)
+        try expectTheDeleteToHold(in: try await restored())
+    }
+
+    @Test(arguments: [false, true])
+    func aCleanupForSpaceKeepsWhatIsOnlyInTheBackup(hasOwnBackup: Bool) async throws {
+        let first = try await copyWithABackup()
+        first.quit()
+        let new = try await restored()
+        if hasOwnBackup { try await new.backUpEverything(with: code) }
+        let hotel = try new.addPage("hotel", at: now.addingTimeInterval(-60), bytes: 3_000_000)
+        let onlyOnDrive = try keptPages.map(new.recording)
+        for file in onlyOnDrive { #expect(try !new.isHere(file)) }
+
+        let later = now.addingTimeInterval(2 * 24 * 3_600)
+        let sizes = try StorageUsage.measure(
+            dataDirectory: new.folder,
+            database: new.database,
+            now: later,
+            growth: false
+        ).sizes
+        let limit = RetentionPolicy(
+            videoDays: 3_650,
+            audioDays: 3_650,
+            textDays: 3_650,
+            budgetBytes: sizes.total - sizes.backups - 1_000_000,
+            deletesOldTextWhenFull: false
+        )
+        let report = try RetentionJob(
+            database: new.database,
+            mediaFolder: new.recordings,
+            policy: limit
+        )
+        .run(now: later)
+        #expect(report.budget?.videoSegments.map(\.file) == [hotel])
+
+        let files = try new.database.mediaFilePaths()
+        for file in onlyOnDrive { #expect(files.contains(file), "\(file)") }
+        for name in keptPages { try await new.play(name) }
+    }
+}

@@ -243,7 +243,7 @@ func whatARetryDeletedStaysGoneAfterARestore(backedUpLater: Bool) async throws {
     let report = try rig.retry(period(), after: 600)
 
     #expect(report.records.moments == 3)
-    #expect(report.records.backupRemovalPending)
+    #expect(try rig.database.hasDeletionsWaitingForBackup())
     #expect(try rig.texts() == ["walnut recipe", "copper kettle"])
     let (result, new) = try await rig.restored()
     #expect(result.deletionsReplayed == 1)
