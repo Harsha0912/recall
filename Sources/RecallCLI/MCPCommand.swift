@@ -26,7 +26,7 @@ struct MCPCommand: AsyncParsableCommand {
             FileHandle.standardError.write(Data("recall mcp: \(error)\n".utf8))
             throw ExitCode.failure
         }
-        let state = queries == nil ? MissingDatabase.line(in: data.directory) : "ready"
+        let state = queries == nil ? MissingHistory.line(in: data.directory) : "ready"
         FileHandle.standardError.write(Data("recall mcp: \(state) \(data.directory.path)\n".utf8))
         let activity = MCPActivity(
             dataDirectory: data.directory,

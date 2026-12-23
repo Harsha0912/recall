@@ -59,7 +59,7 @@ struct FeedbackPreviewCommand: ParsableCommand {
         guard
             let database = try RecallDatabase.openExisting(in: directory)?.hiding(ShareFilter())
         else {
-            let line = MissingDatabase.line(in: directory) + " No preview made.\n"
+            let line = MissingHistory.line(in: directory) + " No preview made.\n"
             FileHandle.standardError.write(Data(line.utf8))
             throw ExitCode.failure
         }

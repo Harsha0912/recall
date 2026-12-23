@@ -23,7 +23,7 @@ struct ContextCommand: ParsableCommand {
     func run() throws {
         let minutes = try minutes()
         guard let queries = try ServerSetup.recordedQueries(dataDirectory: data.directory) else {
-            print(MissingDatabase.line(in: data.directory))
+            print(MissingHistory.line(in: data.directory))
             return
         }
         print(try OutgoingText.shown(queries.currentContext(minutes: minutes)))

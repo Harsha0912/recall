@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-final class BackupStaging: @unchecked Sendable {
-    static let folderName = "backup-staging"
+package final class BackupStaging: @unchecked Sendable {
+    package static let folderName = "backup-staging"
     private static let lockName = "recall-backup.lock"
 
     let folder: URL
