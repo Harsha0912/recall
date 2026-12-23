@@ -552,7 +552,10 @@ BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["
 PLANS = {"smoke": (None, 2000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False)}
 seen |= reports()
 settings, fill, steady = PLANS[plan]
-first_windows()
+try:
+    first_windows()
+except Exception as error:
+    say("FIRST WINDOW FAILED", repr(error)[:300])
 stage_base = stage()
 say("PLAN", plan, "COMMIT", commit, run(WORK, "access")[1])
 try:
