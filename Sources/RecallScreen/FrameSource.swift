@@ -74,6 +74,11 @@ public struct FilterInEffect: Equatable, Sendable {
         ownWindowIDs = Set(plan.ownWindows.keys)
     }
 
+    init(onlyOwnWindow windowID: UInt32) {
+        self.init(includedProcessIDs: [], exceptedWindowIDs: [])
+        ownWindowIDs = [windowID]
+    }
+
     public func hides(windowID: UInt32, processID: Int32) -> Bool {
         if ownWindowIDs.contains(windowID) { return false }
         return !includedProcessIDs.contains(processID) || exceptedWindowIDs.contains(windowID)
