@@ -29,6 +29,13 @@ private final class OpenMessage {
 }
 
 @MainActor
+private func turnRunLoop(times: Int) {
+    for _ in 0..<times {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+}
+
+@MainActor
 @Suite(.serialized)
 struct OpenMessageTests {
     private let period = DeletionPeriod(minutes: 15)
@@ -73,9 +80,7 @@ struct OpenMessageTests {
     @Test func aMessageOpenedInsideATaskWouldHoldWorkUp() async {
         var ran = false
         Task { @MainActor in ran = true }
-        for _ in 0..<5 {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
+        turnRunLoop(times: 5)
         #expect(!ran)
     }
 }

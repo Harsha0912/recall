@@ -88,7 +88,7 @@ struct TrialUpdateSession: Sendable {
 extension AppDelegate {
     func updateWorkIdle() -> Bool {
         context != nil && !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
-            && googleSignIn == nil && !isFreePageScrubDue
+            && googleSignIn == nil && !isFreePageScrubDue && NSApp.modalWindow == nil
     }
 
     func followUpdateStop(_ state: RecordingState) {
