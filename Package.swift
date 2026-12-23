@@ -128,6 +128,13 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "BigHistory",
+            dependencies: ["RecallStorage", "RecallCore"],
+            path: "Tests/Big",
+            exclude: ["eyes.swift", "marks.swift", "big.py", "big.sh", "opening.py", "opening.sh"],
+            swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals")]
+        ),
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
