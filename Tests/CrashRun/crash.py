@@ -41,9 +41,9 @@ def reports():
     return {path for folder in REPORTS if folder.is_dir() for path in folder.iterdir() if path.suffix in (".ips", ".hang", ".spin", ".diag", ".crash")}
 
 
-def read_reports():
+def read_reports(final=False):
     for path in sorted(reports() - seen):
-        if path.name.startswith("."):
+        if path.name.startswith(".") and not final:
             continue
         seen.add(path)
         ours = "recall" in path.name.lower() or path.name.lower().startswith("perf")
@@ -53,7 +53,10 @@ def read_reports():
         if path.suffix == ".diag":
             counts["macOS note about heavy use"] += 1
             wanted = ("Event:", "Action taken:", "Writes:", "Writes limit:", "CPU:", "CPU limit:", "Wakeups:", "Wakeups limit:", "Duration:")
-            lines = path.read_text(errors="replace").splitlines()[:60]
+            try:
+                lines = path.read_text(errors="replace").splitlines()[:60]
+            except OSError as error:
+                lines = [f"Event: unreadable {error}"]
             say("  HEAVY USE", " | ".join(" ".join(line.split()) for line in lines if line.startswith(wanted))[:500])
             continue
         try:
@@ -723,7 +726,7 @@ try:
     session(plan, settings, fill, steady, minutes)
 finally:
     time.sleep(8)
-    read_reports()
+    read_reports(final=True)
     read_hangs(final=True)
     for child in children:
         if child.poll() is None:
