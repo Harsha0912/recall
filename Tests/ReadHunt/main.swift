@@ -144,6 +144,10 @@ func askBrowser(_ name: String, _ way: String) throws {
         let result = AXUIElementCopyAttributeValue(node, attribute as CFString, &value)
         return result == .success ? value : nil
     }
+    if way == "role" {
+        let role = ask(element, kAXRoleAttribute) as? String ?? "none"
+        return say("\(name): asked \(front) for its role, answer \(role)")
+    }
     if way == "manual" || way == "enhanced" || way == "off" {
         let attribute = way == "manual" ? "AXManualAccessibility" : "AXEnhancedUserInterface"
         let on: CFBoolean = way == "off" ? kCFBooleanFalse : kCFBooleanTrue

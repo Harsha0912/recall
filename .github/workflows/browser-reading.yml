@@ -14,7 +14,7 @@ permissions:
 jobs:
   try:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,7 +33,7 @@ jobs:
         run: swift build --disable-keychain --product ReadHunt
 
       - name: Try
-        timeout-minutes: 15
+        timeout-minutes: 18
         run: scripts/try-browser-reading.sh "$PWD/.build/debug/ReadHunt" "$PWD/results"
 
       - uses: actions/upload-artifact@v7

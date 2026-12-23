@@ -77,6 +77,10 @@ go "$two"; w "second page" recall; w "second page" raw
 sleep 100; w "after three minutes" recall
 shot first
 end; begin "$one"; w "after a restart" recall; w "after a restart" raw
+end; begin "$one"; w "role question" role; w "role question, at once" recall
+sleep 3; w "role question, 3 s" recall; sleep 7; w "role question, 10 s" recall; w "role question" raw
+go "$two"; w "role question, second page" recall; sleep 60; w "role question, a minute later" recall
+shot role
 end; begin "$one"; w "screen reader request" enhanced; w "screen reader request, at once" recall
 sleep 3; w "screen reader request, 3 s" recall; sleep 7; w "screen reader request, 10 s" recall; w "screen reader request" raw
 go "$two"; w "screen reader request, second page" recall
@@ -85,8 +89,10 @@ shot second
 end; begin --private-window "$one"; w "third window, nobody asked" raw; w "third window" recall
 w "third window" enhanced; sleep 5; w "third window, after the request" recall; w "third window, after the request" raw
 shot third
+end; begin --private-window "$one"; w "fourth window" role; sleep 5; w "fourth window, after the role question" recall; w "fourth window, after the role question" raw
+go "$two"; w "fourth window, second page" recall
 end; kill $web
 echo "CHECK_EXIT=$rc" >> "$results"
-( cd "$p" && tar -czf results.tgz results.txt first.png second.png third.png 2>/dev/null )
+( cd "$p" && tar -czf results.tgz results.txt $(ls | grep 'png$') 2>/dev/null )
 /usr/bin/openssl smime -encrypt -binary -aes256 -outform DER -in "$p/results.tgz" -out "$out/results.der" "$p/cert.pem" || exit 33
 echo "CHECK_EXIT=$rc"
