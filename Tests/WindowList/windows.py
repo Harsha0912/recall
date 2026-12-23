@@ -89,6 +89,7 @@ def start(browser, binary):
     time.sleep(7)
     pid = find_safari() if browser == "safari" else processes[-1].pid
     (work / "pids").write_text(str(pid))
+    print("PROCESS", browser, pid, flush=True)
     return pid
 
 

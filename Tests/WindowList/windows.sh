@@ -15,6 +15,7 @@ for name in firefox chrome edge; do
 done
 /usr/bin/python3 -B "$here/windows.py" "$work" "${parts[@]}"
 code=$?
-gzip -k "$work/watch.jsonl" 2>/dev/null
+/usr/bin/python3 -B "$here/states.py" "$work/watch.jsonl"
+echo "SCRIPT ENDED $code"
 exit "$code"
 }
