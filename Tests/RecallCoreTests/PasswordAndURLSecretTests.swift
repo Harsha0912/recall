@@ -256,3 +256,25 @@ func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
 func masksAPasswordThatStartsInsideAnEarlierPassword(line: String) {
     #expect(!redactor.redact(line).contains("3cretValue"))
 }
+
+@Test(arguments: [63, 64, 65, 257, 4097])
+func masksTheWholeUnquotedPassword(length: Int) {
+    let value = String(repeating: "x", count: length - 1) + "Z"
+    let result = redactor.redactCollectingSecrets("password=\(value), next")
+    #expect(result.text == "password=[REDACTED:password], next")
+    #expect(result.secrets.map(\.text) == [value])
+    #expect(redactor.redact(value, carrying: result.secrets) == "[REDACTED:password]")
+}
+
+@Test(arguments: [", next", "; next", "\r\nnext", "\nnext", ",", ";"])
+func keepsSeparatorsAfterLongPasswords(separator: String) {
+    let value = String(repeating: "東京,α;β ", count: 12) + "end"
+    let input = "DB_PASS：\(value)\(separator)"
+    #expect(redactor.redact(input) == "DB_PASS：[REDACTED:password]\(separator)")
+}
+
+@Test func masksLongPasswordsWithManyInternalSeparators() {
+    let value = String(repeating: "x,", count: 65_536) + "end"
+    let rule = Redactor(rules: [.passwordAssignment])
+    #expect(rule.redact("pwd=\(value); next") == "pwd=[REDACTED:password]; next")
+}
