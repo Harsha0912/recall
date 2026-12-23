@@ -1,6 +1,6 @@
 # Recall
 
-Recall is a free, open-source menu bar app for Apple Silicon Macs. Search your screen history and transcripts, then replay the moment you remember. Recording and search run on your Mac. You can choose to archive encrypted media to Google Drive or connect an AI app. An AI app can send the results it retrieves to its provider.
+Recall is a free, open-source menu bar app for Apple Silicon Macs. Search your screen history and transcripts, then replay the moment you remember. Recording and search run on your Mac. You can choose to keep encrypted media or a full encrypted backup in your own Google Drive, or connect an AI app. An AI app can send the results it retrieves to its provider.
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
 
@@ -147,7 +147,35 @@ RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 
 The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. A shipping build leaves the client out unless `scripts/release-values.sh` says Google Drive is on. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
-In a build with a client, choose **Settings… > Storage > Keep old video and audio on Google Drive**. Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. The archive uploads no text, database or search index. Turning it off asks whether to keep the copies on Drive or delete them.
+In a build with a client, Settings offers [Back Up Everything](#back-up-everything-and-restore-it-on-a-new-mac-optional). An older setting, **Keep old video and audio on Google Drive**, isn't offered any more. If it's already on, it keeps working and stays in **Settings… > Storage** until you turn it off. While it's on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. The archive uploads no text, database or search index. Turning it off asks whether to keep the copies on Drive or delete them. Deleting removes all of Recall's video and audio in that Google account, also from another Mac, but leaves full backups.
+
+### Back up everything and restore it on a new Mac (optional)
+
+This is experimental. Keep your old Mac until you've checked the new one.
+
+It is off until you set it up, and nothing is sent before that. It needs the same kind of build as the setting above.
+
+1. In **Settings… > Storage**, choose **Connect Google Drive**. Google's page opens in your browser. Allow access there.
+2. Save the recovery code that Recall shows, then type its last 4 characters. The first backup starts by itself. If you stop before that, nothing is sent and Recall signs out of Google again. If it quits there, it signs out the next time it opens your history. The sign-in stays if something else needs it, such as an older backup that your recordings play from, or if Recall can't tell or can't remove it.
+
+Recall then sends an encrypted copy of your screen text, transcripts, database and some settings, and all finished video and audio, to a hidden Recall folder in your Google Drive. Google can't read what's in the files, but it does see their number, sizes and dates, which are video or audio, and when something is deleted. The settings are the ones in `config.json`, such as storage limits, shortcuts and excluded apps. Others, such as recording Recall's own windows and remote access, stay on this Mac. Search indexes are part of the database, so they go too. Browser video that Recall saved without an address stays on this Mac.
+
+It only copies. This backup removes nothing from this Mac, and Recall's storage limits work as they do without it. What is deleted here, by you or by a limit, is deleted from Google Drive too.
+
+Text and the database go together about once a day while the app runs, and again after you delete something or change a setting. If a backup keeps failing, Recall waits longer between tries, up to a day. Video and audio go separately in the background, and a long history can take hours. Settings shows how many recordings aren't on Google Drive yet. If the backup has stopped, the first line there says why and when the last complete backup was. Before you erase your old Mac, look in Settings whether sound clips still wait for their words. A restore won't add those words, and pausing deletes the clips from the last minute, so wait for them first. Then pause recording and choose **Back Up Now**. Wait until the last complete backup in Settings is from after you paused. That can take 20 minutes or more. Browser video that Recall saved without an address isn't in the backup and will be lost. A backup only counts as complete once your text, the database and all video and audio up to that time are on Google Drive.
+
+- **Recovery code.** Recall shows it once and asks for its last 4 characters before anything is sent, so check that you saved all of it. It keeps no copy. Don't save the code in Notes or a document on this Mac, because Recall may record it there. Without the code, nobody can open the backup, including you. Anyone with the code and your Google account can.
+- **Safety copy.** Before the first backup, Recall keeps a copy of your database on this Mac for 7 days. If it can't make one, the backup doesn't start.
+- **Deleting.** What you delete here is also removed from what a restore brings back. Recall usually sends each delete within a couple of minutes while it can reach Google Drive. If it can't, for example offline or signed out of Google, and you lose the Mac before it can again, restoring can bring back what you deleted.
+- **Space.** The last backup stays until the new one is checked, so Drive needs room for two. Recall warns you when Drive is almost full or when no backup has finished for 3 days. It also warns when video and audio are more than 3 days behind.
+- **Turning it off** removes this Mac's backup from Google Drive, with its video and audio. Everything stored on this Mac stays, but recordings that are only on Google Drive can't be played after that. Recall counts those and asks first. If you restored this history onto another Mac that hasn't finished copying its recordings, that Mac loses them too. Backups of other Macs stay.
+- **Clipboard.** If you copy the code, Recall clears it after 90 seconds or when it quits, unless you copied something else since.
+
+**To restore on a new Mac,** open Recall and choose **Restore from Google Drive…** in the setup window before you start recording. Use the same Google account and type your recovery code. Recall then says how many recordings won't play, because the backup has no usable copy of them. A storage limit may have removed them, or they may still be in the older Google Drive archive. The others play from Google Drive. Up to 5 minutes of video before the backup can be missing, and sound clips that had no words yet don't get them any more. Only deletes that reached Google Drive are applied. Your settings come from the backup too, so check **Never Recorded** and **Hidden from AI** in Settings before you record. What you excluded on the new Mac earlier, or on the old Mac after that backup, may not be there. Browser video that Recall saved without an address was never uploaded, so it isn't included. The new Mac isn't backed up until you choose **Back Up This Mac**. If you turn the backup on later in Settings instead, you get a new code to save.
+
+Keep the old Mac and its backup until **Settings… > Storage** says this Mac has its own complete backup. Until then, some recordings may be only in the old Mac's backup. After that, **Remove the Older Backup…** appears there. If that backup may hold something this Mac doesn't have, Recall asks again first. If you don't back up the new Mac, its older recordings play only as long as the old Mac's backup stays on Google Drive.
+
+If Recall ever has to start a new history on this Mac, the backup of the lost one stays on Google Drive, and Settings says so. It can still hold what you delete later. Recall never removes it by itself. If the part of the database that keeps track of the backup is damaged, backups stop, and Settings says how to delete the copy in Google Drive yourself, also after you turn the backup off.
 
 ## Grant permissions
 
@@ -227,7 +255,7 @@ Type in **Search Settings** or press Command-F to find a setting. Everyday words
 | Cloud AI Apps | Set up, check or stop a personal remote MCP client. |
 | Hidden from AI | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
 | Shortcuts | Set the Quick Search shortcut, review other shortcuts and use the context time marker. |
-| Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
+| Storage | Check local database and media sizes, refresh available disk space, open the data folder, and manage Google Drive and the full backup when available. |
 | Startup & Updates | Change **Open at Login**, check the version and choose how Recall updates. |
 | Permissions | Check macOS access or request missing permissions. |
 | Status | See today's activity, recorder details and errors. |
@@ -306,6 +334,8 @@ Recall.app holds some recordings in memory before it saves them: the audio chunk
 - If the app runs but does not answer within 3 seconds, the command still deletes what is saved, and prints a warning that the app did not confirm. Audio or video the app saves from memory after that point can survive the delete. Run `recall pause`, run the same `recall delete` again, then `recall resume`.
 
 When Google Drive backup is on, deleting audio or video queues removal of matching Drive copies. The result says when removal is pending. Retries require Drive backup to be on and connected. Recall cannot remove copies you have shared elsewhere. The command reports failure if a media file or upgrade backup could not be removed, or if the Drive request could not be queued.
+
+When Back Up Everything is on, a delete is also sent to the backup, so a restore doesn't bring it back. That usually happens within a couple of minutes while the app can reach Google Drive.
 
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 
@@ -619,11 +649,15 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time. `recall.db-purge.lock` does the same for scrubbing deleted text.
-- `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days. If `recall.db` went missing after that, it stays for 30 days, because it may hold the only text.
+- `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days. If `recall.db` went missing after that, it stays for 30 days, because it may hold the only text. Turning on Back Up Everything makes one too, before it adds its own tables.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `cleanup-dates.json` holds the date Recall expects and, if the Mac's date jumped, the date the Mac showed then. It holds nothing you recorded. Without it, Recall starts from the date of the newest recording.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
 - `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
+- `full-backup.json` exists while Back Up Everything is on. It holds the Google account's ID, the keys locked with your recovery code, when the last backup finished, how far the recordings are, the names of its files on Google Drive, and why the last try failed. The code itself isn't saved.
+- `google-setup` holds a hash of the Google sign-in while a setup of Back Up Everything isn't finished, so Recall signs out only that one.
+- `full-backup-source.json` says which account and backup a restored history came from.
+- `backup-staging` holds encrypted working files while a backup or restore runs.
 - `recall.db-purge-pending` holds a random ID and exists from the start of each delete until its scrub of the database file finishes. If the scrub can't finish, the app retries every 5 seconds, and the next delete or retention run tries too.
 
 Outside that folder:
@@ -921,7 +955,7 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 
 ### A downloaded copy
 
-1. If you connected Claude Desktop or Codex in Recall's Settings, choose **Disconnect** there first. For Claude Code, Cursor or anything you added by hand, see "What stays behind". If you set up **Cloud AI Apps** in Settings, choose **Stop and Revoke** in that section. If you turned on Google Drive, turn it off in Settings and choose whether to delete the copies.
+1. If you connected Claude Desktop or Codex in Recall's Settings, choose **Disconnect** there first. For Claude Code, Cursor or anything you added by hand, see "What stays behind". If you set up **Cloud AI Apps** in Settings, choose **Stop and Revoke** in that section. If you turned on Back Up Everything, turn it off in Settings and wait until it is off. That removes its copy from Google Drive. If you delete your history first, the copy stays there and Recall can't remove it any more. If **Keep old video and audio on Google Drive** is on, turn it off too and choose whether to delete the copies.
 2. Turn off **Open at Login** in Settings.
 3. To delete your history too, choose **Open Data Folder** in Settings and leave that Finder window open.
 4. Choose **Quit & Close AI Connections** in the Recall menu, or **Quit Recall** if no AI app is connected.
@@ -942,6 +976,8 @@ These keys open every Recall history on this Mac, so only delete them if you wan
 ```sh
 scripts/uninstall.sh
 ```
+
+If you turned on Back Up Everything, first turn it off in Settings and wait until it is off, as above.
 
 It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (the data folder) and Recall's Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
 

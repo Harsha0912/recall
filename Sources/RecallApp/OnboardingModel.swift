@@ -54,6 +54,7 @@ final class OnboardingModel {
         self.loginItemMessage = status == .requiresApproval ? LoginItem.describe(status) : nil
     }
 
+    var offersRestore = true
     var isReturning = false
     var wasSetUp = false
     private(set) var isPaused: Bool

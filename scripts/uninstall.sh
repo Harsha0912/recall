@@ -121,6 +121,11 @@ if [[ "$data_choice" == "ask" ]]; then
         echo ""
         echo "Delete all recorded history in $data_dir and Recall's Keychain keys?"
         echo "This cannot be undone."
+        if [[ -e "$data_dir/full-backup.json" ]]; then
+            echo "The copy that Back Up Everything keeps on Google Drive stays there. To remove"
+            echo "it too, keep the history for now, install Recall again, turn the backup off in"
+            echo "its Settings and wait until it's off."
+        fi
         read -r -p "Type yes to delete, anything else keeps it: " answer
         [[ "$answer" == "yes" ]] && data_choice="delete"
     fi
@@ -138,6 +143,12 @@ if [[ "$data_choice" == "delete" && -e "$data_dir/.git" ]]; then
 fi
 
 if [[ "$data_choice" == "delete" ]]; then
+    if [[ -e "$data_dir/full-backup.json" ]]; then
+        echo "==> The copy that Back Up Everything keeps on Google Drive stays there"
+        echo "    To delete it, open drive.google.com in a browser, then Settings > Manage apps >"
+        echo "    Recall > Options > Delete hidden app data. That deletes everything Recall keeps"
+        echo "    in that Google account, also the backups of your other Macs."
+    fi
     echo "==> Deleting $data_dir"
     run rm -rf "$data_dir"
     if [[ -n "$custom_data_dir" && -z "${RECALL_KEYCHAIN_SERVICE:-}" ]]; then

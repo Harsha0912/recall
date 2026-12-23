@@ -63,15 +63,12 @@ extension AppDelegate {
             note: note ?? (needsSignIn ? Self.signInAgainNote : nil)
         )
         controller.update { $0.googleDrive = status }
+        await refreshFullBackup()
     }
 
     func toggleGoogleDrive() {
-        guard let drive = googleDrive else { return }
-        if keepsOldMediaOnGoogleDrive {
-            turnOffGoogleDrive(drive.session)
-        } else {
-            signInToGoogleDrive(drive.client, drive.session)
-        }
+        guard keepsOldMediaOnGoogleDrive, let drive = googleDrive else { return }
+        turnOffGoogleDrive(drive.session)
     }
 
     func signInToGoogleDriveAgain() {
@@ -87,7 +84,7 @@ extension AppDelegate {
         isGoogleBackUpRunning = true
         let database = context.database
         let archiver = MediaArchiver(
-            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            drive: session.driveClient(),
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
         let cutoff = now.addingTimeInterval(-Self.googleBackUpSettle)
@@ -127,7 +124,7 @@ extension AppDelegate {
             return try await Task.detached { try job.run(now: now, keepsMedia: true) }.value
         }
         let archiver = MediaArchiver(
-            drive: DriveClient(accessToken: { try await drive.accessToken() }),
+            drive: drive.driveClient(),
             mediaFolder: media
         )
         let result = try await Task.detached { try await archiver.offload(job, now: now) }.value
@@ -143,35 +140,32 @@ extension AppDelegate {
     func googleDriveRestorer(media: MediaFolder) -> MediaRestorer? {
         guard keepsOldMediaOnGoogleDrive, let session = googleDrive?.session else { return nil }
         return MediaRestorer(
-            drive: DriveClient(accessToken: { try await session.accessToken() }),
+            drive: session.driveClient(),
             mediaFolder: media
         )
     }
 
     private func signInToGoogleDrive(_ client: GoogleClient, _ session: DriveSession) {
-        guard googleSignIn == nil else { return }
+        guard googleSignIn == nil else {
+            if let page = googleSignInPage { _ = NSWorkspace.shared.open(page) }
+            return
+        }
+        googleSignInNote =
+            "Finish on Google’s page in your browser. If you closed it, choose the button again."
         googleSignIn = Task {
+            await refreshFullBackup()
             var note: String?
             do {
-                let receiver = try await SignInReceiver()
-                defer { receiver.stop() }
-                let timer = Task {
-                    try await Task.sleep(for: Self.googleSignInTimeout)
-                    receiver.stop()
-                }
-                defer { timer.cancel() }
-                let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
-                _ = NSWorkspace.shared.open(try signIn.authorizationURL())
-                try await session.finishSignIn(signIn, callback: try await receiver.callback())
-                try GoogleDriveSwitch.set(true, in: dataDirectory)
+                try await signIn(client, session)
                 logger.log("google drive: signed in")
             } catch is CancellationError {
                 note = "Google sign-in was not finished in time. Try again."
             } catch {
                 logger.error("google drive sign-in: \(String(describing: error), privacy: .public)")
-                note = "Google sign-in failed: \(error)"
+                note = "Google sign-in didn’t work. Check your connection and try again."
             }
             googleSignIn = nil
+            googleSignInNote = note
             await showGoogleDrive(note: note)
         }
     }
@@ -186,10 +180,12 @@ extension AppDelegate {
         let alert = NSAlert()
         alert.messageText = "Stop keeping old video and audio on Google Drive?"
         alert.informativeText =
-            "Recall signs out of Google. From now on, old recordings are deleted from this "
+            (isFullBackupOn ? "" : "Recall signs out of Google. ")
+            + "From now on, old recordings are deleted from this "
             + "Mac without a copy. The copies already on Drive stay there unless you delete "
             + "them. Recordings that are only on Drive can no longer be played once their "
-            + "copies are deleted, and deleting them cannot be undone."
+            + "copies are deleted, and deleting them cannot be undone. "
+            + Self.whatDeletingCopiesReaches
         alert.addButton(withTitle: "Turn Off, Keep Copies")
         alert.addButton(withTitle: "Turn Off, Delete Copies").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -208,12 +204,10 @@ extension AppDelegate {
             defer { isTurningOffGoogleDrive = false }
             var note: String?
             do {
-                let drive = DriveClient(accessToken: { try await session.accessToken() })
+                let drive = session.driveClient()
                 if deleteCopies {
                     let pending = try DriveForgetList.loadPending(in: dataDirectory)
-                    for file in try await drive.list() {
-                        try await drive.delete(id: file.id)
-                    }
+                    try await MediaArchiver.deleteRecordings(from: drive)
                     try DriveForgetList.remove(pending, in: dataDirectory)
                 } else {
                     let media = MediaFolder(dataDirectory: dataDirectory)
@@ -233,8 +227,8 @@ extension AppDelegate {
                     await showGoogleDrive(note: Self.forgetFailedNote)
                     return
                 }
-                try await session.signOut()
-                logger.log("google drive: signed out, deleted copies \(deleteCopies)")
+                try await signOutIfUnused(session)
+                logger.log("google drive: turned off, deleted copies \(deleteCopies)")
             } catch {
                 let reason = String(describing: error)
                 logger.error("google drive turn off: \(reason, privacy: .private)")

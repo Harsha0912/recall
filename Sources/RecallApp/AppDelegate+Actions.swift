@@ -25,11 +25,18 @@ extension AppController {
         guard state.canRetryStartup, recovery?.isDue(now: now) == true else { return }
         start()
     }
+
+    func openRestoredHistory(_ start: () -> Void) {
+        update { $0.historyRestored() }
+        start()
+    }
 }
 
 extension AppDelegate {
     func handle(_ action: MenuAction) {
         switch action {
+        case .control(.resume) where restoreChoice.isRestoring:
+            fullBackupWindow.bringForward()
         case .control(let change):
             perform(change)
         case .deleteLast(let minutes):
@@ -106,6 +113,22 @@ extension AppDelegate {
             toggleGoogleDrive()
         case .signInToGoogleDrive:
             signInToGoogleDriveAgain()
+        case .connectGoogleDrive:
+            connectGoogleDrive()
+        case .openPrivacyPolicy:
+            if let page = PrivacyPolicy.page { NSWorkspace.shared.open(page) }
+        case .toggleFullBackup:
+            toggleFullBackup()
+        case .retryTurningOff:
+            turnOffFullBackup()
+        case .leaveBackupCopy:
+            askToLeaveTheCopy()
+        case .removeOldMacsBackup:
+            askToRemoveOldMacsBackup()
+        case .backUpNow:
+            backUpNow()
+        case .restoreFromDrive:
+            showRestore()
         case .connectClaude:
             showClaudeSetup()
         case .checkLocalUpdate:
@@ -121,6 +144,7 @@ extension AppDelegate {
         case .cancelAppUpdate:
             appUpdater.cancelUpdateNow()
         case .retry:
+            guard !restoreChoice.isRestoring else { return fullBackupWindow.bringForward() }
             controller.retryStartup { start() }
         case .quit:
             NSApp.terminate(nil)
@@ -315,6 +339,7 @@ extension AppDelegate {
                     controller.update {
                         $0.backupRemovalPending = !report.records.backupErrors.isEmpty
                     }
+                    if report.records.backupRemovalPending { sendDeletionsSoon() }
                     findEarlierRecordings()
                     await localServer?.clearFrameCache()
                     guard isCurrent() else { return }
@@ -323,6 +348,7 @@ extension AppDelegate {
                     return DeleteDialogs.showResult(report, askedFrom: place)
                 case .failure(let error):
                     logger.error("delete failed: \(String(describing: error), privacy: .private)")
+                    sendDeletionsSoon()
                     guard isCurrent() else {
                         if isRetry { DeleteDialogs.showUnfinishedRetry(period, error) }
                         return

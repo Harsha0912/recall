@@ -663,8 +663,11 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     defer { sandbox.remove() }
     #expect(try await sandbox.install().status == 0)
     try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    try Data().write(to: sandbox.dataDir.appendingPathComponent("full-backup.json"))
 
-    #expect(try await sandbox.uninstall(["--delete-data"]).status == 0)
+    let result = try await sandbox.uninstall(["--delete-data"])
+    #expect(result.status == 0)
+    #expect(result.output.contains("on Google Drive stays there"))
     #expect(!sandbox.exists(sandbox.dataDir))
     let service = ScriptSandbox.testKeychainService
     let securityCalls = sandbox.calls().filter { $0.hasPrefix("security") }

@@ -123,8 +123,11 @@ func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     var leftCopy = clean
     leftCopy.records.backupErrors = ["a copy"]
     let unfinished = DeletionReport(records: DeletedRecords(moments: 3, purged: false))
+    var staysInBackup = clean
+    staysInBackup.records.backupCannotBeReached = true
     #expect(takesKeyboard(clean) == [true])
     #expect(takesKeyboard(unfinished) == [false])
     #expect(takesKeyboard(leftFile) == [false])
     #expect(takesKeyboard(leftCopy) == [false])
+    #expect(takesKeyboard(staysInBackup) == [false])
 }

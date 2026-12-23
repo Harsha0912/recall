@@ -70,6 +70,7 @@ struct MenuState: Equatable {
     var recordsPrivateWindows: Bool?
     var claudeLine: String?
     var googleDrive: GoogleDriveStatus?
+    var fullBackup: FullBackupStatus?
     var updates: UpdateMenuState?
     var localUpdate: LocalUpdateMonitor.Progress?
     var appUpdate: AppUpdateMenuState?
@@ -240,6 +241,12 @@ struct MenuState: Equatable {
         lastScreenText = nil
         momentCount = nil
         sourceLines = []
+    }
+
+    mutating func historyRestored() {
+        databaseLost = false
+        openFailure = nil
+        initialPauseUnconfirmed = false
     }
 
     var canRetryStartup: Bool { openFailure != nil && !databaseLost }

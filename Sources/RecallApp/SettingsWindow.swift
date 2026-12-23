@@ -21,6 +21,7 @@ final class SettingsModel {
         }
     }
     var firstSearchExpanded = false
+    var isMoreOpen = false
     var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -79,6 +80,7 @@ final class SettingsModel {
         presentation = UUID()
         query = ""
         self.section = section
+        isMoreOpen = false
         firstSearchExpanded = section == .aiApps
         if firstSearchExpanded { mark = SettingsMark(item: .firstAnswer) }
     }
@@ -471,6 +473,8 @@ struct SettingsView: View {
             }
         case .updateChoice(let items):
             updateChoice(items)
+        case .entry(.submenu(let title, let entries)):
+            SettingsMore(title: title, entries: entries, isOpen: $model.isMoreOpen)
         default: EmptyView()
         }
     }

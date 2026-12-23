@@ -454,6 +454,9 @@ extension MenuState {
                 action: .settings(.diagnostics)
             )
         }
+        if let warning = fullBackup?.menuWarning {
+            return MenuButton(title: warning + "…", action: .settings(.storage))
+        }
         return nil
     }
 }

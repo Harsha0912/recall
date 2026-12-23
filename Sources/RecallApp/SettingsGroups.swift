@@ -73,7 +73,7 @@ extension MenuAction {
         switch self {
         case .control(.toggleMicrophone), .control(.toggleCallMode), .control(.toggleVisualRecord),
             .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
-            .toggleGoogleDrive, .toggleLocalServer, .toggleScreenImages:
+            .toggleGoogleDrive, .toggleFullBackup, .toggleLocalServer, .toggleScreenImages:
             true
         default: false
         }
@@ -108,19 +108,33 @@ extension SettingsSection {
             case .shortcuts: Self.shortcuts(entries)
             case .diagnostics: Self.diagnostics(entries)
             case .hiddenApps, .cloudApps, .neverRecorded: []
-            case .storage:
-                [
-                    SettingsGroup(
-                        rows: SettingsRow.group(entries),
-                        footer: [
-                            entries.contains { $0.isDriveSwitch } ? Self.driveNote : nil,
-                            Self.removalNote,
-                        ].compactMap { $0 }.joined(separator: "\n\n")
-                    )
-                ]
+            case .storage: Self.storage(entries)
             default: [SettingsGroup(rows: SettingsRow.group(entries))]
             }
         return groups.filter { !$0.isEmpty }
+    }
+
+    private static func storage(_ entries: [MenuEntry]) -> [SettingsGroup] {
+        var groups = split(entries) {
+            [.toggleFullBackup, .retryTurningOff, .leaveBackupCopy, .connectGoogleDrive]
+                .contains($0)
+        }
+        groups[0].footer = [
+            entries.contains { $0.isDriveSwitch } ? driveNote : nil,
+            removalNote,
+            removesTheBackup(entries) ? backupRemovalNote : nil,
+        ].compactMap { $0 }.joined(separator: "\n\n")
+        if groups.count > 1 { groups[1].title = "Back Up Everything" }
+        return groups
+    }
+
+    private static func removesTheBackup(_ entries: [MenuEntry]) -> Bool {
+        let actions = entries.compactMap { entry -> MenuAction? in
+            if case .button(let button) = entry { button.action } else { nil }
+        }
+        let isWhole = entries.contains { if case .submenu = $0 { true } else { false } }
+        return actions.contains(.retryTurningOff)
+            || isWhole && actions.contains(.toggleFullBackup)
     }
 
     private static func general(_ entries: [MenuEntry]) -> [SettingsGroup] {
@@ -217,6 +231,9 @@ extension SettingsSection {
 
     static let removalNote =
         "To remove all history from this Mac, open the data folder. Close connected apps and stop other Recall commands. Choose Quit & Close AI Connections in the Recall menu, or Quit Recall if none are open. Once Recall quits, move the folder to the Trash. Other copies may remain."
+
+    static let backupRemovalNote =
+        "Back Up Everything keeps its own copy. To remove that too, turn it off first and wait until it’s off. Otherwise the copy stays on Google Drive, and Recall can’t remove it any more."
 
     static let privateWindowsPrefix = "Private windows "
 

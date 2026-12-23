@@ -22,6 +22,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
     var menuBarItemShown: () -> Bool? = { nil }
+    var restore: (() -> Void)?
+    var onClosed: () -> Void = {}
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -53,6 +55,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         )
         show(returning: returns, moved: moved, inFront: returns || moved || opened)
         return true
+    }
+
+    func historyIsBack() {
+        restore = nil
+        model?.offersRestore = false
     }
 
     func bringForwardIfVisible() -> Bool {
@@ -105,6 +112,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let view = OnboardingView(
             model: model,
             claudeCommand: setup?.command,
+            onRestore: restore,
             runConnect: { reviewed in
                 await Task.detached {
                     setup?.connectFromApp(replacing: reviewed) ?? .failed(127)
@@ -172,6 +180,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         AccessibilityNotification.Announcement(error).post()
     }
 
+    func startRecording() { finish(startRecording: true) }
+
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
         let startRecording = startRecording && !model.keepsRecording
@@ -184,6 +194,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         }
         model.stopPolling()
         self.model = nil
+        onClosed()
         guard startRecording else {
             self.window = nil
             window.close()

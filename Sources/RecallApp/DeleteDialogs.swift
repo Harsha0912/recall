@@ -58,9 +58,7 @@ enum DeleteDialogs {
             AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
         }
     ) {
-        let records = report.records
-        let isClean = !report.hasFailures && records.purged && !records.mayHaveKeptOpenPage
-        answering(place, isClean) { showResult(report) }
+        answering(place, report.isClean) { showResult(report) }
     }
 
     static func wantsRetry(

@@ -75,6 +75,40 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     #expect(FilterInEffect(chosen).hides(windowID: 8, processID: me))
 }
 
+@Test func theWindowWithTheRecoveryCodeIsNeverRecorded() {
+    let token = UUID()
+    let own = OwnWindows()
+    own.show(9, as: token)
+    own.approve(token)
+    let search = ScreenWindow(windowID: 9, processID: me, title: "Recall Search", frame: place)
+    let beside = CGRect(x: 520, y: 100, width: 400, height: 300)
+    for (frame, streamsSearch) in [(beside, true), (place, false)] {
+        let code = ScreenWindow(
+            windowID: 12,
+            processID: me,
+            title: "Back Up Everything",
+            frame: frame
+        )
+        for shown in [[code], [code, search]] {
+            let plan = CaptureFilterPlan.make(
+                apps: [ScreenApp(processID: me, bundleID: OwnApp.bundleID)],
+                windows: shown,
+                exclusions: .defaults,
+                ownProcessID: me,
+                ownBundleID: OwnApp.bundleID,
+                ownWindows: own.streamed(among: shown, ownProcessID: me)
+            )
+            #expect(plan.includedProcessIDs.isEmpty)
+            #expect(plan.ownWindows[12] == nil)
+            #expect((plan.ownWindows[9] != nil) == (streamsSearch && shown.count == 2))
+            #expect(FilterInEffect(plan).hides(windowID: 12, processID: me))
+        }
+    }
+    #expect(!own.isApproved(12))
+    #expect(own.approved()?.windowID == 9)
+    #expect(AccessibilityReader.isRecall(bundleID: OwnApp.bundleID))
+}
+
 @Test func addingWidensRemovingTightensAndNewContentNeedsNoUpdate() {
     let token = UUID()
     #expect(plan([9: token]).streamChange(from: plan([:])) == .widens)
