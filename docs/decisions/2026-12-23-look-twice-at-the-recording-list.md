@@ -8,6 +8,6 @@ Now Recall asks once more, right away, if the call app is missing, has no ID, ha
 
 No sound is let through in between. Recall holds new sound until the whole check has passed, and the privacy check of the windows comes after the second look. A pause during the second look ends the call's sound.
 
-The privacy check of the windows gets no second look. If it mutes every sound or the call app, the call's sound ends at that check, as before.
+The privacy check of the windows gets a second look only when a window couldn't be read; see [Look twice at an unreadable window](2026-12-23-look-twice-at-an-unreadable-window.md). If it still mutes every sound or the call app, the call's sound ends at that check, as before.
 
 **Not proven:** one made-up call on macOS 26.2 lost its sound at one of these two checks. The log didn't say which one, and a wrong list has never been seen. A new log line, `call app looked up again:` with the reason, shows each second look, also when it saved the sound.

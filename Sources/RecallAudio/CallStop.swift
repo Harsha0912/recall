@@ -45,6 +45,19 @@ extension AudioSilence {
         }
     }
 
+    func mayClearUp(for app: ListedApp) -> Bool {
+        func covers(_ bundleID: String) -> Bool {
+            !SystemAudioExclusions.processIDs(
+                running: [(app.processID, app.bundleID)],
+                silenced: [bundleID]
+            ).isEmpty
+        }
+        guard !bundleIDs.contains(where: covers) else { return false }
+        let muting = whilePlaying.map(\.bundleID).filter(covers)
+        guard everything ? everySoundUnreadOnly : !muting.isEmpty else { return false }
+        return muting.allSatisfy(unreadOnly.contains)
+    }
+
     private func sortedFindings(from isWanted: (String) -> Bool) -> [String] {
         findings.filter { isWanted($0.key) }.flatMap(\.value).sorted()
     }

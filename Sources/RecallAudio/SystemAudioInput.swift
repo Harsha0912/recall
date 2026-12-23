@@ -33,6 +33,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var silencedForPlayback = false
     var forcedMute = false
     var windowEventTimes: [ContinuousClock.Instant] = []
+    var unclearSession: Int?
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var onStop: (@Sendable (String) -> Void)?
     var filter: SystemAudioFilter?
@@ -364,9 +365,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             }
             self.onStop = onStop
             self.filter = filter
-            held = HeldSystemAudio(keptFrom: surveyedAt)
+            held = HeldSystemAudio(keptFrom: note.unclearUntil ?? surveyedAt)
             edge = ResumeEdge(openedAt: uptime())
             windowEventTimes = []
+            unclearSession = nil
             silenceIfUnsafe()
             markSilence()
             return self.filter ?? filter
