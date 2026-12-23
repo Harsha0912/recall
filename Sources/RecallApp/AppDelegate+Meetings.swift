@@ -129,11 +129,11 @@ extension AppDelegate {
 
     private func meetingAccess(to context: CaptureContext) -> (@MainActor () -> Bool)? {
         guard meetingSessionOpen, canAccess(context),
-            let original = try? TimelineLocalScreen.hidden(in: context)
+            let rulesUnchanged = try? TimelineLocalScreen.hideRulesUnchanged(in: context)
         else { return nil }
         return { [weak self] in
             guard let self, meetingSessionOpen, canAccess(context) else { return false }
-            return (try? TimelineLocalScreen.hidden(in: context)) == original
+            return rulesUnchanged()
         }
     }
 

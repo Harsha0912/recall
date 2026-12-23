@@ -1,11 +1,11 @@
 import AppKit
 import Foundation
 import RecallCore
-import RecallKit
 import RecallStorage
 import Testing
 
 @testable import RecallApp
+@testable import RecallKit
 
 @MainActor
 private final class LockSession: SystemStateSource {
@@ -42,6 +42,25 @@ private func insertCall(into fixture: PanelSearchFixture) throws {
             )
         )
     }
+}
+
+private func saveRecallWindow(in fixture: PanelSearchFixture, _ second: Double) throws {
+    let folder = fixture.context.dataDirectory
+    let copy = Moment(
+        timestamp: fixture.start.addingTimeInterval(second),
+        appName: "Recall",
+        bundleID: OwnApp.bundleID,
+        windowTitle: "Search Recall",
+        text: "Made-up results \(second)",
+        source: .accessibility
+    )
+    try fixture.context.database.moments.insert(copy)
+    _ = try WindowCopyRules.note(
+        copy.id,
+        under: try ConfigFile.load(dataDirectory: folder),
+        in: folder,
+        database: fixture.context.database
+    )
 }
 
 enum MeetingNotesAway: String, CaseIterable, Sendable {
@@ -93,9 +112,9 @@ private final class LockStage {
 
     private func access() throws -> @MainActor () -> Bool {
         let context = fixture.context
-        let original = try TimelineLocalScreen.hidden(in: context)
+        let rulesUnchanged = try TimelineLocalScreen.hideRulesUnchanged(in: context)
         return { [unowned self] in
-            !isAway && (try? TimelineLocalScreen.hidden(in: context)) == original
+            !isAway && rulesUnchanged()
         }
     }
 
@@ -174,6 +193,10 @@ private final class LockStage {
         case .otherUser: session.send(.sessionActive)
         case .screensaver: session.send(.screensaverStop)
         }
+    }
+
+    func recordRecallWindow(_ second: Double) throws {
+        try saveRecallWindow(in: fixture, second)
     }
 
     func hide(_ bundleID: String) throws {
@@ -388,6 +411,24 @@ struct MeetingNotesLockTests {
         #expect(stage.notes.window != nil)
     }
 
+    @Test func aPictureOfARecallWindowLeavesTheEditsAlone() async throws {
+        let stage = try await LockStage()
+        defer { stage.clean() }
+        try stage.hide("test.Bank")
+        try stage.recordRecallWindow(1)
+        let model = try await stage.open()
+        try stage.edit(model)
+        let text = model.draft.export
+        try stage.recordRecallWindow(8)
+        #expect(model.checkAccess())
+        #expect(stage.notes.window != nil)
+        #expect(model.draft.export == text)
+        try stage.hide("test.Vault")
+        #expect(!model.checkAccess())
+        #expect(stage.notes.window == nil)
+        #expect(!stage.notes.holdsNotes)
+    }
+
     @Test func aHideRuleAddedWhileUnlockedStillClearsTheEdits() async throws {
         let stage = try await LockStage()
         defer { stage.clean() }
@@ -480,6 +521,49 @@ struct MeetingNotesLockTests {
         #expect(next.copy(notes: true))
         stage.leave(.lock)
         #expect(!stage.notes.holdsNotes)
+    }
+}
+
+@Suite(.timeLimit(.minutes(5)))
+struct MeetingNotesHideRulesTests {
+    private func write(_ settings: String, in fixture: PanelSearchFixture) throws {
+        try Data(settings.utf8)
+            .write(to: ConfigFile.url(in: fixture.context.dataDirectory), options: .atomic)
+    }
+
+    @Test func picturesOfRecallsWindowsAreNotAChangedHideRule() throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        try write(#"{"claudeHiddenBundleIDs":["test.Bank"]}"#, in: fixture)
+        let beforeAny = try TimelineLocalScreen.hideRulesUnchanged(in: fixture.context)
+        var seen: [WindowCopyRange] = []
+        for second in [1.0, 2, 3] {
+            let before = try TimelineLocalScreen.hideRulesUnchanged(in: fixture.context)
+            try saveRecallWindow(in: fixture, second)
+            seen.append(
+                try #require(TimelineLocalScreen.hidden(in: fixture.context).windowCopies)
+            )
+            #expect(before())
+            #expect(beforeAny())
+        }
+        #expect(Set(seen.map(\.through)).count == 3)
+    }
+
+    @Test(arguments: [
+        #"{"claudeHiddenBundleIDs":["test.Bank","test.Vault"]}"#,
+        #"{"claudeHiddenBundleIDs":[]}"#,
+        #"{"claudeHiddenBundleIDs":["test.Bank"],"claudeHiddenHosts":["vault.example"]}"#,
+        "{",
+    ])
+    func aRealChangeStillCounts(_ settings: String) throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        try write(#"{"claudeHiddenBundleIDs":["test.Bank"]}"#, in: fixture)
+        try saveRecallWindow(in: fixture, 1)
+        let unchanged = try TimelineLocalScreen.hideRulesUnchanged(in: fixture.context)
+        #expect(unchanged())
+        try write(settings, in: fixture)
+        #expect(!unchanged())
     }
 }
 

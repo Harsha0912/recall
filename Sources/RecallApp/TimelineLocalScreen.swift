@@ -12,6 +12,16 @@ enum TimelineLocalScreen {
             ?? RecallConfig(dataDirectory: folder).claudeHidden
     }
 
+    static func hideRulesUnchanged(in context: CaptureContext) throws -> () -> Bool {
+        func rules() throws -> ShareFilter {
+            var rules = try hidden(in: context)
+            rules.windowCopies = nil
+            return rules
+        }
+        let original = try rules()
+        return { (try? rules()) == original }
+    }
+
     static func spans(of evidence: TimelineEvidence, window: RecentReplayWindow?)
         -> [(start: Date, end: Date)]
     {

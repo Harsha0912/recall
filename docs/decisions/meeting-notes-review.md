@@ -26,6 +26,6 @@ A hidden observation also withholds speech starting at its last instant.
 
 An unchanged draft refreshes alongside late transcripts. Edits take priority.
 A second meeting cannot silently replace a draft with edits. Lock, a changed
-hidden-app filter or loss of data access clears the review. A checked invitation
+hide rule or loss of data access clears the review. A checked invitation
 loses access when Calendar permission ends. Since December 22, edits survive a lock
 in memory: see [`2026-12-22-keep-edited-meeting-notes-while-locked.md`](2026-12-22-keep-edited-meeting-notes-while-locked.md).
