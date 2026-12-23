@@ -12,6 +12,8 @@ Download `Recall-1.0.1.dmg` from the [latest release](https://github.com/Harsha0
 
 The download updates itself, automatically or only when you say so. GitHub also provides source archives to [build with Xcode](#build-from-source). No Recall account is required, and Recall has no telemetry.
 
+**Experimental:** Google Drive backup is new in this version and off until you turn it on. Don't use it as your only copy.
+
 ## What Recall records
 
 Recall records four things while it is not paused:
