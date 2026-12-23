@@ -42,14 +42,21 @@ public enum ConfigFile {
     }
 
     package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
+        try sharingSettings(in: directory)?.filter
+    }
+
+    package static func sharingSettings(in directory: URL) throws
+        -> (filter: ShareFilter, excerpt: Bool)?
+    {
         guard let data = try read(url(in: directory)) else { return nil }
+        let settings = try UserSettings.decode(from: data)
         let defaults = RecallConfig(dataDirectory: directory)
-        var config = try UserSettings.decode(from: data).applied(to: defaults)
+        var config = try settings.applied(to: defaults)
         config.claudeHidden.windowCopies = WindowCopyRules.shown(
             config,
             in: directory
         )
-        return config.claudeHidden
+        return (config.claudeHidden, settings.mcpScreenExcerpt == true)
     }
 
     public static func setServerEnabled(_ enabled: Bool, dataDirectory: URL) throws {

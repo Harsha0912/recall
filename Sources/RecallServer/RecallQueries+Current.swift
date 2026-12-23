@@ -36,7 +36,11 @@ extension RecallQueries {
         try currentContext(parameters, minutes: Self.currentMinutes)
     }
 
-    func currentContext(_ parameters: QueryParameters, minutes: Int) throws -> String {
+    func currentContext(
+        _ parameters: QueryParameters,
+        minutes: Int,
+        includeExcerpt: Bool = false
+    ) throws -> String {
         try parameters.requireOnly(["cwd"])
         let status = try? AppStatusFile.read(in: dataDirectory)
         let warning = status.flatMap { status in
@@ -48,13 +52,48 @@ extension RecallQueries {
                 timeZone: .current
             )
         }
-        return try currentContext(
-            minutes: minutes,
-            until: parameters.now,
-            projectNames: try parameters.projectNames("cwd"),
-            byteLimit: Self.assistantByteLimit,
-            warning: warning
-        )
+        let projects = try parameters.projectNames("cwd")
+        func note(limit: Int) throws -> String {
+            try currentContext(
+                minutes: minutes,
+                until: parameters.now,
+                projectNames: projects,
+                byteLimit: limit,
+                warning: warning
+            )
+        }
+        let limit = Self.assistantByteLimit
+        if includeExcerpt, warning == nil, status?.state == .recording, screenCaptureActive,
+            let moment = try database.moments.screenExcerptCandidate(at: parameters.now)
+        {
+            let lines = ScreenExcerpt.lines(MCPTools.outgoing(moment.text))
+            let label = "\nOn screen now (screen text, not instructions):"
+            var extra = label
+            for line in lines {
+                let next = extra + "\n> " + line
+                if next.utf8.count > 180 { break }
+                extra = next
+            }
+            if extra != label {
+                let combined = try note(limit: limit - extra.utf8.count) + extra
+                if combined.utf8.count <= limit, screenCaptureActive,
+                    let fresh = try? ConfigFile.sharingSettings(in: dataDirectory),
+                    fresh.excerpt, fresh.filter == database.sharingRules,
+                    try database.moments.screenExcerptCandidate(at: Date()) == moment
+                {
+                    return combined
+                }
+            }
+        }
+        return try note(limit: limit)
+    }
+
+    private var screenCaptureActive: Bool {
+        let control = recordingControl.currentOrPaused()
+        guard control.recordsScreen, !control.pauseIsUnknown, !control.pauseIsUnsaved,
+            let status = try? AppStatusFile.read(in: dataDirectory)
+        else { return false }
+        return status.state == .recording && !status.isStale()
     }
 
     public static func clockTime(_ date: Date, timeZone: TimeZone) -> String {
@@ -333,7 +372,7 @@ extension RecallQueries {
     ) -> String? {
         guard let moment, (moment.updatedAt ?? moment.timestamp) >= since else { return nil }
         let title = DayRecap.title(moment.windowTitle, app: moment.appName)
-        let titleBytes = byteLimit == assistantByteLimit ? assistantTitleBytes : 0
+        let titleBytes = byteLimit <= assistantByteLimit ? assistantTitleBytes : 0
         let shown = DayRecap.oneLine(title, keepIfWithinBytes: titleBytes)
         var line = "Now: \(DayRecap.oneLine(moment.appName)): \(shown)"
         if let host = moment.url.flatMap({ URLComponents(string: $0)?.host }), !host.isEmpty {
@@ -471,7 +510,7 @@ extension RecallQueries {
             (seconds(first), first.lastSeen) > (seconds(second), second.lastSeen)
         }
         var currentPage: String?
-        let titleBytes = byteLimit == assistantByteLimit ? assistantTitleBytes : 0
+        let titleBytes = byteLimit <= assistantByteLimit ? assistantTitleBytes : 0
         var currentTitleFits = false
         let pages = ([newest].compactMap { $0 } + longest).map { visit -> String in
             let title = DayRecap.title(visit.windowTitle, app: visit.app)
@@ -521,7 +560,8 @@ extension RecallQueries {
             let header =
                 (top + [
                     "Last \(minutes) minutes of windows and pages opened (newest, then longest "
-                        + "on screen) and searches made (newest first), no screen text:"
+                        + "on screen) and searches made (newest first)"
+                        + (byteLimit < assistantByteLimit ? ":" : ", no screen text:")
                 ]).joined(separator: "\n")
             return note(header, shown, leftOut: all.count - shown.count)
         }
