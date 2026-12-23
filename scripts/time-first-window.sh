@@ -4,6 +4,8 @@ app="$1/after/Recall.app/Contents/MacOS/RecallApp"; out="$2"; mkdir -p "$out"
 [ "$(sysctl -n kern.hv_vmm_present)" = 1 ] || { echo "Only for virtual Macs."; exit 3; }
 p=$(mktemp -d "${TMPDIR:-/tmp}/firstwindow.XXXXXX")
 echo "MACOS $(sw_vers -productVersion) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize)/1073741824)) COMMIT $(git rev-parse --short HEAD^{commit})"
+ls -l "$1/after/Recall.app/Contents/Frameworks"; for b in RecallApp recall; do otool -L "$1/after/Recall.app/Contents/MacOS/$b" | grep Span; otool -l "$1/after/Recall.app/Contents/MacOS/$b" | grep -A2 LC_RPATH | grep path; done
+python3 -c "import ctypes; ctypes.CDLL('/usr/lib/swift/libswiftCompatibilitySpan.dylib'); print('THE SYSTEM HAS THE LIBRARY')" || echo "THE SYSTEM LACKS THE LIBRARY"
 xcrun swiftc -O -swift-version 5 scripts/first-window.swift -o "$p/watch" || exit 1
 xcrun swiftc -O -swift-version 5 -parse-as-library scripts/small-window.swift -o "$p/small" || exit 1
 quiet() { for _ in $(seq 1 36); do [ "$(sysctl -n vm.loadavg | awk '{print ($2<1.5)}')" = 1 ] && break; sleep 5; done; echo "BEFORE $1 LOAD $(sysctl -n vm.loadavg) $(date +%T)"; ps -Aro %cpu,comm | sed -n 2,5p | sed 's/^/  BUSY /'; }

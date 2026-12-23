@@ -30,7 +30,7 @@ public struct Pin: Equatable, Sendable {
 }
 
 public final class PinStore: @unchecked Sendable {
-    private let database: Database
+    let database: Database
     let hidden: ShareFilter
 
     init(database: Database, hidden: ShareFilter = ShareFilter()) {

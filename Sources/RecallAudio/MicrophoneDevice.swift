@@ -71,6 +71,10 @@ struct MicrophoneDevice: Equatable, Sendable {
         return devices.contains { inputSize($0) != 0 }
     }
 
+    static func hasSound(rate: Double, channels: UInt32) -> Bool {
+        rate > 0 && channels > 0
+    }
+
     private static func devices() -> [AudioDeviceID]? {
         var devices = address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0

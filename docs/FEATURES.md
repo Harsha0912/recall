@@ -51,7 +51,7 @@ Limits you should know before you rely on it:
 | Source | What is saved | Needs |
 | --- | --- | --- |
 | Screen text | App, window title, text and page address of the front window, about every 2 seconds, only when something changed | Accessibility |
-| Microphone | Stretches with speech, in encrypted chunks of about 30 seconds. Silence is not saved | Microphone |
+| Microphone | Stretches with speech, in encrypted chunks of about 30 seconds. Silence is not saved. Turn it off in **Settings… > Calls & Sound > Record Microphone** | Microphone |
 | System audio | Manual Call Mode or one supported meeting app during a detected call. Saved separately from the microphone | Screen & System Audio Recording |
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
@@ -69,7 +69,7 @@ recall status
 
 Expected: the data folder, the moment count and what the app is doing. A missing permission is named, for example "Visual record: needs Screen Recording permission".
 
-If you see **Recording Limited**, open **Settings → Status**. After ten seconds without microphone buffers or usable samples, the next status check can flag missing input. Check **System Settings → Sound → Input** on your Mac. Silent samples still count as input. A missing transcript alone does not mean the microphone stopped.
+**Recording • No Microphone** means that no microphone is connected. Recall uses one by itself once you connect it. If you see **Recording Limited**, open **Settings → Status**. After ten seconds without microphone buffers or usable samples, the next status check can flag missing input. Check **System Settings → Sound → Input** on your Mac. Silent samples still count as input. A missing transcript alone does not mean the microphone stopped.
 
 ### Screen video options
 

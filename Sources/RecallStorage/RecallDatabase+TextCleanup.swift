@@ -36,23 +36,32 @@ extension RecallDatabase {
         }
     }
 
-    public func deleteText(startedBefore cutoff: Date) throws -> Int {
-        try deleteText(startedBefore: cutoff, afterBatch: SearchIndexRewrite.letOthersIn)
+    public func deleteText(
+        startedBefore cutoff: Date,
+        onRemoval: () -> Void = {}
+    ) throws -> Int {
+        try deleteText(
+            startedBefore: cutoff,
+            afterBatch: SearchIndexRewrite.letOthersIn,
+            onRemoval: onRemoval
+        )
     }
 
     func deleteText(
         startedBefore cutoff: Date,
-        afterBatch: (Duration) throws -> Void
+        afterBatch: (Duration) throws -> Void,
+        onRemoval: () -> Void = {}
     ) throws -> Int {
         var deleted = 0
         var note: Data?
         isDeletingInBatches.withLock { $0 = true }
         defer { isDeletingInBatches.withLock { $0 = false } }
+        let mayGo = EmptiedPage.mayGoSQL(lead: "\(MomentStore.onScreenLimit)")
         let tables = [
-            (name: "moments", key: "rowid", time: "timestamp"),
-            (name: "transcript_segments", key: "id", time: "started_at"),
+            (name: "moments", key: "rowid", time: "timestamp", mayGo: mayGo),
+            (name: "transcript_segments", key: "id", time: "started_at", mayGo: "1"),
         ]
-        for (name, key, time) in tables {
+        for (name, key, time, mayGo) in tables {
             var batch = CleanupBatch()
             while true {
                 let start = ContinuousClock.now
@@ -62,7 +71,8 @@ extension RecallDatabase {
                     let statement = try database.prepare(
                         """
                         DELETE FROM \(name) WHERE \(key) IN (
-                            SELECT \(key) FROM \(name) WHERE \(time) < ?1 ORDER BY \(time) LIMIT ?2)
+                            SELECT \(key) FROM \(name) WHERE \(time) < ?1 AND \(mayGo)
+                            ORDER BY \(time) LIMIT ?2)
                         """
                     )
                     try statement.bind(cutoff, at: 1)
@@ -77,6 +87,7 @@ extension RecallDatabase {
                     return removed
                 }
                 deleted += removed
+                if removed > 0 { onRemoval() }
                 if removed < batch.size { break }
                 batch.adjust(after: erasing)
                 try afterBatch(ContinuousClock.now - start)

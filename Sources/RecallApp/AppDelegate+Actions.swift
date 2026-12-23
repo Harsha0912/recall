@@ -263,12 +263,21 @@ extension AppDelegate {
         func isCurrent() -> Bool {
             canAccess(context) && watch.isStillThere()
         }
-        guard DeleteDialogs.confirm(minutes: minutes, isCurrent: isCurrent) else { return }
+        let hasRecallWindows = WindowCopyRules.mayHaveRecordings(in: context.dataDirectory)
+        guard
+            DeleteDialogs.confirm(
+                minutes: minutes,
+                isCurrent: isCurrent,
+                hasRecallWindows: hasRecallWindows
+            )
+        else { return }
+        let period = DeletionPeriod(minutes: minutes)
         interruptMeetings(forget: true)
         contextRange.cancel()
         let deleter = RecentDeleter(
             database: context.database,
-            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
+            mediaFolder: MediaFolder(dataDirectory: context.dataDirectory),
+            mediaFiles: context.mediaFiles
         )
         let hold = appUpdater.hold(.recording)
         Task {
@@ -278,26 +287,38 @@ extension AppDelegate {
             await sources?.discardBuffered()
             guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
-            controller.update { $0.deletionsRunning += 1 }
-            do {
-                let result = try await Task.detached { () throws -> DeletionReport? in
-                    guard watch.isStillThere() else { return nil }
-                    return try deleter.deleteLast(minutes: minutes)
-                }.value
-                controller.update { $0.deletionsRunning -= 1 }
-                guard let report = result else { return }
-                controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
-                findEarlierRecordings()
-                await localServer?.clearFrameCache()
-                guard isCurrent() else { return }
+            var isRetry = false
+            while true {
                 searchPanel.dismiss()
-                logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
-                DeleteDialogs.showResult(report)
-            } catch {
-                controller.update { $0.deletionsRunning -= 1 }
-                logger.error("delete failed: \(String(describing: error), privacy: .private)")
-                guard isCurrent() else { return }
-                DeleteDialogs.showProblem(error)
+                let result = await delete(period, with: deleter, watch, isRetry: isRetry)
+                switch result {
+                case .success(let report):
+                    guard let report else {
+                        if isRetry { DeleteDialogs.showMissedRetry(period) }
+                        return
+                    }
+                    controller.update {
+                        $0.backupRemovalPending = !report.records.backupErrors.isEmpty
+                    }
+                    findEarlierRecordings()
+                    await localServer?.clearFrameCache()
+                    guard isCurrent() else { return }
+                    searchPanel.dismiss()
+                    logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
+                    return DeleteDialogs.showResult(report)
+                case .failure(let error):
+                    logger.error("delete failed: \(String(describing: error), privacy: .private)")
+                    guard isCurrent() else {
+                        if isRetry { DeleteDialogs.showUnfinishedRetry(period, error) }
+                        return
+                    }
+                    if let error = error as? ClockSetBack {
+                        return DeleteDialogs.showClockProblem(period, error)
+                    }
+                    guard DeleteDialogs.wantsRetry(of: period, after: error) else { return }
+                    guard isCurrent() else { return DeleteDialogs.showMissedRetry(period) }
+                    isRetry = true
+                }
             }
         }
     }
@@ -318,24 +339,45 @@ extension AppDelegate {
         }
     }
 
+    private func delete(
+        _ period: DeletionPeriod,
+        with deleter: RecentDeleter,
+        _ watch: DatabaseFileWatch,
+        isRetry: Bool
+    ) async -> Result<DeletionReport?, any Error> {
+        controller.update { $0.deletionsRunning += 1 }
+        defer { controller.update { $0.deletionsRunning -= 1 } }
+        return await Task.detached {
+            Result {
+                guard watch.isStillThere() else { return nil }
+                return try isRetry ? deleter.retry(period) : deleter.delete(period)
+            }
+        }.value
+    }
+
     func runRetentionIfDue(now: Date = Date()) {
         guard let context, googleDriveWork.canStartRetentionOrBackUp, retention.isDue(now: now)
         else { return }
         retention.markRun(at: now)
         isRetentionRunning = true
         let media = MediaFolder(dataDirectory: context.dataDirectory)
+        let removals = CleanupRemovals()
         let job = RetentionJob(
             database: context.database,
             mediaFolder: media,
             policy: context.retention,
             mediaFiles: context.mediaFiles,
-            lastCleanup: retention.mark
+            lastCleanup: retention.mark,
+            onRemoval: removals.note
         )
         let drive = googleDrive?.session
         Task {
             defer { isRetentionRunning = false }
             do {
-                let report = try await runRetention(job, drive: drive, media: media)
+                let report = try await removals.closing(
+                    { searchPanel.closeAfterCleanup() },
+                    after: { try await runRetention(job, drive: drive, media: media) }
+                )
                 await localServer?.clearFrameCache()
                 logger.log("retention: \(report.summary, privacy: .public)")
                 for failure in report.fileErrors {

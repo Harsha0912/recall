@@ -23,6 +23,7 @@ import Testing
     state.visualTrial = VisualTrial(steadySampling: true)
     state.ownWindows = .whileMarking
     state.ownWindowsMore = true
+    state.microphoneEnabled = false
 
     let data = try JSONEncoder().encode(state)
     let fields = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

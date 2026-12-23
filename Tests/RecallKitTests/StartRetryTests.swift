@@ -610,6 +610,9 @@ private struct SilentHandler: AudioChunkHandler {
         SourceTrouble(lines: ["Audio: mic recording, system needs Screen Recording permission"])
             == .systemAudio
     )
+    #expect(
+        SourceTrouble(lines: ["Audio: mic not connected, system off, 0 clips saved"]) == .microphone
+    )
     #expect(SourceTrouble(lines: ["Audio: system waiting to retry (x)"]) == .systemAudio)
     #expect(SourceTrouble(lines: ["Audio: failed to start: x"]) == [.microphone, .systemAudio])
 }

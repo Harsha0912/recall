@@ -89,7 +89,7 @@ private func videos(_ database: RecallDatabase) throws -> [String] {
 
     let deleted = try database.deleteRecords(from: at(150), to: at(160))
 
-    #expect(try titles(database) == ["early copy", "work", "later work"])
+    #expect(try titles(database) == ["early copy", "", "work", "later work"])
     #expect(try videos(database).sorted() == ["after", "early", "other", "work"])
     #expect(deleted.moments == 2)
     #expect(deleted.frames == 1)

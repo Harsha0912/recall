@@ -273,3 +273,19 @@ func onlyResumeStartsRecordingWithoutSavedSwitches(command: [String]) async thro
     defer { folder.remove() }
     #expect(try await folder.recall("pause") == ["paused, call mode off, visual record on", ""])
 }
+
+@Test func aLostMicrophoneChoiceIsNamedUntilSomeoneChooses() async throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let control = RecordingControl(dataDirectory: folder.url)
+    try folder.write(.recording)
+    let line = "The microphone is off because no choice is saved for it."
+    try Data(#"{"paused": false}"#.utf8).write(to: control.fileURL)
+    #expect(try await folder.recall("status").joined().contains(line))
+    try control.update { $0.visualRecordEnabled = true }
+    let status = try await folder.switches()
+    #expect(status.contains(line) && !status.contains("Screen video is off"))
+    try control.update { $0.microphoneEnabled = false }
+    let chosen = try await folder.switches()
+    #expect(!chosen.contains(line) && chosen.contains("microphone off"))
+}

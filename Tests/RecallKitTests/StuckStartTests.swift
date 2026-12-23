@@ -494,7 +494,7 @@ private func finishes(
         }
         pipeline.discards = { discards.withLock { $0 } }
         #expect(try pipeline.captureOnce() == .nothingOnScreen)
-        #expect(asks.withLock { $0 } == 5)
+        #expect(asks.withLock { $0 } == 6)
         #expect(try store.count() == 0)
 
         paused.withLock { $0 = false }

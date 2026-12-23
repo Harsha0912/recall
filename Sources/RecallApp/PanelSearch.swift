@@ -351,7 +351,7 @@ struct PanelSearch: Sendable {
                 item.snippet = snippet(now.text)
             }
         case .screen(let moment):
-            guard let now = stored.screens[moment.id] else { return nil }
+            guard let now = stored.screens[moment.id], !now.isEmptied else { return nil }
             if now != moment {
                 item.source = .screen(now)
                 item.snippet = snippet(now.text)

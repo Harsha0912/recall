@@ -1278,6 +1278,55 @@ struct LateStartTests {
     }
 }
 
+struct PauseDuringStartTests {
+    enum Moment: CaseIterable, Sendable {
+        case privacyCheck, beforeTheSource, whileTheSourceStarts
+    }
+
+    @Test(arguments: Moment.allCases)
+    func aPauseSavedWhileACallsSoundStartsKeepsItOff(_ moment: Moment) async throws {
+        let call = try EndingCall()
+        let (control, source, first) = (call.control, call.source, call.at(0))
+        call.input.meeting.useManual(false)
+        switch moment {
+        case .privacyCheck: call.survey.hang()
+        case .beforeTheSource: source.holdStarts()
+        case .whileTheSourceStarts:
+            source.onNextStart {
+                control.withLock { $0.paused = true }
+                source.push(TestAudio.syllables(seconds: 3), startingAt: first)
+            }
+        }
+        call.confirm(at: 0, continuing: false)
+        #expect(call.input.meeting.approvedApp == call.app)
+        let recorder = call.recorder
+        let start = Task { try await recorder.start() }
+        if moment != .whileTheSourceStarts {
+            let isWaiting = await eventually(within: 60) {
+                moment == .privacyCheck ? call.survey.isWaiting : source.isHoldingStart
+            }
+            #expect(isWaiting)
+            control.withLock { $0.paused = true }
+            call.survey.stopHanging()
+            source.finishStarts()
+        }
+        try await start.value
+        #expect(
+            await eventually(within: 60) {
+                call.input.meeting.approvedApp == nil && !source.isRunning
+            }
+        )
+        control.withLock { $0.paused = false }
+        #expect(await !eventually(within: 0.3) { source.isRunning })
+        #expect(source.startCount == (moment == .whileTheSourceStarts ? 1 : 0))
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+}
+
 struct StuckCheckTests {
     enum Stop: CaseIterable, Sendable {
         case pause, savedPause, lock, lockThenUnlock, stopNotes, sleep, quit

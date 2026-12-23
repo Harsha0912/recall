@@ -138,3 +138,21 @@ func aSwitchBeforeEngineOwnershipRequestsARestart(initial: MicrophoneDevice) thr
     #expect(connected([1, 2], [1: 0, 2: 4]))
     #expect(connected([1, 2], [1: 0]))
 }
+
+@Test(arguments: [(0.0, UInt32(0)), (0, 1), (48000, 0)])
+func aDeviceWithoutARateOrChannelsHasNoSound(rate: Double, channels: UInt32) {
+    #expect(!MicrophoneDevice.hasSound(rate: rate, channels: channels))
+    #expect(MicrophoneDevice.hasSound(rate: 48000, channels: 1))
+}
+
+@Test func aMacWithoutAMicrophoneSaysSoInsteadOfOpeningOne() async {
+    let input = MicrophoneInput(isAway: { false }, isAnyConnected: { false })
+
+    await #expect {
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+    } throws: { error in
+        guard case AudioInputError.noDevice("microphone") = error else { return false }
+        return true
+    }
+    #expect(await !input.hasDevice())
+}

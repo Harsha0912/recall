@@ -460,6 +460,7 @@ struct MeetNotesTests {
         let start = Date(timeIntervalSince1970: 10_000)
         var second = 0
         var microphone = true
+        var turnedOff = false
         var granted = true
         var hears = true
         var starts = [Date]()
@@ -472,6 +473,7 @@ struct MeetNotesTests {
             preferences: preferences,
             eligible: { true },
             micAvailable: { [unowned self] in microphone },
+            micTurnedOff: { [unowned self] in turnedOff },
             save: { _, _ in },
             addsSound: { [unowned self] _ in hears },
             renew: { [unowned self] _, continuing in
@@ -844,6 +846,36 @@ struct MeetNotesTests {
         for _ in 0..<2 { try fixture.see(.confirmed(meet)) }
         #expect(!fixture.events.contains("start"))
         #expect(fixture.controller.status.microphoneOnly)
+    }
+
+    @Test func withTheMicrophoneOffOnlyBrowserSoundIsOffered() throws {
+        let silent = Fixture()
+        silent.microphone = false
+        silent.turnedOff = true
+        silent.hears = false
+        try silent.see(.confirmed(meet))
+        #expect(silent.controller.status.offer == nil)
+        silent.microphone = true
+        silent.turnedOff = false
+        try silent.see(.confirmed(meet))
+        #expect(silent.controller.status.offer?.addsSound == false)
+        silent.microphone = false
+        silent.turnedOff = true
+        try silent.see(.confirmed(meet))
+        #expect(silent.controller.status.offer == nil)
+
+        let heard = Fixture()
+        heard.microphone = false
+        heard.turnedOff = true
+        try heard.see(.confirmed(meet))
+        let offer = try #require(heard.controller.status.offer)
+        #expect(offer.addsSound && offer.explanation.contains("unless the microphone is off"))
+        try heard.see(.confirmed(meet))
+        #expect(heard.controller.status.offer == offer)
+        heard.controller.respond(to: offer, accept: true)
+        for _ in 0..<2 { try heard.see(.confirmed(meet)) }
+        #expect(heard.events == ["start", "keep"])
+        #expect(!heard.controller.status.microphoneOnly)
     }
 
     @Test func theOfferSaysWhatIsRecordedBeforeTheYes() {

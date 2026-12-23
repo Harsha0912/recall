@@ -53,7 +53,8 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
         let pixelsOn = visualRecordAllowed && control.visualRecordEnabled
         let missing = "not recording"
         let video = trouble.contains(.video) ? missing : "recording"
-        let microphone = trouble.contains(.microphone) ? missing : "on"
+        let microphone =
+            control.microphoneEnabled ? (trouble.contains(.microphone) ? missing : "on") : "off"
         let system = trouble.contains(.systemAudio) ? missing : "on"
         return SubsystemStates(
             capture: screenBlock ?? (trouble.contains(.screenText) ? missing : "recording"),

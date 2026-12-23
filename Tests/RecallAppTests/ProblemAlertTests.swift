@@ -125,6 +125,9 @@ func aSwitchChangeThatWasNotSavedGetsNoRepairSteps(reason: String) throws {
     #expect(!message.contains("Google Drive"))
     #expect(report.errorDetails == records.backupErrors + report.fileErrors)
     #expect(report.summary.contains("Code=1"))
+    #expect(!message.contains("so it was kept"))
+    report.records.mayHaveKeptOpenPage = true
+    #expect(DeleteDialogs.problemMessage(report).contains("so it was kept"))
 }
 
 @Test func aBrokenSettingsFileIsNamedWithItsReason() throws {

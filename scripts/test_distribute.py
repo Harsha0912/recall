@@ -32,9 +32,19 @@ def encode(version):
     return (major << 16) | (minor << 8)
 
 
-def thin(cpu=0x0100000C, minos=(14, 0), platform=1):
-    command = struct.pack("<IIIIII", ship.LC_BUILD_VERSION, 24, platform, encode(minos), encode((26, 0)), 0)
-    return struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 2, 1, len(command), 0, 0) + command
+def path_command(kind, text, start):
+    data = text.encode() + b"\0"
+    length = (start + len(data) + 7) // 8 * 8
+    return struct.pack("<III", kind, length, start).ljust(start, b"\0") + data.ljust(length - start, b"\0")
+
+
+def thin(cpu=0x0100000C, minos=(14, 0), platform=1, platforms=None, libraries=(), folders=(), kind=0xC):
+    commands = [struct.pack("<IIIIII", ship.LC_BUILD_VERSION, 24, number, encode(minos), encode((26, 0)), 0)
+                for number in platforms or (platform,)]
+    commands += [path_command(kind, text, 24) for text in libraries]
+    commands += [path_command(ship.LC_RPATH, text, 12) for text in folders]
+    body = b"".join(commands)
+    return struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 2, len(commands), len(body), 0, 0) + body
 
 
 def fat(*slices):
@@ -366,7 +376,10 @@ class MachO(Base):
         return path
 
     def test_reads_thin_and_universal_slices(self):
-        self.assertEqual(ship.macho_slices(self.write("a", thin())), [{"arch": "arm64", "platform": 1, "minos": (14, 0, 0, 0)}])
+        sample = thin(libraries=["@rpath/libswiftSample.dylib"], folders=["/usr/lib/swift"])
+        self.assertEqual(ship.macho_slices(self.write("a", sample)), [
+            {"arch": "arm64", "platform": 1, "minos": (14, 0, 0, 0),
+             "libraries": ["@rpath/libswiftSample.dylib"], "folders": ["/usr/lib/swift"]}])
         both = ship.macho_slices(self.write("b", fat((0x01000007, thin(0x01000007, (13, 0))), (0x0100000C, thin(minos=(15, 2))))))
         self.assertEqual([(s["arch"], s["minos"]) for s in both], [("x86_64", (13, 0, 0, 0)), ("arm64", (15, 2, 0, 0))])
 
@@ -499,6 +512,29 @@ class Preflight(Base):
         universal = fat((0x01000007, thin(0x01000007)), (0x0100000C, thin()))
         code, _, err = self.check(self.app(cli_body=universal))
         self.assertEqual(code, 0, err)
+
+    def test_accepts_a_library_marked_for_macos_and_catalyst(self):
+        for platforms in ((1, 6), (6, 1)):
+            with self.subTest(platforms):
+                shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
+                app = self.app(cli_body=thin(libraries=["@rpath/libswiftSample.dylib"], folders=["/usr/lib/swift"]))
+                write_signed_file(app / "Contents" / "Frameworks" / "libswiftSample.dylib", thin(platforms=platforms), state("libswiftSample"))
+                code, out, err = self.check(app)
+                self.assertEqual(code, 0, err)
+                self.assertIn("7 signed items", out)
+
+    def test_refuses_a_program_whose_library_is_missing(self):
+        for kind in ship.LOADED_LIBRARIES:
+            with self.subTest(kind):
+                shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
+                app = self.app(cli_body=thin(libraries=["/usr/lib/libSystem.B.dylib", "@rpath/libswiftSample.dylib"], kind=kind))
+                err = self.refused("libraries", "preflight", "--app", str(app), "--revision", REVISION)
+                self.assertIn("recall needs libswiftSample.dylib", err)
+
+    def test_refuses_a_program_that_looks_into_the_builders_xcode(self):
+        app = self.app(cli_body=thin(folders=["@executable_path/../Frameworks", "/Applications/Xcode.app/usr/lib/swift-6.2/macosx"]))
+        err = self.refused("libraries", "preflight", "--app", str(app), "--revision", REVISION)
+        self.assertIn("on the Mac that built it", err)
 
     def test_refuses_the_builders_home_folder_in_any_file(self):
         app = self.app()

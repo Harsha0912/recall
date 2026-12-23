@@ -284,6 +284,61 @@ expect_codesign "--force --timestamp --options runtime --sign $identity --identi
 sign_sparkle "$identity" Bundle/Contents/Frameworks/Missing.framework
 expect_codesign ""
 
+mkdir -p "Tool chain/usr/lib/swift-6.2/macosx" Swift/Contents/Frameworks
+toolchain="$fixture/Tool chain/usr/lib/swift-6.2/macosx"
+swift_line="@rpath/libswiftCompatibilitySpan.dylib (compatibility version 0.0.0, current version 0.0.0)"
+otool() {
+    case "$1" in
+        -L) printf '%s:\n\t/usr/lib/swift/libswiftCore.dylib (compatibility version 1.0.0)\n\t%s\n' "$2" "$swift_line" ;;
+        -l)
+            printf '         path /usr/lib/swift (offset 12)\n         path @loader_path (offset 12)\n'
+            [[ -z "$toolchain" ]] || printf '         path %s (offset 12)\n' "$toolchain"
+            ;;
+        *) return 1 ;;
+    esac
+}
+lipo() {
+    [[ "$1 $2 $3" == "-thin arm64 -output" ]] || return 1
+    cp "$5" "$4"
+}
+swift_library=Swift/Contents/Frameworks/libswiftCompatibilitySpan.dylib
+expect_refusal "RecallApp needs libswiftCompatibilitySpan.dylib, but the toolchain doesn't have it" \
+    embed_swift_libraries Swift/Contents Swift/Contents/MacOS/RecallApp
+printf 'synthetic' >"$toolchain/libswiftCompatibilitySpan.dylib"
+for swift_line in "$swift_line" "${swift_line/%)/, weak)}"; do
+    rm -f "$swift_library"
+    embed_swift_libraries Swift/Contents Swift/Contents/MacOS/RecallApp Swift/Contents/MacOS/recall
+    [[ "$(cat "$swift_library")" == synthetic ]] || fail "Left out a Swift library the app needs"
+done
+[[ "$(ls Swift/Contents/Frameworks)" == libswiftCompatibilitySpan.dylib ]] || fail "Added a library macOS has"
+sign_swift_libraries "$identity" Swift/Contents/Frameworks
+expect_codesign "--force --timestamp --options runtime --sign $identity $swift_library"
+expect_refusal "RecallApp still looks for libraries on the Mac that built it" \
+    check_libraries Swift/Contents Swift/Contents/MacOS/RecallApp
+install_name_tool() {
+    printf '%s\n' "$*" >>rpath.calls
+}
+forget_builder_folders Swift/Contents/MacOS/RecallApp Swift/Contents/MacOS/recall
+[[ "$(cat rpath.calls)" == "-delete_rpath $toolchain Swift/Contents/MacOS/RecallApp
+-delete_rpath $toolchain Swift/Contents/MacOS/recall" ]] || fail "Kept a path into the toolchain, or removed another"
+unset -f install_name_tool
+toolchain=""
+check_libraries Swift/Contents Swift/Contents/MacOS/RecallApp Swift/Contents/MacOS/recall
+rm "$swift_library"
+expect_refusal "RecallApp needs libswiftCompatibilitySpan.dylib, but the app doesn't have it" \
+    check_libraries Swift/Contents Swift/Contents/MacOS/RecallApp
+sign_swift_libraries "$identity" Swift/Contents/Frameworks
+expect_codesign ""
+swift_line="@rpath/SQLCipher.framework/Versions/A/SQLCipher (compatibility version 1.0.0)"
+embed_swift_libraries Swift/Contents Swift/Contents/MacOS/RecallApp
+[[ -z "$(ls Swift/Contents/Frameworks)" ]] || fail "Added a Swift library nobody needs"
+expect_refusal "RecallApp needs SQLCipher.framework/Versions/A/SQLCipher, but the app doesn't have it" \
+    check_libraries Swift/Contents Swift/Contents/MacOS/RecallApp
+otool() { return 1; }
+expect_refusal "could not read which libraries RecallApp needs" \
+    embed_swift_libraries Swift/Contents Swift/Contents/MacOS/RecallApp
+unset -f lipo
+
 signature_details() {
     printf '%s\n' \
         "Executable=$1" \

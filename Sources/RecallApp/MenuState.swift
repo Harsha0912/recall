@@ -94,6 +94,11 @@ struct MenuState: Equatable {
         case limited = "System audio may be limited."
     }
 
+    var lacksMicrophone: Bool {
+        control.recordsMicrophone && phase == .recording
+            && sourceLines.contains { $0.hasPrefix("Audio: mic not connected") }
+    }
+
     var systemAudioWarning: String? {
         audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }
@@ -199,6 +204,12 @@ struct MenuState: Equatable {
                 + "in the Recall menu. Then choose Retry."
         }
         return Self.preserveHistory
+    }
+
+    var keychainBlocked: Bool {
+        guard let openFailure else { return false }
+        return openFailure.hasPrefix("Keychain error")
+            || openFailure.contains("Keychain password prompt")
     }
 
     var isSetupPending: Bool {

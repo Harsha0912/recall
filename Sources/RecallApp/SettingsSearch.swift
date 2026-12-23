@@ -33,6 +33,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case ownWindows = "Record Recall’s Own Windows"
     case steadySampling = "Steady Video Sampling"
     case unreadAddress = "Keep Browser Video Without an Address"
+    case recordMicrophone = "Record Microphone"
     case systemAudio = "System Audio (Call Mode)"
     case meetingNotes = "Meeting notes"
     case browserAudio = "Review Unverified Browser Audio"
@@ -77,7 +78,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .screenVideo, .privateWindows, .ownWindows, .steadySampling, .unreadAddress:
             .recording
-        case .systemAudio, .meetingNotes, .browserAudio: .sound
+        case .recordMicrophone, .systemAudio, .meetingNotes, .browserAudio: .sound
         case .connectApps, .claudeCode, .copyContext, .screenImages, .firstAnswer,
             .agentInstructions:
             .aiApps
@@ -103,6 +104,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .steadySampling:
             "every second battery energy disk frames pictures screenshots pointer trial"
         case .unreadAddress: "url site website incognito excluded trial"
+        case .recordMicrophone: "mic voice talk speech transcript mute listening"
         case .systemAudio: "speaker speakers sound music computer meeting"
         case .meetingNotes: "zoom teams microsoft webex call calls mic microphone transcript"
         case .browserAudio: "sound chrome safari website"
@@ -159,6 +161,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .control(.toggleVisualRecord): self = .screenVideo
         case .control(.toggleSteadySampling): self = .steadySampling
         case .control(.toggleKeepUnreadAddressLocally): self = .unreadAddress
+        case .control(.toggleMicrophone): self = .recordMicrophone
         case .control(.toggleCallMode): self = .systemAudio
         case .browserAudioSettings: self = .browserAudio
         case .openAIApps: self = .connectApps
