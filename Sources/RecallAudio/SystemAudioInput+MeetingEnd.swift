@@ -49,11 +49,11 @@ extension SystemAudioInput {
             sessionAway = away
         }
         let surveyedAt = now()
-        guard
-            case .success((.only, _)) = await surveyedFilter(
-                surveyedAt: surveyedAt,
-                session: current
-            ), allowsEnding(generation: generation)
+        let checked = await surveyedFilter(surveyedAt: surveyedAt, session: current)
+        if case .failure(let error) = checked, !(error is CancellationError) {
+            endCall(generation, because: .checkFailed)
+        }
+        guard case .success((.only, _)) = checked, allowsEnding(generation: generation)
         else { return .unsafe }
         let changed = events.filter { $0 <= surveyedAt }.min()
         let (released, dropped) = tail.release(surveyedAt: surveyedAt, suspectFrom: changed)

@@ -35,19 +35,22 @@ public struct AudioSilence: Equatable, Sendable {
     public var reason: String?
     public var details: [String]
     public var whilePlaying: [PlaybackSilence]
+    public var findings: [String: [String]]
 
     public init(
         bundleIDs: Set<String>,
         everything: Bool = false,
         reason: String? = nil,
         details: [String] = [],
-        whilePlaying: [PlaybackSilence] = []
+        whilePlaying: [PlaybackSilence] = [],
+        findings: [String: [String]] = [:]
     ) {
         self.bundleIDs = bundleIDs
         self.everything = everything
         self.reason = reason
         self.details = details
         self.whilePlaying = whilePlaying
+        self.findings = findings
     }
 }
 

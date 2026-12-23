@@ -24,6 +24,7 @@ private struct EndingCall {
     let epoch = OSAllocatedUnfairLock<Int?>(initialState: 0)
     let onControl = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     let reports = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    let logged = OSAllocatedUnfairLock<[String]>(initialState: [])
     let handler = CollectingHandler()
     let context: CaptureContext
     let source: FakeSystemAudioSource
@@ -39,7 +40,7 @@ private struct EndingCall {
         let app = ListedApp(processID: 10, bundleID: bundleID)
         self.app = app
         let (clock, survey, control, epoch) = (clock, survey, control, epoch)
-        let onControl = onControl
+        let (onControl, logged) = (onControl, logged)
         let (deadline, sourceDeadline) = (deadline, sourceDeadline)
         let source = FakeSystemAudioSource(apps: [app, next], heard: { clock.heard(at: $0) })
         self.source = source
@@ -58,7 +59,8 @@ private struct EndingCall {
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await deadline.wait() }),
             sourceDeadline: SurveyDeadline(sleep: { _ in await sourceDeadline.wait() }),
-            ledger: AudioHoldLedger(write: { _ in })
+            ledger: AudioHoldLedger(write: { _ in }),
+            logSurvey: { line in logged.withLock { $0.append(line) } }
         )
         recorder = AudioRecorder(
             context: self.context,
@@ -187,6 +189,113 @@ private struct EndingCall {
         await recorder.stop()
         await recorder.waitForChunkHandler()
         try? FileManager.default.removeItem(at: context.dataDirectory)
+    }
+}
+
+struct CallStopTests {
+    enum Cause: CaseIterable, Sendable {
+        case notRunning, runningChanged, notShared, withoutID, changed, twice
+        case everySound, window, excluded, noPermission
+
+        var line: String {
+            switch self {
+            case .notRunning: "the call app is not in the list of running apps"
+            case .runningChanged: "the running app has a different ID or is listed twice"
+            case .notShared: "the call app is not in the screen recording list"
+            case .withoutID: "the call app has no ID in the screen recording list"
+            case .changed: "the call app has a different ID in the screen recording list"
+            case .twice: "the call app is twice in the screen recording list"
+            case .everySound:
+                "a privacy check muted every sound; unreadable window, 600x400, layer 0"
+            case .window:
+                "a privacy check muted the call app; private window, 500x500, layer 0"
+            case .excluded: "the call app is excluded"
+            case .noPermission: "Screen Recording is not allowed"
+            }
+        }
+    }
+
+    private func stops(_ call: EndingCall) -> [String] {
+        call.logged.withLock { $0.filter { $0.hasPrefix("call sound stopped") } }
+    }
+
+    @Test(arguments: Cause.allCases)
+    func aCallThatStopsSaysWhyOnceInFixedWords(_ cause: Cause) async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        let other = ListedApp(processID: call.app.processID, bundleID: "com.example.new")
+        let nameless = ListedApp(processID: call.app.processID, bundleID: "")
+        func list(_ apps: [ListedApp]) { call.source.answerNext([apps, apps]) }
+        var silence = AudioSilence(bundleIDs: [])
+        switch cause {
+        case .notRunning: call.source.setApps([call.next])
+        case .runningChanged: call.source.setApps([other, call.next])
+        case .notShared: list([call.next])
+        case .withoutID: list([nameless, call.next])
+        case .changed: list([other, call.next])
+        case .twice: list([call.app, other])
+        case .everySound:
+            silence = call.privateBrowser
+            silence.everything = true
+        case .window: silence = call.privateBrowser
+        case .excluded: silence.bundleIDs = [call.app.bundleID]
+        case .noPermission: call.source.setPermission(.missing("Screen Recording"))
+        }
+        silence.findings = [
+            call.app.bundleID: ["private window, 500x500, layer 0"],
+            "com.example.browser": ["unreadable window, 600x400, layer 0"],
+        ]
+        call.survey.set(silence)
+        await call.input.refreshFilter()
+        #expect(call.input.meeting.approvedApp == nil)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(stops(call) == ["call sound stopped: " + cause.line])
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+    }
+
+    @Test func aStopNamesEightWindowsAndCountsTheRest() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        var silence = AudioSilence(bundleIDs: [], everything: true)
+        silence.findings = [
+            "com.example.browser": (1...9).map { "unreadable window, \($0)x5" },
+            "com.example.other": ["private window, 7x7"],
+        ]
+        call.survey.set(silence)
+        await call.input.refreshFilter()
+        let shown = ["private window, 7x7"] + (1...7).map { "unreadable window, \($0)x5" }
+        #expect(
+            stops(call) == [
+                "call sound stopped: a privacy check muted every sound; "
+                    + shown.joined(separator: "; ") + "; 2 more"
+            ]
+        )
+        await call.close()
+    }
+
+    @Test func aFailedLastCheckSaysSo() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.source.setListingFails(true)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(
+            stops(call) == ["call sound stopped: the privacy check failed or took too long"]
+        )
+        #expect(try call.saved().isEmpty)
+        await call.close()
+    }
+
+    @Test func aCallThatEndsNormallyLogsNoStop() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.hangUp()
+        #expect(await call.report() == true)
+        #expect(stops(call).isEmpty)
+        await call.close()
     }
 }
 
