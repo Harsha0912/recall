@@ -22,7 +22,8 @@ enum PerfDated {
         func time(_ place: Int) throws -> Date {
             try edge.reset()
             try edge.bind(place, at: 1)
-            precondition(try edge.step())
+            let isThere = try edge.step()
+            precondition(isThere)
             return edge.date(at: 0)
         }
         let count = try whole.moments.count()
