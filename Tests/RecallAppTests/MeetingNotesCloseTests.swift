@@ -293,6 +293,52 @@ struct MeetingNotesCloseTests {
         #expect(model.draft.notes.isEmpty)
     }
 
+    @Test func updatesWaitOnlyForUncopiedEdits() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        #expect(!stage.notes.blocksUpdates)
+        let (_, model) = try stage.open()
+        #expect(!stage.notes.blocksUpdates)
+        #expect(stage.notes.updateWait == nil)
+        model.editNotes("Order the ninety")
+        #expect(stage.notes.blocksUpdates)
+        #expect(stage.notes.updateWait == .held(.userInteraction))
+        model.copy(notes: true)
+        #expect(!stage.notes.blocksUpdates)
+        #expect(stage.notes.updateWait == nil)
+        stage.board.clearContents()
+        #expect(stage.notes.blocksUpdates)
+        stage.notes.close()
+        #expect(!stage.notes.blocksUpdates)
+    }
+
+    @Test func aQuitFromOutsideIsRefusedAndNeverHappensLater() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        #expect(!stage.notes.refusesToQuit())
+        let (window, model) = try stage.open()
+        #expect(!stage.notes.refusesToQuit())
+        model.editNotes("Order the ninety")
+        #expect(stage.notes.refusesToQuit())
+        _ = try await stage.sheet(on: window)
+        #expect(stage.notes.question?.messageText.contains("didn’t quit") == true)
+        #expect(stage.notes.refusesToQuit())
+        #expect(window.level == .floating)
+        try stage.press(1)
+        try await stage.wait("the question to go") { window.attachedSheet == nil }
+        #expect(window.level == .normal)
+        #expect(model.draft.notes == "Order the ninety")
+        stage.notes.askBeforeDiscarding(.quitting) { stage.finished += 1 }
+        _ = try await stage.sheet(on: window)
+        #expect(stage.notes.refusesToQuit())
+        try stage.press(0)
+        try await stage.wait("the notes to close") { stage.notes.window == nil }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(stage.finished == 0)
+        #expect(stage.board.string(forType: .string) == "Order the ninety")
+        #expect(!stage.notes.refusesToQuit())
+    }
+
     @Test func quittingWaitsForAnAnswerAndCancelKeepsTheDraft() async throws {
         let stage = try NotesStage()
         defer { stage.clean() }
