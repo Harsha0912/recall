@@ -117,7 +117,7 @@ func aCallBesideAnUnreadableBrowserWindowWarnsFromStartToEnd() async throws {
         state.sourceLines = [line]
         #expect(
             words(MenuModel.entries(for: state))
-                == ["Recording", "App sound isn’t recorded", "Keep Safari closed during calls"],
+                == ["Recording", "App sound isn’t recorded", "Quit Safari during calls"],
             "after \(second) seconds"
         )
         let settings = SettingsSection.diagnostics.entries(for: state)

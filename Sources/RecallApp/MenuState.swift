@@ -152,7 +152,7 @@ struct MenuState: Equatable {
             {
                 if fact.hasPrefix("a "), fact.hasSuffix(unread) {
                     let name = player ?? String(fact.dropFirst(2).dropLast(unread.count))
-                    return "Keep \(name) closed during calls"
+                    return "Quit \(name) during calls"
                 }
                 for (words, situation) in [
                     (privateWindow, "has a private window"),
