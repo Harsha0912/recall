@@ -74,8 +74,13 @@ private func makeModel(
     ended.issues = [session: .unverified, UUID(): .noMatch]
     model.refresh()
     #expect(model.imageHints.count == 1)
-    #expect(model.imageHints[session]?.contains("Steady Video Sampling") == true)
+    #expect(model.imageHints[session] == ScreenImagesNotice.brief)
     #expect(model.imageHints[other] == nil)
+    for issue in [VisualLookupIssue.noMatch, .withheld] {
+        ended.issues = [session: issue]
+        model.refresh()
+        #expect(model.imageHints[session] == ScreenImagesNotice.brief)
+    }
     ended.issues = [session: .otherDisplay]
     model.refresh()
     #expect(model.imageHints[session]?.contains("display") == true)
