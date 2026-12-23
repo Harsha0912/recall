@@ -5,6 +5,19 @@ import Testing
 
 @testable import RecallApp
 
+private let recordsExit: Void = {
+    guard getenv("RECALL_EXIT_TRACE") != nil else { return }
+    _ = atexit {
+        guard let path = getenv("RECALL_EXIT_TRACE") else { return }
+        let file = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        guard file >= 0 else { return }
+        var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
+        let count = backtrace(&frames, 64)
+        backtrace_symbols_fd(&frames, count, file)
+        close(file)
+    }
+}()
+
 @MainActor
 private final class NotesStage {
     let fixture: PanelSearchFixture
@@ -14,6 +27,7 @@ private final class NotesStage {
     var finished = 0
 
     init() throws {
+        _ = recordsExit
         _ = NSApplication.shared
         fixture = try PanelSearchFixture()
         notes = MeetingNotesWindow(board: board, present: { $0.orderBack(nil) })
