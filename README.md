@@ -23,6 +23,12 @@ Recall records four things while it is not paused:
 
 **Firefox isn't supported yet.** It doesn't share its pages with Recall, so their text and video are left out. A visible Firefox window can also keep system sound out of recordings. This isn't a problem with your settings. Safari and Chrome work.
 
+How well Recall reads text in common apps, tried with sample text on macOS 26:
+
+- **Works:** Terminal, TextEdit, Notes, Xcode, VS Code, PDFs in Preview, normal web pages in Safari and Chrome, and PDFs from a website in Safari. In VS Code, it can take up to about 20 seconds before your code is first saved.
+- **Doesn't work yet:** Firefox, PDF files from your Mac opened in Safari (use Preview), and pages that draw their text as a picture.
+- **Not tested yet:** Mail, Slack, Word, Excel, Numbers, Pages, Google Docs, and PDFs in Chrome.
+
 Audio becomes text with speaker labels, on the Mac. Screen text and transcripts are indexed for search by meaning too.
 
 What Recall never records:
