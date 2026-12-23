@@ -53,6 +53,12 @@ func videoStorageHoldExplainsThePauseAndOpensStorage(_ line: String) {
     #expect(state.videoStorageIssue == nil)
     state.isAway = false
     state.sourceLines.append("Audio: mic needs Microphone permission")
+    // Two active problems need Diagnostics. Once video resumes only permission remains.
+    #expect(state.videoStorageIssue == nil)
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    #expect(state.menuStatus == "Recording Limited")
+    state.sourceLines[0] = "Visual record: recording, disk space gap from yesterday"
+    #expect(state.videoStorageIssue == nil)
     #expect(state.menuWarning?.action == .settings(.permissions))
     #expect(state.menuStatus == "Microphone Access Needed")
     state.backupRemovalPending = true
