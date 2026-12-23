@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if localUpdates != nil {
             writer.updateReady = { [unowned self] in
                 updateWorkIdle() && !controller.state.backupRemovalPending
+                    && !meetingNotes.blocksUpdates
             }
             writer.databaseSchema = { [unowned self] in try? context?.database.schemaVersion() }
         }
@@ -137,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if meetingNotes.refusesToQuit() { return .terminateCancel }
         isQuitting = true
         PermissionGuide.shared.close()
         appUpdater.isQuitting = true
@@ -404,7 +406,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch request.kind {
         case .serverOn: setLocalServer(enabled: true)
         case .serverOff: setLocalServer(enabled: false)
-        case .quit: RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        case .quit:
+            if meetingNotes.refusesToQuit() {
+                statusWriter.quitRefusedAt = request.requestedAt
+                statusWriter.write(controller.state)
+            } else {
+                RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+            }
         }
     }
 

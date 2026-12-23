@@ -123,9 +123,9 @@ extension AppDelegate {
         case .retry:
             controller.retryStartup { start() }
         case .quit:
-            meetingNotes.askBeforeDiscarding { NSApp.terminate(nil) }
+            meetingNotes.askBeforeDiscarding(.quitting) { NSApp.terminate(nil) }
         case .quitClosingConnections:
-            meetingNotes.askBeforeDiscarding { [weak self] in
+            meetingNotes.askBeforeDiscarding(.quitting) { [weak self] in
                 self?.closesConnectionsOnQuit = true
                 NSApp.terminate(nil)
             }
