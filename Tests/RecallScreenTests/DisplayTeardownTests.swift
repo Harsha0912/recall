@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import ScreenCaptureKit
 import RecallCore
 import Testing

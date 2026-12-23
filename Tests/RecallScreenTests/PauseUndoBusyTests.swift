@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -15,7 +16,7 @@ private final class SaveHold: @unchecked Sendable {
 
     func hold() {
         lock.withLock { holding = true }
-        _ = release.wait(timeout: .now() + 60)
+        _ = release.wait(timeout: .now() + .seconds(longestWait))
     }
 
     func open() { release.signal() }

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -141,11 +142,7 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
     let frame = try #require(try reader.frame(nearest: moment(0)))
     #expect(try await reader.image(of: frame).width == 320)
 
-    let deadline = Date().addingTimeInterval(10)
-    while await cache.plaintextCount > 0, Date() < deadline {
-        try await Task.sleep(for: .milliseconds(20))
-    }
-    #expect(await cache.plaintextCount == 0)
+    try await waitUntil("the copy to go") { await cache.plaintextCount == 0 }
 }
 
 private struct EncryptedSegments {

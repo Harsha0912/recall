@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -20,7 +21,7 @@ private final class RetryGate: @unchecked Sendable {
             holding = true
             held += 1
         }
-        _ = release.wait(timeout: .now() + 60)
+        _ = release.wait(timeout: .now() + .seconds(longestWait))
     }
 
     func open() { release.signal() }

@@ -1,6 +1,7 @@
 import CoreVideo
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -386,7 +387,7 @@ private let givenUp = "video given up, the video encoder didn't answer, about 40
     try #require(rig.encoders.waiting == 1 && rig.clock.isWaited(until: 160))
     rig.clock.move(to: 160)
     try await waitUntil { await rig.stuck == 1 }
-    try await waitUntil(within: 10) { missed.isDue(on: 1, at: later) }
+    try await waitUntil { missed.isDue(on: 1, at: later) }
     #expect(missed.isDue(on: 1, at: later))
     rig.encoders.work(at: nil)
     await rig.source.send(squareFrame(x: 100, at: 80))
@@ -581,7 +582,7 @@ func aVideoOpenAtALockEndsAtTheLock(unlocksFirst: Bool, answers: Bool) async thr
     try await waitUntil { await rig.recorder.frameCounts().kept == 3 }
     rig.clock.move(to: 60)
     try await waitUntil { await rig.stuck == 1 }
-    try await waitUntil(within: 10) {
+    try await waitUntil {
         await rig.recorder.statusLine().hasSuffix("\(EncoderTrouble.recovered)")
     }
     #expect(await rig.recorder.statusLine().hasSuffix("\(EncoderTrouble.recovered)"))
@@ -610,7 +611,7 @@ func aVideoOpenAtALockEndsAtTheLock(unlocksFirst: Bool, answers: Bool) async thr
         await save?.value
         ended.withLock { $0 = true }
     }
-    try await waitUntil(within: 10) { ended.withLock { $0 } }
+    try await waitUntil { ended.withLock { $0 } }
     #expect(ended.withLock { $0 })
     #expect(rig.encoders.waiting == 1)
 

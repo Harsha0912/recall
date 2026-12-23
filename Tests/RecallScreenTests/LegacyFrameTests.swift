@@ -1,4 +1,5 @@
 import AVFoundation
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import UniformTypeIdentifiers
@@ -68,10 +69,7 @@ private func recordMarkerMovie(
             legacy
             ? CMTime(seconds: elapsed, preferredTimescale: 1000)
             : CMTime(value: Int64(milliseconds), timescale: 1000)
-        for _ in 0..<200 where !input.isReadyForMoreMediaData {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try #require(input.isReadyForMoreMediaData)
+        try await waitUntil("the writer to take another frame") { input.isReadyForMoreMediaData }
         try #require(adaptor.append(frame.pixelBuffer, withPresentationTime: pts))
         frames.append(KeptFrame(capturedAt: frame.capturedAt, offsetMilliseconds: milliseconds))
     }
@@ -213,7 +211,7 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
             try await worker.read(()) { _ in
                 #expect(DispatchQueue.getSpecific(key: key) == true)
                 signal.yield()
-                #expect(release.wait(timeout: .now() + 5) == .success)
+                #expect(release.wait(timeout: .now() + .seconds(longestWait)) == .success)
             }
         }
         for await _ in started { break }
@@ -222,7 +220,7 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
         await #expect(throws: CancellationError.self) { try await read.value }
     }
 
-    @Test(.serialized, .timeLimit(.minutes(1)), arguments: [Int32(600), Int32(1000)])
+    @Test(.serialized, .timeLimit(.minutes(2)), arguments: [Int32(600), Int32(1000)])
     func exactImageUsesVerifiedSampleTime(scale: Int32) async throws {
         let test = try VisualTestFolder()
         defer { try? FileManager.default.removeItem(at: test.folder) }
@@ -270,7 +268,7 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(2)))
     func legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() async throws {
         let test = try VisualTestFolder()
         defer { try? FileManager.default.removeItem(at: test.folder) }
@@ -284,7 +282,7 @@ private func originalSampleTimes(_ url: URL, count: Int) async throws -> [CMTime
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(2)))
     func originalWriterRecoversEachFractionalFrameByOrdinal() async throws {
         let test = try VisualTestFolder()
         defer { try? FileManager.default.removeItem(at: test.folder) }

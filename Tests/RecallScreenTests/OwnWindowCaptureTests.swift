@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import ScreenCaptureKit
 import Testing
 

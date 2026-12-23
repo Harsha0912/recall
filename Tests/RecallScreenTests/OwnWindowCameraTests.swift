@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallScreen
@@ -43,10 +44,6 @@ private final class Studio: @unchecked Sendable {
     }
 }
 
-private func reached(_ condition: () -> Bool) async throws {
-    while !condition() { try await Task.sleep(for: .milliseconds(5)) }
-}
-
 @Test(.timeLimit(.minutes(5)))
 func aCheckedRecallWindowIsPicturedAloneWithNoAppBesideIt() async throws {
     let windows = OwnWindows()
@@ -58,7 +55,7 @@ func aCheckedRecallWindowIsPicturedAloneWithNoAppBesideIt() async throws {
     try await Task.sleep(for: .milliseconds(80))
     #expect(studio.asked == 0)
     windows.approve(token)
-    try await reached { studio.kept.count == 1 }
+    try await waitUntil { studio.kept.count == 1 }
     let frame = try #require(studio.kept.first)
     #expect(frame.ownWindow == token && frame.displayID == 7)
     #expect(frame.apps == VisibleApps(bundleIDs: [OwnApp.bundleID], browserWindows: 0))
@@ -89,7 +86,7 @@ func aPictureIsThrownAwayWhenTheWindowChangesWhileItIsTaken(_ change: String) as
     }
     windows.show(9, as: token)
     windows.approve(token)
-    try await reached { studio.asked > 0 }
+    try await waitUntil { studio.asked > 0 }
     try await Task.sleep(for: .milliseconds(700))
     #expect(studio.kept.isEmpty)
 }
@@ -103,12 +100,12 @@ func anUnchangedRecallWindowIsPicturedOnceAndAScrolledOneAgain() async throws {
     let token = UUID()
     windows.show(9, as: token)
     windows.approve(token)
-    try await reached { studio.kept.count == 1 }
+    try await waitUntil { studio.kept.count == 1 }
     let asked = studio.asked
-    try await reached { studio.asked >= asked + 2 }
+    try await waitUntil { studio.asked >= asked + 2 }
     #expect(studio.kept.count == 1)
     studio.scroll(to: 160)
-    try await reached { studio.kept.count == 2 }
+    try await waitUntil { studio.kept.count == 2 }
     #expect(studio.kept.allSatisfy { $0.ownWindow == token })
 }
 
@@ -122,7 +119,7 @@ func newContentNeverTakesMoreThanTwoPicturesASecond() async throws {
         let token = UUID()
         windows.show(9, as: token)
         windows.approve(token)
-        try await reached { studio.kept.count == turn }
+        try await waitUntil { studio.kept.count == turn }
         #expect(studio.kept.last?.ownWindow == token)
     }
     let kept = studio.kept.map(\.heldAt)
@@ -151,7 +148,7 @@ func aPictureThatTakesLongIsKeptWhileItsPageStays() async throws {
     let token = UUID()
     windows.show(9, as: token)
     windows.approve(token)
-    try await reached { studio.kept.count == 1 || studio.asked > 1 }
+    try await waitUntil { studio.kept.count == 1 || studio.asked > 1 }
     #expect(studio.kept.map(\.ownWindow) == [token])
 }
 
@@ -164,7 +161,7 @@ func aStoppedCameraKeepsNothing() async throws {
     studio.whileTaking { camera.stop() }
     windows.show(9, as: token)
     windows.approve(token)
-    try await reached { studio.asked == 1 }
+    try await waitUntil { studio.asked == 1 }
     try await Task.sleep(for: .milliseconds(150))
     windows.show(9, as: UUID())
     #expect(studio.kept.isEmpty)
@@ -268,13 +265,13 @@ func anUnusedMacDoesNotDrawAnUnchangedWindowAgain() async throws {
     let token = UUID()
     windows.show(9, as: token)
     windows.approve(token)
-    try await reached { studio.kept.count == 1 }
+    try await waitUntil { studio.kept.count == 1 }
     try await Task.sleep(for: .milliseconds(1_800))
     #expect(studio.asked == 1)
     let next = UUID()
     windows.show(9, as: next)
     windows.approve(next)
-    try await reached { studio.kept.count == 2 }
+    try await waitUntil { studio.kept.count == 2 }
 }
 
 @Test func aConversionThatGetsStuckIsWaitedForOnceAndNeverPilesUp() async throws {

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallScreen
@@ -18,7 +19,7 @@ private final class SaveGate: @unchecked Sendable {
             retries += 1
             return !isOpen
         }
-        if mustWait { _ = release.wait(timeout: .now() + 60) }
+        if mustWait { _ = release.wait(timeout: .now() + .seconds(longestWait)) }
     }
 
     func open() {

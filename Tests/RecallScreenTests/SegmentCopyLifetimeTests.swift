@@ -28,14 +28,6 @@ private struct Segments {
         (try? FileManager.default.contentsOfDirectory(atPath: store.playbackFolder.path)) ?? []
     }
 
-    func waitUntilNoCopies() async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !copies().isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        return copies().isEmpty
-    }
-
     func remove() {
         try? FileManager.default.removeItem(at: folder)
     }
@@ -63,7 +55,7 @@ func anIdleCopyLastsOnlyAsLongAsItsRecording(anotherProcess: Bool) async throws 
         try segments.store.folder.delete(path)
     }
 
-    #expect(try await segments.waitUntilNoCopies())
+    try await waitUntil("the copy to go") { segments.copies().isEmpty }
     #expect(await cache.plaintextCount == 0)
     let retry = await cache.acquire(path, from: segments.store)
     await #expect(throws: (any Error).self) { try await retry.plaintext.value }
@@ -85,10 +77,7 @@ func anIdleCopyLastsOnlyAsLongAsItsRecording(anotherProcess: Bool) async throws 
 
     try segments.store.folder.delete(first)
 
-    let deadline = ContinuousClock.now + .seconds(10)
-    while segments.copies().count > 1, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(5))
-    }
+    try await waitUntil("the first copy to go") { segments.copies().count <= 1 }
     #expect(segments.copies() == [kept.lastPathComponent])
     await cache.release(old, failed: true)
     let again = await cache.acquire(second, from: segments.store)
@@ -134,7 +123,7 @@ func anIdleCopyLastsOnlyAsLongAsItsRecording(anotherProcess: Bool) async throws 
         let read = await lease.plaintext.result
         await cache.release(lease, failed: (try? read.get()) == nil)
         try await deletion.value
-        try #require(try await segments.waitUntilNoCopies(), "round \(round)")
+        try await waitUntil("the copy of round \(round) to go") { segments.copies().isEmpty }
         #expect(await cache.plaintextCount == 0, "round \(round)")
     }
 }
@@ -146,10 +135,11 @@ func anIdleCopyLastsOnlyAsLongAsItsRecording(anotherProcess: Bool) async throws 
         let path = try segments.add("round-\(round)", bytes: 60_000_000)
         let cache = DecryptedSegmentCache()
         let lease = await cache.acquire(path, from: segments.store)
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(longestWait)
         while segments.copies().isEmpty, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(1))
         }
+        try #require(!segments.copies().isEmpty, "round \(round) made no copy")
         try segments.store.folder.delete(path)
         try await Task.sleep(for: .milliseconds(3))
 
@@ -184,9 +174,5 @@ func anIdleCopyLastsOnlyAsLongAsItsRecording(anotherProcess: Bool) async throws 
         await cache.clear()
     }
 
-    let deadline = ContinuousClock.now + .seconds(10)
-    while openDescriptors() > 0, ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(5))
-    }
-    #expect(openDescriptors() == 0)
+    try await waitUntil("the recording to be closed") { openDescriptors() == 0 }
 }
