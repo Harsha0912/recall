@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import RecallAudioEngine
 import os
 
 final class MicrophoneInput: AudioInput, @unchecked Sendable {
@@ -13,13 +14,16 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
 
     private let isAway: @Sendable () -> Bool
     private let isPaused: @Sendable () -> Bool
+    private let isAnyConnected: @Sendable () -> Bool
 
     init(
         isAway: @escaping @Sendable () -> Bool,
-        isPaused: @escaping @Sendable () -> Bool = { false }
+        isPaused: @escaping @Sendable () -> Bool = { false },
+        isAnyConnected: @escaping @Sendable () -> Bool = { MicrophoneDevice.isAnyConnected() }
     ) {
         self.isAway = isAway
         self.isPaused = isPaused
+        self.isAnyConnected = isAnyConnected
     }
 
     func savePermission(generation: Int) -> AudioSavePermission {
@@ -31,7 +35,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             ? .granted : .missing("Microphone")
     }
 
-    func hasDevice() async -> Bool { MicrophoneDevice.isAnyConnected() }
+    func hasDevice() async -> Bool { isAnyConnected() }
 
     func start(
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
@@ -41,6 +45,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             stopLocked()
             starts += 1
             let start = starts
+            guard isAnyConnected() else { throw AudioInputError.noDevice("microphone") }
             let changed: @Sendable () -> Void = { [weak self] in
                 DispatchQueue.global().async { [weak self] in
                     guard let self else { return }
@@ -57,13 +62,19 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 if self.engine == nil { removeDefaultInputListener() }
             }
             let engine = AVAudioEngine()
-            let input = engine.inputNode
+            let input = try SafeAudioEngine.input(of: engine)
             let usesBuiltIn = startup?.builtIn.map { Self.select($0, on: input) } ?? false
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else {
-                throw AudioInputError.noDevice("microphone")
+            let format = try SafeAudioEngine.outputFormat(of: input)
+            let deviceFormat = try SafeAudioEngine.inputFormat(of: input)
+            guard MicrophoneDevice.hasSound(rate: format.sampleRate, channels: format.channelCount),
+                MicrophoneDevice.hasSound(
+                    rate: deviceFormat.sampleRate,
+                    channels: deviceFormat.channelCount
+                )
+            else {
+                throw AudioInputError.notReady("microphone")
             }
-            let deviceRate = input.inputFormat(forBus: 0).sampleRate
+            let deviceRate = deviceFormat.sampleRate
             guard !usesBuiltIn || format.sampleRate == deviceRate else {
                 throw AudioInputError.unsupportedFormat(
                     "\(format.sampleRate) Hz from a \(deviceRate) Hz microphone"
@@ -72,7 +83,9 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             let resampler = try AudioResampler(from: format)
             let batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
             let firstBuffer = OSAllocatedUnfairLock(initialState: true)
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, time in
+            try SafeAudioEngine.installTap(on: input, bufferSize: 4096, format: format) {
+                buffer,
+                time in
                 let duration = Double(buffer.frameLength) / format.sampleRate
                 let isFirst = firstBuffer.withLock { first in
                     defer { first = false }
@@ -106,11 +119,10 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 object: engine,
                 queue: nil
             ) { _ in changed() }
-            engine.prepare()
             do {
-                try engine.start()
+                try SafeAudioEngine.start(engine)
             } catch {
-                input.removeTap(onBus: 0)
+                SafeAudioEngine.stop(engine)
                 removeObserver()
                 self.batcher.withLock { $0 = nil }
                 throw error
@@ -138,7 +150,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
     }
 
     private static func select(_ id: AudioDeviceID, on input: AVAudioInputNode) -> Bool {
-        guard let unit = input.audioUnit else { return false }
+        guard let unit = SafeAudioEngine.audioUnit(of: input) else { return false }
         var device = id
         let status = AudioUnitSetProperty(
             unit,
@@ -190,8 +202,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
         removeObserver()
         removeDefaultInputListener()
         if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+            SafeAudioEngine.stop(engine)
             self.engine = nil
         }
         let closing = batcher.withLock { current in

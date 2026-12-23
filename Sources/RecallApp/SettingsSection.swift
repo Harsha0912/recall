@@ -32,6 +32,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let microphoneNote =
         "Saves speech your microphone hears, and its transcript. When off, nothing new is saved from the microphone, and meeting notes can’t use it. Earlier recordings stay."
 
+    static let noMicrophoneNote =
+        "No microphone is connected. Recall starts using one by itself when you connect it."
+
     static let callModeNote =
         "Records sound from other apps, including people on calls. Get their consent first."
 
@@ -104,6 +107,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 checked: state.control.microphoneEnabled
             )
             entries.append(.info(Self.microphoneNote))
+            if state.lacksMicrophone { entries.append(.info(Self.noMicrophoneNote)) }
             if state.control.microphoneIsUnknown {
                 button("Keep Microphone Off", .control(.keepMicrophoneOff))
             }

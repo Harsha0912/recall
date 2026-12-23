@@ -97,6 +97,11 @@ struct MenuState: Equatable {
         case limited = "System audio may be limited."
     }
 
+    var lacksMicrophone: Bool {
+        control.recordsMicrophone && phase == .recording
+            && sourceLines.contains { $0.hasPrefix("Audio: mic not connected") }
+    }
+
     var systemAudioWarning: String? {
         audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }

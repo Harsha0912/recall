@@ -104,9 +104,13 @@ Depends on RecallCore and RecallStorage. Reading the screen, and the visual reco
 
 To see the reader work on your own Mac, run `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`. It prints what it read from the front app and every open browser. Your terminal app needs the Accessibility permission (System Settings, Privacy & Security, Accessibility).
 
+### RecallAudioEngine
+
+A small Objective-C target that only RecallAudio uses. It starts and stops the microphone's `AVAudioEngine` and turns an exception from macOS into an error, because Swift can't catch one.
+
 ### RecallAudio
 
-Depends on RecallCore, RecallStorage and FluidAudio (only its `Diarizer` trait). Audio capture and speech to text. `AudioRecorder` records the microphone and system audio, and `TranscriptionPipeline` turns each saved chunk into transcript rows. Only the files in `RecallAudio/Engines` import FluidAudio. "Audio capture" and "Transcription and speaker labels" below describe them.
+Depends on RecallAudioEngine, RecallCore, RecallStorage and FluidAudio (only its `Diarizer` trait). Audio capture and speech to text. `AudioRecorder` records the microphone and system audio, and `TranscriptionPipeline` turns each saved chunk into transcript rows. Only the files in `RecallAudio/Engines` import FluidAudio. "Audio capture" and "Transcription and speaker labels" below describe them.
 
 ### RecallEmbeddings
 
@@ -276,7 +280,7 @@ MicrophoneInput (AVAudioEngine tap)        SystemAudioInput (ScreenCaptureKit)
                        ChunkQueue (one task) -> AudioChunkHandler (transcription)
 ```
 
-- **Inputs.** `AudioInput` is the protocol between a device and a `StreamRecorder`. `MicrophoneInput` and `SystemAudioInput` are the real ones. Tests use `FakeAudioInput`, which hands over generated samples, so CI needs no microphone and no permission. Both real inputs check their permission without a dialog (`AVCaptureDevice.authorizationStatus`, `CGPreflightScreenCaptureAccess`) before every start.
+- **Inputs.** `AudioInput` is the protocol between a device and a `StreamRecorder`. `MicrophoneInput` and `SystemAudioInput` are the real ones. Tests use `FakeAudioInput`, which hands over generated samples, so CI needs no microphone and no permission. Both real inputs check their permission without a dialog (`AVCaptureDevice.authorizationStatus`, `CGPreflightScreenCaptureAccess`) before every start. On a Mac without a microphone, `StreamRecorder` looks for one again every 5 s.
 - **Chunking.** `AudioChunker` is a plain value with no threads or files. It judges every 30 ms frame with a `VoiceActivityDetector` (`EnergyVoiceDetector`, which tracks the room's noise floor) only to find a pause to cut at. Every sample lands in exactly one chunk. The numbers live in `ChunkingRules`.
 - **Saving.** `AudioSegmentSaver` encodes each chunk with `AACFile` in memory. It writes the encrypted clip into `media/audio/` and inserts the `AudioSegment`. At startup it removes any leftover clips from the temporary folder used by older releases.
 - **Handing over.** `ChunkQueue` passes saved chunks, with their `audioSegmentID`, to the `AudioChunkHandler` on its own task, so a slow model never holds up recording. It holds at most 40 chunks. Past that, chunks are still saved but not handed over.

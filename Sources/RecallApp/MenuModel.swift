@@ -334,6 +334,7 @@ extension MenuState {
         case .asleep: "Paused While Asleep"
         case .away: "Paused While Locked"
         case .paused where closingNote != nil: "Pausing • Still Closing a Recorder"
+        case .recording where lacksMicrophone: "Recording • No Microphone"
         default: stateLine
         }
     }

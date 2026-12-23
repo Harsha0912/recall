@@ -158,11 +158,13 @@ extension AudioInput {
 
 enum AudioInputError: Error, CustomStringConvertible {
     case noDevice(String)
+    case notReady(String)
     case unsupportedFormat(String)
 
     var description: String {
         switch self {
         case .noDevice(let what): "no \(what) found"
+        case .notReady(let what): "the \(what) isn’t ready"
         case .unsupportedFormat(let format): "cannot convert audio format \(format)"
         }
     }
