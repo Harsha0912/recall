@@ -322,7 +322,7 @@ extension MenuState {
             permissionProblem == Self.screenAccessNeeded && control.recordsMicrophone
             && !lacksMicrophone
             && !sourceLines.contains { $0.hasPrefix("Audio: mic needs ") }
-        return shownQuietStop != nil
+        return shownQuietStop != nil || isScreenStuck
             || sourceFailure { line in
                 others.contains(where: line.hasPrefix)
                     || speechFails && line.hasPrefix("Transcription: ")

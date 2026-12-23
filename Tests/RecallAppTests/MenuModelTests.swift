@@ -1097,3 +1097,20 @@ func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {
     #expect(state.videoNote.isEmpty)
     #expect(state.menuStatus == "Recording")
 }
+
+@Test func aMissingMicrophonePermissionDoesNotHideAStuckScreen() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.control.visualRecordEnabled = false
+    state.sourceLines = [
+        "Visual record: not answering after 10 s",
+        "Audio: mic needs Microphone permission, system off",
+    ]
+    #expect(state.menuStatus == "Microphone Access Needed")
+    #expect(state.menuWarning?.action == .settings(.permissions))
+    state.screenIsHeld = true
+    #expect(state.menuStatus == "Recording Limited")
+    #expect(state.statusPageLine == "Recording Limited")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+}
