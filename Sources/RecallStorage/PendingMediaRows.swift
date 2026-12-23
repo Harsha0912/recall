@@ -96,6 +96,46 @@ public enum PendingMediaRows {
         return report
     }
 
+    package static func audio(
+        startedFrom start: Date,
+        to end: Date,
+        in files: EncryptedFileStore
+    ) -> [AudioSegment] {
+        let days = Set(
+            [start, end].map { MediaFolder.day(kind: .audio, date: $0) }
+        )
+        return days.flatMap { day -> [AudioSegment] in
+            let folder = files.folder.dataDirectory.appendingPathComponent(day)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.filter(isSidecar).compactMap { name -> AudioSegment? in
+                guard case .audio(let clip)? = try? note(at: "\(day)/\(name)", in: files),
+                    clip.startedAt >= start, clip.startedAt < end
+                else { return nil }
+                return clip
+            }
+        }
+    }
+
+    package static func audioFiles(
+        writtenSince start: Date,
+        until end: Date,
+        in files: EncryptedFileStore
+    ) -> [String] {
+        let days = Set(
+            [start.addingTimeInterval(-86_400), start, end, end.addingTimeInterval(86_400)].map {
+                MediaFolder.day(kind: .audio, date: $0)
+            }
+        )
+        return days.flatMap { day -> [String] in
+            let folder = files.folder.dataDirectory.appendingPathComponent(day)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.filter { name in
+                !name.hasPrefix(".") && name.hasSuffix(".\(EncryptedFileFormat.fileExtension)")
+                    && (modified(folder.appendingPathComponent(name)) ?? .distantFuture) >= start
+            }.map { "\(day)/\($0)" }
+        }
+    }
+
     public static func count(in folder: MediaFolder) -> Int {
         sidecars(in: folder).count
     }

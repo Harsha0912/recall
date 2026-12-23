@@ -5,14 +5,16 @@ import RecallStorage
 extension StreamWorker {
     static let mostWaits = 20
     static let waitLength: TimeInterval = 0.5
-    private static let longestClip: TimeInterval = 60
+    static let longestClip: TimeInterval = 60
 
     func transcribeWaitingClips(before chunk: AudioChunk) async throws -> Bool {
-        guard storedAudio != nil, let own = chunk.audioSegment?.identity else { return true }
+        guard storedAudio != nil, let clip = chunk.audioSegment, let own = clip.identity else {
+            return true
+        }
         let earlier = try waitingClips(leadingTo: chunk.startedAt, besides: own)
-        droppable.insert(own)
-        defer { droppable.remove(own) }
-        for clip in earlier where !droppedLate.contains(own) {
+        droppable[own] = clip
+        defer { droppable[own] = nil }
+        for clip in earlier where !isDropped(own) {
             if await catchUp(clip) { continue }
             if let modelFailure { throw modelFailure }
             needsCatchUp = true
@@ -22,7 +24,7 @@ extension StreamWorker {
             }
             break
         }
-        return !droppedLate.contains(own)
+        return !isDropped(own)
     }
 
     private func waitingClips(leadingTo start: Date, besides own: AudioSegment.Identity) throws
@@ -43,12 +45,14 @@ extension StreamWorker {
         }
     }
 
-    func hearOtherSide(of lines: [SpokenLine], droppable own: AudioSegment.Identity?) async throws {
-        guard let first = lines.first, let last = lines.last else { return }
-        if let own { droppable.insert(own) }
-        defer { if let own { droppable.remove(own) } }
+    func hearOtherSide(of lines: [SpokenLine], from clip: AudioSegment) async throws {
+        guard let first = lines.first, let last = lines.last, let own = clip.identity else {
+            return
+        }
+        droppable[own] = clip
+        defer { droppable[own] = nil }
         let other: AudioStream = stream == .mic ? .system : .mic
-        func isDropped() -> Bool { own.map(droppedLate.contains) ?? false }
+        func isDropped() -> Bool { self.isDropped(own) }
         func unheard() throws -> [AudioSegment] {
             try waitingClips(
                 of: other,
@@ -83,6 +87,10 @@ extension StreamWorker {
 
     private func listenOnly(to clip: AudioSegment) async throws {
         guard let identity = clip.identity, !heardWords.hasHeard(identity) else { return }
+        guard !claims.isTaken(identity) else {
+            stoppedWaitingFor.insert(identity)
+            return
+        }
         let deletes = heardWords.deletes(of: clip.stream)
         do {
             guard let storedAudio else { throw CocoaError(.fileNoSuchFile) }
@@ -91,7 +99,7 @@ extension StreamWorker {
                 stream: clip.stream,
                 startedAt: clip.startedAt
             )
-            guard !heardWords.hasHeard(identity) else { return }
+            guard !heardWords.hasHeard(identity), !claims.isTaken(identity) else { return }
             _ = heardWords.hear(
                 words,
                 stream: clip.stream,
