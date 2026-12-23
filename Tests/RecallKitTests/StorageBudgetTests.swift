@@ -390,6 +390,22 @@ func aRecordingThatIsOnlyInTheBackupOutlivesTheCleanupForSpace(marker: String?) 
 }
 
 @Test(arguments: [true, false])
+func aRestoreWithoutAReadableDateKeepsEveryRecordingForSpace(isRestored: Bool) throws {
+    let fixture = try BudgetFixture()
+    for hours in [150.0, 100] { try fixture.addVideo(hoursAgo: hours) }
+    let start = try fixture.total()
+    if isRestored {
+        let url = fixture.media.dataDirectory.appendingPathComponent(RestoredBackup.fileName)
+        try Data("{}".utf8).write(to: url)
+    }
+
+    let report = try fixture.run(budget: start - Int64(fileBytes) / 2)
+
+    #expect(report.budget?.videoSegments.count == (isRestored ? 0 : 1))
+    #expect(fixture.media.bytes(of: .video) == Int64(fileBytes) * (isRestored ? 2 : 1))
+}
+
+@Test(arguments: [true, false])
 func theDateQuestionCountsRecordingsThatAreOnlyInTheBackup(hasBackup: Bool) throws {
     let fixture = try BudgetFixture()
     try fixture.addVideo(hoursAgo: 1_000)

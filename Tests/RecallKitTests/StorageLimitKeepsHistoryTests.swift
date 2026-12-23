@@ -238,6 +238,37 @@ func aLowDiskDoesNotDeleteTheHistoryAlreadyThere(freeGB: Int64) throws {
     #expect(lost == added || lost == added - 1)
 }
 
+@Test(arguments: [nil, 20.0])
+func playedRecordingsFromBeforeARestoreStayAndCostNoNewerOnes(limitGB: Double?) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 7)
+    defer { history.remove() }
+    try RestoredBackup(account: "made-up", backup: UUID(), restoredAt: history.date(-200))
+        .save(in: history.folder)
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, policy(limitGB), at: 0, free: gigabyte)
+    let newer = try history.videoFiles()
+    #expect(newer.count == 56)
+    for piece in 0..<8 { try history.addVideo(at: -210 - Double(piece)) }
+    let played = try history.videoFiles().subtracting(newer)
+
+    for run in 1...3 {
+        try history.clean(&schedule, policy(limitGB), at: Double(run * 6), free: 0)
+        #expect(try history.videoFiles() == newer.union(played))
+    }
+    var added = 0
+    for run in 4...7 {
+        for piece in 0..<2 {
+            try history.addVideo(at: Double(run * 6 - piece - 1))
+            added += 1
+        }
+        try history.clean(&schedule, policy(limitGB), at: Double(run * 6), free: 0)
+        let left = try history.videoFiles()
+        #expect(played.isSubset(of: left))
+        #expect(newer.subtracting(left).count <= added)
+    }
+    #expect(try !newer.isSubset(of: history.videoFiles()))
+}
+
 @Test func textThatCannotBeDeletedDoesNotCostTheVideo() throws {
     let history = try History(videoPerDay: 160_000_000, days: 13)
     defer { history.remove() }

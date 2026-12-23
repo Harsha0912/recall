@@ -1,8 +1,9 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 struct RestoredBackup: Codable, Equatable {
-    static let fileName = "full-backup-source.json"
+    static let fileName = RecallConfig.restoredFileName
 
     var account: String
     var backup: UUID
@@ -16,6 +17,12 @@ struct RestoredBackup: Codable, Equatable {
         [fileName, FullBackupState.fileName].contains {
             FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent($0).path)
         }
+    }
+
+    static func keptForSpace(in dataDirectory: URL) -> Date {
+        let file = dataDirectory.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: file.path) else { return .distantPast }
+        return load(in: dataDirectory)?.restoredAt ?? .distantFuture
     }
 
     static func neverSent(in database: RecallDatabase) throws -> Set<String> {

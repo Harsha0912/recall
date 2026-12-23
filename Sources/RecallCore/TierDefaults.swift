@@ -24,6 +24,8 @@ public struct TierDefaults: Equatable, Sendable {
         storageBudgetGB: 50
     )
 
+    static let longestVideoDays = max(light.videoRetentionDays, heavy.videoRetentionDays)
+
     public static func forTier(_ tier: HardwareTier) -> TierDefaults {
         switch tier {
         case .light: .light

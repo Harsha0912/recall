@@ -134,9 +134,11 @@ private final class BackedUpMac: @unchecked Sendable {
             mediaFolder: MediaFolder(dataDirectory: new),
             policy: RetentionPolicy(videoDays: 14, audioDays: 30)
         )
+        var source = try #require(RestoredBackup.load(in: new))
+        source.restoredAt = .distantPast
+        try source.save(in: new)
         let jump = try job.dateJump(by: CleanupDates(dataDirectory: new), now: later)
         #expect(jump?.asks == true && jump?.isRestored == false)
-        var source = try #require(RestoredBackup.load(in: new))
         source.restoredAt = later
         try source.save(in: new)
         let after = try job.dateJump(by: CleanupDates(dataDirectory: new), now: later)

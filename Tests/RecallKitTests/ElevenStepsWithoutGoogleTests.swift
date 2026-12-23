@@ -394,6 +394,9 @@ private final class StepCopy: @unchecked Sendable {
         let first = try await copyWithABackup()
         first.quit()
         let new = try await restored()
+        var source = try #require(RestoredBackup.load(in: new.folder))
+        source.restoredAt = now.addingTimeInterval(-120)
+        try source.save(in: new.folder)
         if hasOwnBackup { try await new.backUpEverything(with: code) }
         let hotel = try new.addPage("hotel", at: now.addingTimeInterval(-60), bytes: 3_000_000)
         let onlyOnDrive = try keptPages.map(new.recording) + keptPages.map(new.sound)
@@ -407,6 +410,77 @@ private final class StepCopy: @unchecked Sendable {
         let files = try new.database.mediaFilePaths()
         for file in onlyOnDrive { #expect(files.contains(file), "\(file)") }
         for name in keptPages { try await new.play(name) }
+    }
+
+    @Test(arguments: [false, true])
+    func aCleanupForSpaceKeepsAnOldRecordingThatWasPlayed(hasOwnBackup: Bool) async throws {
+        let day: TimeInterval = 24 * 3_600
+        let first = StepCopy(drive)
+        try first.makeHistory()
+        let old = now.addingTimeInterval(-5 * day)
+        let india = try first.addPage("india", at: old, bytes: 3_000_000)
+        try await first.backUpEverything(with: code)
+        first.quit()
+        let new = try await restored()
+        var source = try #require(RestoredBackup.load(in: new.folder))
+        source.restoredAt = now
+        try source.save(in: new.folder)
+        if hasOwnBackup { try await new.backUpEverything(with: code) }
+        _ = try await #require(try new.backup().player()).restore(india)
+        let hotel = try new.addPage("hotel", at: now.addingTimeInterval(60), bytes: 1_000_000)
+        func onDrive() throws -> Bool {
+            let line = try #require(try new.database.currentBackupLine())
+            let of = hasOwnBackup ? line.id : try #require(line.source)
+            return drive.names().compactMap(RecordingName.init)
+                .contains { $0.line == of && $0.file == india }
+        }
+        func expectItStays() async throws {
+            if hasOwnBackup { try await new.copyRecordings() }
+            #expect(try new.isHere(india) && new.database.mediaFilePaths().contains(india))
+            #expect(try new.has("india") && onDrive())
+        }
+        let later = now.addingTimeInterval(3 * day)
+
+        let little = try limit(on: new, at: later, text: false) { _ in 1_000 }
+        let nothing = try cleanUp(new, at: later, little)
+        #expect(nothing.videoSegments.isEmpty && nothing.audioSegments.isEmpty)
+        try await expectItStays()
+
+        let more = try limit(on: new, at: later, text: false) { _ in 3_500_000 }
+        #expect(try cleanUp(new, at: later, more).videoSegments.map(\.file) == [hotel])
+        try await expectItStays()
+
+        let everything = try limit(on: new, at: later, text: true) { $0.total - 1 }
+        #expect(try cleanUp(new, at: later, everything).textRecords == 0)
+        try await expectItStays()
+
+        let deleted = try RecentDeleter(database: new.database, mediaFolder: new.recordings)
+            .delete(from: old.addingTimeInterval(-1), to: old.addingTimeInterval(30))
+        #expect(deleted.records.videoSegments.map(\.file) == [india])
+        #expect(try !new.isHere(india) && !new.has("india"))
+        if hasOwnBackup { try await new.sendTheDelete() }
+        #expect(try onDrive() != hasOwnBackup)
+    }
+
+    @Test(arguments: [nil, 7])
+    func aSmallerMacKeepsTheSecondWeekUnlessALimitWasSet(days: Int?) async throws {
+        let first = StepCopy(drive)
+        try first.makeHistory()
+        let old = now.addingTimeInterval(-10 * 24 * 3_600)
+        let india = try first.addPage("india", at: old)
+        try await first.backUpEverything(with: code)
+        first.quit()
+        let new = try await restored()
+        var config = RecallConfig(dataDirectory: new.folder)
+        config.visualRecord.retentionDays = days
+        let policy = RetentionPolicy.resolve(config: config, hardware: .light)
+
+        _ = try cleanUp(new, at: now, policy)
+
+        #expect(try new.database.mediaFilePaths().contains(india) == (days == nil))
+        #expect(try new.database.mediaFilePaths().contains(new.recording(of: "delta")))
+        let other = RecallConfig(dataDirectory: first.folder)
+        #expect(RetentionPolicy.resolve(config: other, hardware: .light).videoDays == 7)
     }
 
     @Test(arguments: [false, true], [1, 3])

@@ -1,6 +1,6 @@
 # Copy recordings and remove nothing here
 
-The full backup only copies. Turning it on removes nothing on this Mac and doesn't change when Recall deletes something. The time limits, the storage limit and Delete Recent work as they do without Google Drive.
+The full backup only copies. Turning it on removes nothing on this Mac and doesn't change when Recall deletes something. The time limits, the storage limit and Delete Recent work as they do without Google Drive. After a restore, the storage limit leaves out what is from before it, see the last section.
 
 The older setting, "Keep old video and audio on Google Drive", works the other way round: it takes old recordings off the Mac once they are on Drive. The full backup never turns it on, and Recall no longer offers it. Someone who already has it on can still turn it off.
 
@@ -50,7 +50,7 @@ Recordings that are on Drive and not on this Mac can't be played any more after 
 - A video gets its entry when its file closes, up to 5 minutes after it began. If the database was copied in between, a restore of that backup has the text of those minutes and not the video.
 - The app sends up to 100 recordings per run, so that the number in Settings keeps moving.
 - A first upload can take hours, and Recall never restarts for an update while recordings are being sent. So while an update is ready, the app leaves up to 2 minutes between two runs. The gap never gets longer, so an update that can't install doesn't stop the backup. An update still waits for the run that is going. If those runs are long and the Mac locks soon after its last use, an automatic update can keep missing the gap until the upload is done or Recall quits.
-- Recordings are gone from Drive once they pass this Mac's limits. This is a backup, not extra storage.
+- Recordings are gone from Drive once this Mac's limits delete them here. This is a backup, not extra storage.
 - While both Macs' folders exist, Drive holds the older recordings twice.
 
 Code: `FullBackup+Recordings.swift`, `StoredRecordings.swift` and `RecordingName.swift` in `Sources/RecallKit`. Tests: `FullBackupRecordingsTests.swift`.
@@ -62,5 +62,9 @@ Between the click on Delete and its result, no backup and no upload of recording
 ## Making room leaves alone what is only in the backup, with one exception
 
 On a restored Mac, many recordings are only on Google Drive. The storage limit picks only video and audio that is on this Mac. But deleting old text for room (`storage.deleteOldTextWhenFull`) deletes everything from that time, also the entries of recordings without a file here, and the backup then removes its copies. That frees no space on this Mac. So with a backup or after a restore, that cleanup stops at the first recording that has no file here (`StorageBudget.firstOnlyInBackup`), and says so. Browser video that Recall saved without an address doesn't count there, because it is never in the backup. Neither do recordings that the time limits remove in the same cleanup, so a dry run and the question below name the text that really goes. One exception stays: when text goes, later videos of Recall's own windows can go with it, also ones that are only in the backup.
+
+Playing such a recording puts its file on this Mac. Without another rule, the storage limit would pick it first, because it is old, and the backup would then remove its copy too. So on a restored Mac, that cleanup never picks a recording from before the restore, whether its file is here or not, and old text goes only up to the first of them. This stays so after the older backup is gone, because this Mac's own copy on Google Drive is then the only one. Those files don't count toward the limit either. If they did, playing old recordings would push out newer ones. The cost is that they come on top of the limit. Recall takes the time of the restore from `full-backup-source.json`. If that file can't be read, every recording is kept. This goes by dates. If a clock was wrong, also during the restore itself, a recording from before the restore can carry a later date. It then counts as a new one. Deleting by hand works as before, here and on Google Drive.
+
+Without a number in `config.json`, a small Mac keeps video for 7 days and a strong one for 14. A backup doesn't say which one made it. So a restored history without its own number keeps video for 14 days on every Mac, for good. A number the person set counts as it is.
 
 The time limits still apply to those recordings, as on the old Mac. A restore removes `cleanup-dates.json`, so Recall compares the date with the newest restored recording. If that is long ago, it asks first. The question says that the history was restored, counts recordings that are only in the backup, and says that deleting those is final.

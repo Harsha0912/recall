@@ -50,6 +50,13 @@ public struct RecallConfig: Equatable, Codable, Sendable {
 
     public static let legacyDatabaseFileName = "recall.db"
 
+    package static let restoredFileName = "full-backup-source.json"
+
+    var isRestored: Bool {
+        let file = dataDirectory.appendingPathComponent(Self.restoredFileName)
+        return FileManager.default.fileExists(atPath: file.path)
+    }
+
     public static var defaultDataDirectory: URL {
         defaultDataDirectory(home: FileManager.default.homeDirectoryForCurrentUser)
     }

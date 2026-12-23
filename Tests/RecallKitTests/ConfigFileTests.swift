@@ -134,7 +134,7 @@ func noBrokenConfigFileMessageSaysToDeleteIt(problem: String) throws {
 }
 
 @Test func configShowCoversEveryArea() throws {
-    var config = RecallConfig()
+    var config = RecallConfig(dataDirectory: URL(fileURLWithPath: "/made-up-recall-folder"))
     config.server = ServerSettings(enabled: true, port: 4040)
     config.audio = AudioSettings(multilingual: true)
     config.hotKeys = HotKeySettings(callMode: "")
@@ -163,7 +163,7 @@ func noBrokenConfigFileMessageSaysToDeleteIt(problem: String) throws {
 }
 
 @Test func theSummaryExplainsTheScreenSharingFilter() {
-    var config = RecallConfig()
+    var config = RecallConfig(dataDirectory: URL(fileURLWithPath: "/made-up-recall-folder"))
     let empty = ConfigSummary.lines(config: config, hardware: .light)
     #expect(empty.contains("Screen filter, apps:  none"))
     #expect(empty.contains("Screen filter, sites: none"))

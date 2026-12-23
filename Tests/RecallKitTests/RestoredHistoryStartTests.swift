@@ -160,7 +160,7 @@ func deleteRecentTreatsRestoredRecordingsAsItsOwn(manifestHasDate: Bool) async t
 }
 
 @Test(arguments: [true, false])
-func theStorageLimitCountsRestoredRecordings(manifestHasDate: Bool) async throws {
+func theStorageLimitCountsRecordingsOfADatabasePutBack(manifestHasDate: Bool) async throws {
     let history = try await MovedHistory(manifestHasDate: manifestHasDate)
     defer { history.remove() }
     try history.forgetRow(of: history.videos[2])

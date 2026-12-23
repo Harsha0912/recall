@@ -47,7 +47,7 @@ Every time the backup is turned on it gets a new ID. A backup that started befor
 
 ## Restoring
 
-A restore brings back the database. Recordings stay on Drive and are fetched when someone plays them. The older setting that keeps old video and audio on Drive stays off.
+A restore brings back the database. Recordings stay on Drive and are fetched when someone plays them. After that they are on this Mac too, and the storage limit leaves them alone. The older setting that keeps old video and audio on Drive stays off.
 
 Restoring does not turn the backup on for the new Mac. The person has to choose that.
 
