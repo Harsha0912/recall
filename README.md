@@ -270,7 +270,7 @@ Choose **Stop Meeting Notes** to end just this range. Afterward, open **Review L
 
 ## Delete recent history
 
-The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. Recall also deletes any copies of your history it made on this Mac before an upgrade, no matter how old they are. From a terminal:
+The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. After you confirm, wait for **Deletion result** before you quit Recall, log out, restart or shut down. Otherwise the delete may not finish. Recall also deletes any copies of your history it made on this Mac before an upgrade, no matter how old they are. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
