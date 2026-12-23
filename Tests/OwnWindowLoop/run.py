@@ -226,6 +226,15 @@ def enable_marker():
     return works
 
 
+def cost():
+    spent = subprocess.run(["/bin/ps", "-o", "time=", "-p", str(recall.pid)], capture_output=True, text=True).stdout.strip()
+    seconds = 0.0
+    for part in spent.replace("-", ":").split(":"):
+        seconds = seconds * 60 + float(part or 0)
+    files = [p.stat() for p in data.rglob("*.mp4*") if p.is_file()]
+    return {"at": time.time(), "cpu": seconds, "files": len(files), "bytes": sum(f.st_size for f in files)}
+
+
 def scene(name, how, script):
     mode(how)
     time.sleep(6)
@@ -261,6 +270,7 @@ def scene(name, how, script):
     step("behind", lambda: None, 1, kind="behind")
     mark(True)
     this["marked"] = time.time()
+    this["cost"] = [cost()]
     time.sleep(1)
     area = [280, 97, 720, 490]
     this["over"] = [w for w in drive("screen") or [] if w["pid"] not in known and w["frame"][0] < area[0] + area[2] and w["frame"][0] + w["frame"][2] > area[0] and w["frame"][1] < area[1] + area[3] and w["frame"][1] + w["frame"][3] > area[1] and 0 <= w["layer"] < 2000 and w["owner"] not in ("Window Server", "Dock")]
@@ -273,6 +283,7 @@ def scene(name, how, script):
     this["status"] = (status().get("sources") or [])[:30]
     time.sleep(14)
     this["ended"] = time.time()
+    this["cost"].append(cost())
     asking = [w["frame"] for w in drive("screen") or [] if w["owner"] == "UserNotificationCenter"]
     say("QUESTION FROM MACOS ON SCREEN", name, asking or "none")
     changes = [json.loads(x) for x in (work / "filter-log.jsonl").read_text().splitlines()] if (work / "filter-log.jsonl").exists() else []
@@ -553,6 +564,29 @@ def moved(step):
     step("closed", close, 2, kind="behind")
 
 
+def rest(step):
+    step("open", open_search, 1.2, kind="empty", title="Quick Search")
+    step("type copper", lambda: drive("type", 0.12, "copper"), 3, kind="copper", query="copper")
+    for number in range(5):
+        step(f"rest {number}", lambda: None, 6, kind="copper", query="copper", repeats=True)
+    step("result copper", lambda: drive("key", 36), 6, kind="detail copper", title="Opened memory")
+    for number in range(5, 8):
+        step(f"rest {number}", lambda: None, 6, kind="detail copper", title="Opened memory", repeats=True)
+    step("closed", close, 2, kind="behind")
+
+
+def wander(step):
+    this = result["scenes"][-1]
+    step("open", open_search, 1.2, kind="empty", title="Quick Search")
+    step("type copper", lambda: drive("type", 0.12, "copper"), 5, kind="copper", query="copper")
+
+    def move():
+        area = panel()
+        this["wandered"] = drive("wander", 20, area[0] + 360, area[1] + 375) if area else None
+    step("moving", move, 0.1, kind="copper", query="copper", repeats=True)
+    step("closed", close, 2, kind="behind")
+
+
 def lists_tool(*words):
     done = subprocess.run([str(work / f"count-{label}/ListCount"), str(data), SECRET, *map(str, words)], capture_output=True, text=True, timeout=120)
     for line in (done.stdout + done.stderr[-300:]).splitlines():
@@ -643,6 +677,14 @@ def collect(this, number):
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
     printed = table.lines(this, rows)
+    own = [s for s in this["shots"] if s["windowOnly"]]
+    first, last = this["cost"]
+    places = [r for r in rows if r["cursor"] != "-" and not r["cursor"].startswith("0/")]
+    printed.append(f"POINTER {label} {this['name']} {this['mode']}: new place in a picture in {len(places)} of {len(rows)} steps")
+    printed.append(f"COST {label} {this['name']} {this['mode']}: seconds {last['at'] - first['at']:.1f} app processor seconds {last['cpu'] - first['cpu']:.2f} new video files {last['files'] - first['files']} bytes {last['bytes'] - first['bytes']} pictures {len(this['shots'])} of Recall's window {len(own)}")
+    if this.get("wandered"):
+        begin, end = this["wandered"]
+        printed.append(f"WANDER {label}: {end - begin:.1f} s of moving, pictures of Recall's window in it {sum(begin + 1 <= s['at'] < end - 1 for s in own)}, after it {sum(s['at'] >= end - 1 for s in own)}")
     for gap in this.get("breaks", []):
         during = [s for s in this["shots"] if s["windowOnly"] and gap["from"] <= s["at"] < gap["to"]]
         worded = [s for s in this["shots"] if gap["word"] in table.plain(" ".join(s.get("field") or []))]
@@ -749,11 +791,11 @@ try:
         modes = []
     darkens = "dark" in modes
     breaking = "breaks" in modes
-    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened, "timeline": timeline, "pages": pages, "moved": moved, "resumes": resumes, "half": half}
+    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened, "timeline": timeline, "pages": pages, "moved": moved, "resumes": resumes, "half": half, "rest": rest, "wander": wander}
     for asked in [m for m in modes if m not in ("dark", "breaks")]:
         how, _, chosen = asked.partition(":")
         how = how.replace("-", " ")
-        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n not in ("opened", "timeline", "pages", "moved", "resumes", "half")])]:
+        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n not in ("opened", "timeline", "pages", "moved", "resumes", "half", "rest", "wander")])]:
             usual = marking
             if name == "resumes":
                 marking = "always"

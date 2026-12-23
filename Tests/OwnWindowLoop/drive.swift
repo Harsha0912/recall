@@ -160,6 +160,14 @@ func answer(_ words: [String]) -> Any {
     case "move":
         post(.mouseMoved, CGPoint(x: number(1), y: number(2)))
         return true
+    case "wander":
+        let begin = Date()
+        while Date().timeIntervalSince(begin) < number(1) {
+            let turn = Date().timeIntervalSince(begin) * Double.pi
+            post(.mouseMoved, CGPoint(x: number(2) + 60 * cos(turn), y: number(3) + 40 * sin(turn)))
+            pause(0.02)
+        }
+        return [begin.timeIntervalSince1970, Date().timeIntervalSince1970]
     case "click":
         for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
             post(type, CGPoint(x: number(1), y: number(2)))
