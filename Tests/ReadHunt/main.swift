@@ -43,6 +43,11 @@ func readPicture(_ path: String, _ name: String) throws {
         "\(name) picture: marks \(marks(in: text).count) of 25, \(text.count) characters,"
             + " \(wall) ms, cpu \(cpu) ms, \(picture.width) x \(picture.height)"
     )
+    if marks(in: text).count < 20 {
+        say(
+            "\(name) picture shows: \(text.split(whereSeparator: \.isNewline).prefix(45).joined(separator: " / ").prefix(700))"
+        )
+    }
 }
 
 func askTheApp(_ name: String) {
@@ -80,6 +85,81 @@ func askTheApp(_ name: String) {
         .map { "\($0.key) \($0.value.count)" }
     say("\(name) tree: \(count) parts, \(top.joined(separator: ", "))")
     say("\(name) marks in the app: \(spots.isEmpty ? "none" : spots.joined(separator: ", "))")
+}
+
+func value(_ node: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    var found: CFTypeRef?
+    let result = AXUIElementCopyAttributeValue(node, attribute as CFString, &found)
+    return result == .success ? found : nil
+}
+
+func below(_ node: AXUIElement) -> [AXUIElement] {
+    value(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+}
+
+func names(_ node: AXUIElement) -> [String] {
+    [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
+        .compactMap { value(node, $0) as? String }.filter { !$0.isEmpty }
+}
+
+func frontApp() -> AXUIElement? {
+    guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(element, 2)
+    return element
+}
+
+func closeWelcome(_ name: String, _ allowed: [String]) async throws {
+    for turn in 1...8 {
+        guard let app = frontApp() else { return }
+        let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
+        var waiting = value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let titles = waiting.map { names($0).first ?? "untitled" }
+        var buttons: [(String, AXUIElement)] = []
+        var count = 0
+        while let node = waiting.popLast(), count < 1_500 {
+            count += 1
+            let children = below(node)
+            if value(node, kAXRoleAttribute) as? String == kAXButtonRole {
+                let label = (names(node) + children.flatMap(names)).first ?? ""
+                if !label.isEmpty { buttons.append((label, node)) }
+            }
+            waiting += children
+        }
+        say(
+            "\(name) step \(turn): \(id), windows \(titles), buttons \(buttons.map(\.0).prefix(25))"
+        )
+        let hit = allowed.lazy.compactMap { wish in buttons.first { $0.0 == wish } }.first
+        guard let hit else { return }
+        let result = AXUIElementPerformAction(hit.1, kAXPressAction as CFString)
+        say("\(name) pressed [\(hit.0)], answer \(result.rawValue)")
+        try await Task.sleep(for: .seconds(3))
+    }
+}
+
+func pickMenu(_ letter: String) -> Bool {
+    guard let app = frontApp(), let bar = value(app, kAXMenuBarAttribute),
+        CFGetTypeID(bar) == AXUIElementGetTypeID()
+    else { return false }
+    let menus = below(unsafeDowncast(bar, to: AXUIElement.self))
+    for item in menus.flatMap(below).flatMap(below)
+    where value(item, kAXMenuItemCmdCharAttribute) as? String == letter
+        && value(item, kAXMenuItemCmdModifiersAttribute) as? Int == 0
+    {
+        return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+    return false
+}
+
+func pasteRows(_ name: String) async throws {
+    let rows = (10..<35).map { "MARK\($0)END garden plan and travel notes" }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(rows.joined(separator: "\n"), forType: .string)
+    let made = pickMenu("N")
+    try await Task.sleep(for: .seconds(3))
+    let pasted = pickMenu("V")
+    say("\(name): new document \(made), pasted \(pasted)")
+    try await Task.sleep(for: .seconds(2))
 }
 
 func press(_ key: CGKeyCode) {
@@ -142,6 +222,15 @@ if words[0].hasPrefix("picture:") {
 }
 guard AccessibilityReader.isTrusted else {
     say("\(words[0]): NOT ALLOWED to read windows")
+    exit(0)
+}
+if words[0].hasPrefix("close:") {
+    let allowed = words[1].split(separator: ",").map(String.init)
+    try await closeWelcome(String(words[0].dropFirst(6)), allowed)
+    exit(0)
+}
+if words[0].hasPrefix("paste:") {
+    try await pasteRows(String(words[0].dropFirst(6)))
     exit(0)
 }
 if words[0].hasPrefix("find:") {
