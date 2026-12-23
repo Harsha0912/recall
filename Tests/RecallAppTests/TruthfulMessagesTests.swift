@@ -44,3 +44,28 @@ func theFirstLineNeverSaysAllIsWellWhileACallIsNotSaved(_ system: String) {
     state.control.callMode = false
     #expect(state.menuStatus == "Recording")
 }
+
+@Test(arguments: [
+    "saving nothing (no system audio arrived)",
+    "saving nothing (no system audio arrived; silenced: a private window in Safari)",
+    "recording (silenced: a private window in Safari)", "needs Screen Recording permission",
+])
+func callNotesNeverClaimSoundThatIsNotSaved(_ system: String) {
+    for app in [MeetingApp.zoom, .teams, .meet] {
+        var state = recording("Audio: mic recording, system \(system), 0 clips saved")
+        state.meeting = MeetingStatus(active: MeetingEndpoint(app: app, pid: 14), episode: UUID())
+        let lost = app.displayName + " · Its sound isn’t being saved"
+        #expect(words(MenuModel.entries(for: state)).contains(lost))
+        state.meeting.microphoneOnly = true
+        #expect(state.meetingCaption == app.displayName + " · Microphone notes")
+        state.meeting.microphoneOnly = false
+        for down in [
+            "not answering after 10 s", "stop still running after 10 s", "failed to start",
+        ] {
+            state.sourceLines = ["Audio: " + down]
+            #expect(state.meetingCaption == app.displayName + " · Waiting to record its sound")
+        }
+        state.sourceLines = ["Audio: mic recording, system recording, 0 clips saved"]
+        #expect(state.meetingCaption == state.meeting.caption)
+    }
+}
