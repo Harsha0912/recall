@@ -1265,6 +1265,16 @@ struct UpdateNowTests {
         #expect(offer(downloaded: true).decision(freeBytes: nil) == .unknownSpace)
     }
 
+    @Test func aDriveWithoutAnAnswerForImportantUseIsNotTakenAsFull() throws {
+        let drive = URL(fileURLWithPath: "/System/Volumes/Preboot", isDirectory: true)
+        let plain = try drive.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        try #require((plain.volumeAvailableCapacity ?? 0) > 0)
+
+        let free = UpdateOffer.freeBytes(beside: drive.appendingPathComponent("Recall.app"))
+
+        #expect((free ?? 0) > 0)
+    }
+
     @Test func unknownFreeSpaceIsNeverTakenAsEnough() {
         let rig = Rig()
         rig.freeBytes = nil
