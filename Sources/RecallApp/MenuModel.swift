@@ -311,7 +311,7 @@ extension MenuState {
     static let microphoneAccessNeeded = "Microphone Access Needed"
     private static let screenAccessNeeded = "Screen Recording Access Needed"
 
-    private var hasFailureBesidesPermission: Bool {
+    var hasFailureBesidesPermission: Bool {
         let others: [String]
         switch permissionProblem {
         case Self.microphoneAccessNeeded: others = ["Screen text: ", "Visual record: "]

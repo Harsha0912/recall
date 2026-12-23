@@ -144,3 +144,14 @@ func theStatusPageStartsLikeTheMenu(_ line: String, _ expected: [String]) {
     #expect(state.menuStatus == "Screen Access Needed")
     #expect(state.menuWarning?.action == .settings(.permissions))
 }
+
+@Test func theIconSaysInWordsWhatIsMissing() {
+    let words = { (state: MenuState) in StatusIconModel(state: state).tooltip }
+    let noMicrophone = recording("Audio: mic not connected, system off")
+    #expect(words(noMicrophone) == "Recall is recording. No microphone is connected.")
+    let skipped = recording(
+        "Visual record: stopped (low disk space)",
+        "Audio: mic needs Microphone permission, system off"
+    )
+    #expect(words(skipped) == "Microphone Access Needed. Recall recording is limited.")
+}
