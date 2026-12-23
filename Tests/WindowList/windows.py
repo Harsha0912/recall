@@ -16,7 +16,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         if name == WORDS["loading"]:
             time.sleep(12)
         form = "<label>Name <input id=p autofocus></label> <label>Password <input type=password></label>" if name == WORDS["form"] else ""
-        body = f"<!doctype html><meta charset=utf-8>{'' if name == WORDS["no title"] else f'<title>Page {name}</title>'}<p>Entry about {name}: the garden budget.</p>{form}".encode()
+        title = "" if name == WORDS["no title"] else f"<title>Page {name}</title>"
+        body = f"<!doctype html><meta charset=utf-8>{title}<p>Entry about {name}: the garden budget.</p>{form}".encode()
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
