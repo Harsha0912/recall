@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 
 enum MenuModel {
     static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
@@ -29,6 +30,7 @@ enum MenuModel {
             entries.append(.info("Private windows included"))
         }
         if let notice = state.lostChoiceNotice { entries.append(notice) }
+        entries += state.videoNote.map { .info($0) }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         if state.asksAboutDate {
             entries.append(.button(MenuButton(title: keptTitle, action: .settings(.storage))))
@@ -321,6 +323,28 @@ extension MenuState {
                 || line.hasPrefix("Audio: not answering")
                 || line.hasPrefix("Audio: stop still running")
         }
+    }
+
+    var videoNote: [String] {
+        guard phase == .recording, control.recordsScreenPixels,
+            let line = sourceLines.first(where: { $0.hasPrefix("Visual record: ") })
+        else { return [] }
+        let state = line.dropFirst("Visual record: ".count)
+        let troubles = [EncoderTrouble.notAnswering, .notReady].map { "\($0)" }
+        if troubles.contains(where: { state.hasPrefix("stopped (" + $0) }) {
+            return [
+                "Video isn’t being saved.",
+                "Text in pictures isn’t read either.",
+                "Reopen Recall to fix it.",
+            ]
+        }
+        if state.hasPrefix("not answering") {
+            return ["Video may not be saved right now.", "If this stays, reopen Recall."]
+        }
+        guard state.contains(", last failure:"), troubles.contains(where: state.contains) else {
+            return []
+        }
+        return ["Some video wasn’t saved.", "If this stays, reopen Recall."]
     }
 
     var menuStatus: String {
