@@ -126,10 +126,10 @@ func deletingEveryCopyNeedsOneOfThisHistory(isOwn: Bool) async throws {
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
     let time = Date(timeIntervalSince1970: 1_800_000_000)
     _ = try database.audioSegments.insert(
-        AudioSegment(stream: .mic, file: "own.enc", startedAt: time, endedAt: time, bytes: 1)
+        AudioSegment(stream: .mic, file: "media/own.enc", startedAt: time, endedAt: time, bytes: 1)
     )
-    let first = isOwn ? "own.enc" : "third.enc"
-    let files = #"{"files":[{"id":"a","name":"\#(first)"},{"id":"b","name":"other.enc"}]}"#
+    let first = isOwn ? "media/own.enc" : "media/third.enc"
+    let files = #"{"files":[{"id":"a","name":"\#(first)"},{"id":"b","name":"media/other.enc"}]}"#
     let drive = ScriptedDrive([(200, nil, files), (204, nil, ""), (204, nil, "")])
     let archiver = MediaArchiver(
         drive: DriveClient(transport: drive, accessToken: { "t" }),
@@ -145,12 +145,13 @@ func deletingEveryCopyNeedsOneOfThisHistory(isOwn: Bool) async throws {
     let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
     let time = Date(timeIntervalSince1970: 1_800_000_000)
     _ = try database.audioSegments.insert(
-        AudioSegment(stream: .mic, file: "own.enc", startedAt: time, endedAt: time, bytes: 1)
+        AudioSegment(stream: .mic, file: "media/own.enc", startedAt: time, endedAt: time, bytes: 1)
     )
+    let own = #"{"id":"own","name":"media/own.enc"}"#
     let drive = ScriptedDrive([
-        (200, nil, #"{"files":[{"id":"own","name":"own.enc"},{"id":"other","name":"o.enc"}]}"#),
+        (200, nil, #"{"files":[\#(own),{"id":"other","name":"media/other.enc"}]}"#),
         (204, nil, ""), (400, nil, ""),
-        (200, nil, #"{"files":[{"id":"own","name":"own.enc"}]}"#), (204, nil, ""),
+        (200, nil, #"{"files":[\#(own)]}"#), (204, nil, ""),
     ])
     let archiver = MediaArchiver(
         drive: DriveClient(transport: drive, accessToken: { "t" }),

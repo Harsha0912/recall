@@ -59,7 +59,18 @@ public struct RecentDeleter: Sendable {
             },
             readingPendingWith: mediaFiles.map { files in { try files.store() } }
         )
+        checkBackups(from: start, into: &report)
         return report
+    }
+
+    private func checkBackups(from start: Date, into report: inout DeletionReport) {
+        let directory = mediaFolder.dataDirectory
+        report.backupStays = BackupLeft.note(deletingFrom: start, in: directory, database: database)
+        guard report.records.backupRemovalPending else { return }
+        report.records.backupRemovalPending = FullBackupState.exists(in: directory)
+        if FullBackupState.isUnreadable(in: directory) {
+            report.records.backupCannotBeReached = true
+        }
     }
 
     private func removeFiles(of records: DeletedRecords, into report: inout DeletionReport) {
@@ -131,6 +142,7 @@ public struct DeletionReport: Equatable, Sendable {
     fileprivate var driveRemovalQueued = false
     package var driveCopiesMayRemain = false
     package var driveCopiesStay = false
+    package var backupStays: String?
     package var keptAfter: Date?
 
     public init(records: DeletedRecords) {
@@ -139,6 +151,11 @@ public struct DeletionReport: Equatable, Sendable {
 
     public var hasFailures: Bool {
         !fileErrors.isEmpty || !records.backupErrors.isEmpty
+    }
+
+    package var isClean: Bool {
+        !hasFailures && records.purged && !records.mayHaveKeptOpenPage
+            && !records.backupCannotBeReached && !driveCopiesStay && backupStays == nil
     }
 
     public var summary: String { summary(listingErrors: true) }
@@ -175,6 +192,7 @@ public struct DeletionReport: Equatable, Sendable {
         } else if records.backupRemovalPending {
             notes += " Removal from your full backup is pending."
         }
+        if let backupStays { notes += " " + backupStays }
         if let keptAfter {
             notes +=
                 " Everything dated after \(DeletionPeriod.text(keptAfter)) was kept, except any "

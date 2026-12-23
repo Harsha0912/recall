@@ -30,13 +30,17 @@ public enum DriveCopiesLeft {
         return oldest < until && !GoogleDriveSwitch.isOn(in: directory)
     }
 
-    static func mark(in directory: URL, at now: Date = Date()) throws {
+    static func mark(
+        in directory: URL,
+        name: String = fileName,
+        at now: Date = Date()
+    ) throws {
         try Data("\(now.timeIntervalSince1970)\n".utf8)
-            .write(to: directory.appendingPathComponent(fileName), options: .atomic)
+            .write(to: directory.appendingPathComponent(name), options: .atomic)
     }
 
-    private static func until(in directory: URL) -> Date? {
-        let file = directory.appendingPathComponent(fileName)
+    static func until(in directory: URL, name: String = fileName) -> Date? {
+        let file = directory.appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         guard let seconds = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
