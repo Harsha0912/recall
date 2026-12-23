@@ -132,6 +132,48 @@ struct MenuState: Equatable {
         return nil
     }
 
+    var mutedSoundLines: [String] {
+        guard phase == .recording, permissionProblem == nil, audioIssue == .limited,
+            let start = systemStatus.range(of: "silenced: ")?.upperBound,
+            let end = systemStatus.range(of: ")", options: .backwards)?.lowerBound, start < end
+        else { return [] }
+        return ["App sound isn’t recorded"]
+            + [Self.muteHelp(String(systemStatus[start..<end]))].compactMap { $0 }
+            .filter { $0.count <= Self.longestMenuHelp }
+    }
+
+    private static let longestMenuHelp = 40
+
+    private static func muteHelp(_ reason: String) -> String? {
+        let unread = " window that could not be read"
+        let privateWindow = "a private window"
+        let blockedSite = "a blocked site"
+        var hidden: String?
+        for app in reason.components(separatedBy: "; ") {
+            let owner = app.range(of: " has a ")
+            let player = owner.map {
+                String(app[..<$0.lowerBound]).replacingOccurrences(of: " is playing and", with: "")
+            }
+            let facts = owner.map { "a " + app[$0.upperBound...] } ?? app
+            for fact in facts.replacingOccurrences(of: ", and ", with: ", ")
+                .replacingOccurrences(of: " and ", with: ", ").components(separatedBy: ", ")
+            {
+                if fact.hasPrefix("a "), fact.hasSuffix(unread) {
+                    let name = player ?? String(fact.dropFirst(2).dropLast(unread.count))
+                    return "Quit and reopen \(name)"
+                }
+                for (words, situation) in [
+                    (privateWindow, "has a private window"),
+                    (blockedSite, "has a blocked site open"),
+                ] where fact.hasPrefix(words) && hidden == nil {
+                    let name = player ?? String(fact.dropFirst(words.count + " in ".count))
+                    hidden = "\(name) \(situation)"
+                }
+            }
+        }
+        return hidden
+    }
+
     var phase: Phase {
         if quitCleanupPending { return .error("Recording stopped. Remote cleanup pending.") }
         if let openFailure {
