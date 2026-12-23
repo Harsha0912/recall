@@ -115,6 +115,7 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var historyUnavailable: String?
     var openFailed: Bool { historyUnavailable != nil }
     @Published var paused = false
+    @Published private var screenTextFails = false
     @Published private(set) var systemAudioWarning: String?
     private(set) var audioCapture = AudioCapture.unknown
     @Published var shortcutIssue: String?
@@ -367,9 +368,18 @@ final class SearchPanelModel: ObservableObject {
             self.search = search
         }
         if paused != state.control.paused { paused = state.control.paused }
+        if screenTextFails != state.screenTextFails { screenTextFails = state.screenTextFails }
         audioCapture = AudioCapture(state)
         let warning = state.systemAudioWarning
         if systemAudioWarning != warning { systemAudioWarning = warning }
+    }
+
+    var emptyAdvice: String {
+        if paused { return "Resume recording to capture new moments." }
+        if screenTextFails {
+            return "New screens may not be saved right now. Settings → Status says why."
+        }
+        return "Your recent screen and audio moments will appear here."
     }
 
     func resetFilters() {

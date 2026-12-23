@@ -376,9 +376,7 @@ struct SearchPanelView: View {
             } else if model.request.query.isEmpty && !model.filtered {
                 message(
                     "No moments yet",
-                    model.paused
-                        ? "Resume recording to capture new moments."
-                        : "Your recent screen and audio moments will appear here.",
+                    model.emptyAdvice,
                     "clock"
                 )
             } else {
