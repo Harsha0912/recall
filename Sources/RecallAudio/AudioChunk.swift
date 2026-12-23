@@ -48,12 +48,21 @@ public protocol AudioChunkHandler: Sendable {
 
     func discardBuffered() async
 
-    func discardWaiting() async -> Set<AudioSegment.Identity>
+    func takeWaiting(_ clips: [AudioSegment]) -> [AudioSegment]
+
+    func takeWaiting(files: [String]) -> [String]
+
+    func takeAllButKept(_ clips: [AudioSegment]) -> [AudioSegment]
+
+    func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment]
 }
 
 extension AudioChunkHandler {
     public func finishStretches() async {}
     public func retryModel(whileRecording: Bool) {}
     public func discardBuffered() async {}
-    public func discardWaiting() async -> Set<AudioSegment.Identity> { [] }
+    public func takeWaiting(_ clips: [AudioSegment]) -> [AudioSegment] { [] }
+    public func takeWaiting(files: [String]) -> [String] { files }
+    public func takeAllButKept(_ clips: [AudioSegment]) -> [AudioSegment] { clips }
+    public func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment] { [] }
 }

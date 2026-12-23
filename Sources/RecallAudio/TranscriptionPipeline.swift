@@ -9,6 +9,7 @@ public final class TranscriptionPipeline: AudioChunkHandler {
     private let systemWorker: StreamWorker
     let heardWords: HeardWords
     private let modelRetry: ModelRetry
+    private let claims: ClipClaims
 
     public init(
         engine: any TranscriptionEngine,
@@ -27,6 +28,8 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         let heardWords = HeardWords(redactor: redactor)
         self.heardWords = heardWords
         let retry = ModelRetry(first: modelRetry)
+        let claims = ClipClaims()
+        self.claims = claims
         func makeWorker(for stream: AudioStream) -> StreamWorker {
             StreamWorker(
                 stream: stream,
@@ -40,6 +43,7 @@ public final class TranscriptionPipeline: AudioChunkHandler {
                 stretchDiarizer: makeStretchDiarizer(stream),
                 capacity: queueCapacity,
                 heardWords: heardWords,
+                claims: claims,
                 wait: wait,
                 modelRetry: retry,
                 now: now
@@ -106,11 +110,26 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         }
     }
 
-    public func discardWaiting() async -> Set<AudioSegment.Identity> {
-        var dropped: Set<AudioSegment.Identity> = []
+    public func takeWaiting(_ clips: [AudioSegment]) -> [AudioSegment] {
+        let taken = claims.take(clips)
+        heardWords.keepCuesOnly(of: Set(taken.compactMap(\.identity)))
+        return taken
+    }
+
+    public func takeWaiting(files: [String]) -> [String] { claims.take(files: files) }
+
+    public func takeAllButKept(_ clips: [AudioSegment]) -> [AudioSegment] {
+        let taken = claims.takeAllButKept(clips)
+        heardWords.keepCuesOnly(of: Set(taken.compactMap(\.identity)))
+        return taken
+    }
+
+    public func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment] {
+        var dropped: [AudioSegment] = []
         for stream in AudioStream.allCases {
-            dropped.formUnion(await worker(for: stream).dropWaiting())
+            dropped += await worker(for: stream).dropWaiting(speech)
         }
+        heardWords.keepCuesOnly(of: Set(dropped.compactMap(\.identity)))
         return dropped
     }
 

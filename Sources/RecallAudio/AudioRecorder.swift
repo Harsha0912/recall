@@ -18,6 +18,12 @@ public actor AudioRecorder: CaptureSource {
     private let watchesSleep: Bool
     private var state = RecordingState()
     private var newest = NewestChange()
+    private var pausedSpeech: PausedSpeech?
+    private var takenClips: Set<AudioSegment.Identity> = []
+    private var looksForUnknownFiles = false
+    private var reportedNotes: Set<String> = []
+    private var lostClips: Set<AudioSegment.Identity> = []
+    private var olderParts: [AudioSegment.Identity: AudioChunk] = [:]
     private var started = false
     private var asleep = false
     private var queue: ChunkQueue?
@@ -89,7 +95,8 @@ public actor AudioRecorder: CaptureSource {
         isAway: @escaping @Sendable () -> Bool = { false },
         isMicrophoneOff: @escaping @Sendable () -> Bool = { false },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        recentClips: RecentClips = RecentClips()
     ) {
         systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
         let saveGate = AudioSaveGate(savedControl: savedControl)
@@ -105,7 +112,8 @@ public actor AudioRecorder: CaptureSource {
             mediaFiles: context.mediaFiles,
             workFolder: workFolder
                 ?? AudioSegmentSaver.defaultWorkFolder(for: context.dataDirectory),
-            busyRetry: busyRetry
+            busyRetry: busyRetry,
+            recentClips: recentClips
         )
         self.saver = saver
         self.chunkHandler = chunkHandler ?? TranscribingChunkHandler(context: context)
@@ -200,7 +208,9 @@ public actor AudioRecorder: CaptureSource {
             ended = await recorder.endedMeeting(generation)
         }
         systemInput?.meeting.closeEnding(generation: generation)
-        guard let ended, ended.complete, ended.segments.allSatisfy(saver.holds) else {
+        guard let ended, ended.complete, await saver.holds(ended.segments),
+            ended.segments.isDisjoint(with: lostClips)
+        else {
             report(false)
             return
         }
@@ -225,6 +235,7 @@ public actor AudioRecorder: CaptureSource {
     public func start() async throws {
         saver.removeLeftovers()
         saveGate.handleSavedDelete()
+        saver.rememberClipsFromBefore()
         queue = ChunkQueue(handler: chunkHandler)
         started = true
         asleep = false
@@ -306,6 +317,8 @@ public actor AudioRecorder: CaptureSource {
     public func apply(_ state: RecordingState) async {
         self.state = state
         if state.paused { saveGate.discardSaves() }
+        looksForUnknownFiles = state.paused && pausedSpeech == nil && started
+        pausedSpeech = state.paused ? pausedSpeech ?? saver.recentClips.pausedSpeech() : nil
         systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
         if state.isStopped || state.callMode { systemInput?.meeting.end() }
@@ -368,18 +381,60 @@ public actor AudioRecorder: CaptureSource {
         updateModelRetries()
     }
 
-    private func dropWaiting(in queue: ChunkQueue) async {
-        let dropped = await queue.dropWaiting()
+    private func removeSound(of speech: PausedSpeech) {
+        let taken = chunkHandler.takeWaiting(speech.saved.filter(speech.includes))
+        takenClips.formUnion(taken.compactMap(\.identity))
+        lostClips.formUnion(takenClips)
+        for clip in taken where !speech.crosses(clip) { saver.deleteSound(of: clip) }
+        let saved = Set(speech.saved.map(\.file))
+        let noted = saver.waitingForTheirRows(speech)
+        var withoutRows: [String] = speech.beingSaved.map(\.file).filter { !saved.contains($0) }
+        withoutRows += noted.map(\.file)
+        if looksForUnknownFiles { withoutRows += saver.filesNotKnownYet(speech) }
+        looksForUnknownFiles = false
+        let gone = Set(chunkHandler.takeWaiting(files: withoutRows))
+        for file in gone { saver.discardWithoutRow(file) }
         let report = lostSound.withLock { $0 }
-        saver.delete(segments: dropped).forEach(report)
-        if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
+        for clip in noted where gone.contains(clip.file) && reportedNotes.insert(clip.file).inserted
+        {
+            report(clip.startedAt...max(clip.startedAt, clip.endedAt))
+        }
+        for clip in taken where speech.crosses(clip) {
+            guard let identity = clip.identity else { continue }
+            olderParts[identity] = saver.part(of: clip, before: speech.start)
+            saver.deleteSound(of: clip)
+        }
+    }
+
+    private func dropWaiting(_ speech: PausedSpeech, in queue: ChunkQueue) async {
+        let taken = takenClips
+        var parts = olderParts
+        takenClips = []
+        olderParts = [:]
+        let dropped = await queue.dropWaiting(speech).filter { clip in
+            clip.identity.map { !lostClips.contains($0) } ?? false
+        }
+        let identities = taken.union(dropped.compactMap(\.identity))
+        lostClips.formUnion(identities)
+        for clip in dropped where speech.crosses(clip) {
+            guard let identity = clip.identity, parts[identity] == nil else { continue }
+            parts[identity] = saver.part(of: clip, before: speech.start)
+        }
+        if let meetingEnd, !meetingEnd.segments.isDisjoint(with: identities) {
             meetingEnd.report(false)
         }
         saver.forgetMicEnd()
+        let report = lostSound.withLock { $0 }
+        for var older in await saver.deleteRows(of: identities, keeping: parts, onLoss: report) {
+            older.startsNewStretch = true
+            queue.send(older)
+        }
     }
 
     private func update() async {
         let paused = state.paused
+        let speech = pausedSpeech
+        if let speech, queue != nil { removeSound(of: speech) }
         systemInput?.meeting.setSuspended(
             state.isStopped || asleep || (!started && startCount > 0),
             discarding: paused
@@ -422,13 +477,13 @@ public actor AudioRecorder: CaptureSource {
                     }
                 }
             }
-            if paused, let queue { await dropWaiting(in: queue) }
+            if let speech, let queue { await dropWaiting(speech, in: queue) }
         }
-        if paused, let queue {
+        if let speech, let queue {
             let hasResumed = order != updates && !state.paused
-            if !hasResumed { await dropWaiting(in: queue) }
+            if !hasResumed { await dropWaiting(speech, in: queue) }
         } else {
-            saver.finishDeletes()
+            await saver.finishDeletes()
         }
         if ended, started || streamsOn.isEmpty { queue?.finishStretches() }
         updateModelRetries()

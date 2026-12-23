@@ -167,6 +167,7 @@ struct ClipStartTests {
         let folder: URL
         let pauses = Pauses()
         let answer: Float
+        let lastMinute = PausedSpeech(pausedAt: base + 45)
 
         init(answer: Float = secret) throws {
             self.answer = answer
@@ -297,8 +298,9 @@ struct ClipStartTests {
             try await say(other, at: 9)
             try #require(await eventually { await holding.isHolding(other) })
             try await say(cue, at: 10)
-            for dropped in await pipeline.discardWaiting() {
-                try writer.audioSegments.delete(id: dropped.id, matchingFile: dropped.file)
+            for dropped in await pipeline.discardWaiting(rig.lastMinute) {
+                let id = try #require(dropped.id)
+                try writer.audioSegments.delete(id: id, matchingFile: dropped.file)
             }
             await engine.letGo(other)
             await idle()
@@ -812,9 +814,10 @@ struct ClipStartTests {
         await pipeline.waitUntilIdle()
         try await pipeline.handle(try rig.clip(quiet, at: 9, stream: .system))
         try #require(await eventually { await engine.isHolding(quiet) })
-        rig.pauses.onWait { [writer = rig.writer] in
-            for clip in await pipeline.discardWaiting() {
-                _ = try? writer.audioSegments.delete(id: clip.id, matchingFile: clip.file)
+        rig.pauses.onWait { [writer = rig.writer, lastMinute = rig.lastMinute] in
+            for clip in await pipeline.discardWaiting(lastMinute) {
+                guard let id = clip.id else { continue }
+                _ = try? writer.audioSegments.delete(id: id, matchingFile: clip.file)
             }
             await engine.letGo(quiet)
         }
@@ -849,9 +852,10 @@ struct ClipStartTests {
         let pipeline = rig.pipeline(engine)
         try await pipeline.handle(try rig.clip(quiet, at: 9, stream: .system))
         try #require(await eventually { await engine.isHolding(quiet) })
-        rig.pauses.onWait { [writer = rig.writer] in
-            for clip in await pipeline.discardWaiting() {
-                _ = try? writer.audioSegments.delete(id: clip.id, matchingFile: clip.file)
+        rig.pauses.onWait { [writer = rig.writer, lastMinute = rig.lastMinute] in
+            for clip in await pipeline.discardWaiting(lastMinute) {
+                guard let id = clip.id else { continue }
+                _ = try? writer.audioSegments.delete(id: id, matchingFile: clip.file)
             }
             await engine.letGo(quiet)
         }
@@ -877,9 +881,9 @@ struct ClipStartTests {
         try await pipeline.handle(try rig.clip(quiet, at: 9, stream: .system))
         try #require(await eventually { await engine.isHolding(quiet) })
         let dropped = OSAllocatedUnfairLock<Set<AudioSegment.Identity>>(initialState: [])
-        rig.pauses.onWait {
-            let clips = await pipeline.discardWaiting()
-            dropped.withLock { $0.formUnion(clips) }
+        rig.pauses.onWait { [lastMinute = rig.lastMinute] in
+            let clips = await pipeline.discardWaiting(lastMinute)
+            dropped.withLock { $0.formUnion(clips.compactMap(\.identity)) }
             await engine.letGo(quiet)
         }
         await engine.letGo(other)
@@ -1015,10 +1019,10 @@ struct ClipStartTests {
         let live = try rig.clip(plain, at: 12)
         try await pipeline.handle(live)
         try #require(await eventually { await engine.isHolding(cue) })
-        let dropped = await pipeline.discardWaiting()
+        let dropped = await pipeline.discardWaiting(rig.lastMinute)
         await engine.letGo(cue)
         await pipeline.waitUntilIdle()
-        #expect(dropped == [try #require(live.audioSegment?.identity)])
+        #expect(dropped == [try #require(live.audioSegment)])
         #expect(try rig.texts() == ["my password is"])
     }
 

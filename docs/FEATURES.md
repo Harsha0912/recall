@@ -81,7 +81,7 @@ If you see **Recording Limited**, open **Settings → Status**. After ten second
 
 | Action | How | What happens to recent data |
 | --- | --- | --- |
-| Pause | **Pause Recording**, `recall pause`, or Control-Option-Command-R (pauses for 1 hour) | Stops all capture within about a second. Drops unfinished video, open audio and audio still waiting for transcription. Already transcribed history stays |
+| Pause | **Pause Recording**, `recall pause`, or Control-Option-Command-R (pauses for 1 hour) | Stops all capture within about a second. Drops unfinished video, open audio and audio from the last minute still waiting for transcription. Older audio stays and is transcribed later. Already transcribed history stays |
 | Timed pause | **Pause For** 15 minutes or 1 hour | Resumes on its own, even after a restart |
 | Delete recent | **Delete Recent** (last 5 or 15 minutes, 1 hour, 24 hours) or preview with `recall delete --last 15m` | The menu asks before deleting text, transcripts, audio, video and vectors in that range. The command shown here only previews the deletion. |
 | Quit the app | **Quit Recall** or `recall quit --app-only` | Saves work and exits. Screen image sessions end. Standalone text connections can still answer. |
