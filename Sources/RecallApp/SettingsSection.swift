@@ -239,7 +239,11 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     )
                 }
             }
-            if state.permissionProblem != nil || state.audioIssue == .unavailable {
+            if state.soundRecorderIsStuck { entries.append(.info("If this stays, reopen Recall.")) }
+            if state.permissionProblem != nil
+                || state.audioIssue == .unavailable && !state.soundRecorderIsStuck
+                    && !state.onlySavingSoundFailed
+            {
                 button("Review Permissions…", .settings(.permissions))
             }
             if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
