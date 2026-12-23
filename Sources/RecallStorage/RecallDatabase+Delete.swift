@@ -9,8 +9,10 @@ public struct DeletedRecords: Equatable, Sendable {
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
     public var pendingFilesDeleted = 0
+    package var pendingFilesUnread: [String] = []
     public var copyFiles: [String] = []
     public var purged: Bool
+    public var mayHaveKeptOpenPage = false
     public var backups: [String] = []
     public var backupErrors: [String] = []
 
@@ -38,14 +40,16 @@ extension RecallDatabase {
         from start: Date,
         to end: Date,
         discardPendingIn folder: MediaFolder? = nil,
-        beforeScrub: (DeletedRecords) -> Void = { _ in }
+        beforeScrub: (DeletedRecords) -> Void = { _ in },
+        readingPendingWith store: (() throws -> EncryptedFileStore)? = nil
     ) throws -> DeletedRecords {
         try deleteRecords(
             from: start,
             to: end,
             discardPendingIn: folder,
             removePending: PendingMediaRows.unlinkPending,
-            beforeScrub: beforeScrub
+            beforeScrub: beforeScrub,
+            readingPendingWith: store
         )
     }
 
@@ -54,20 +58,25 @@ extension RecallDatabase {
         to end: Date,
         discardPendingIn folder: MediaFolder?,
         removePending: (URL) throws -> Bool,
-        beforeScrub: (DeletedRecords) -> Void = { _ in }
+        beforeScrub: (DeletedRecords) -> Void = { _ in },
+        readingPendingWith store: (() throws -> EncryptedFileStore)? = nil
     ) throws -> DeletedRecords {
         guard start < end else { throw StorageError.invalidDeletionRange }
         var deleted = try inTransaction {
             try markPurgePending()
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()
+            var earliest = try moments.earliest(overlapping: start, end)
+            let openPages = try findOpenPages(from: start, to: end)
+            if let first = openPages.earliest { earliest = min(earliest ?? first, first) }
             let copies =
-                try moments.earliest(overlapping: start, end).map {
-                    try deleteCopies(from: $0, to: .distantFuture)
-                } ?? DeletedCopies()
+                try earliest.map { try deleteCopies(from: $0, to: .distantFuture) }
+                ?? DeletedCopies()
             _ = try video.deleteFrames(from: start, to: end)
             deleted.videoSegments =
                 try video.deleteSegments(from: start, to: end) + copies.videoSegments
+            let keepingEntry = folder.map { PendingMediaRows.count(in: $0) > 0 } ?? false
+            let openPins = try remove(openPages, before: start, keepingEntry: keepingEntry)
             deleted.moments = try moments.delete(from: start, to: end) + copies.moments
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
@@ -77,15 +86,21 @@ extension RecallDatabase {
             try BackupRetirement.enqueue(in: database, directory: directory)
             if let folder {
                 let files = deleted.audioSegments.map(\.file) + deleted.videoSegments.map(\.file)
-                deleted.pendingFilesDeleted = try PendingMediaRows.discard(
+                let pending = try PendingMediaRows.discard(
                     in: folder,
                     writtenSince: start,
                     before: end,
                     deleting: Set(files),
+                    reading: store,
                     remove: removePending,
                     preserving: mediaFilePaths
                 )
+                deleted.pendingFilesDeleted = pending.removed
+                deleted.pendingFilesUnread = pending.unread
             }
+            deleted.moments += openPages.count
+            deleted.pins += openPins
+            deleted.mayHaveKeptOpenPage = openPages.mayHaveKept
             return deleted
         }
         beforeScrub(deleted)

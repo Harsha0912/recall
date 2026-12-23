@@ -475,3 +475,28 @@ func searchReadsAgainWhenRowsVanishBeforeTheAnswer(mode: SearchMode) async throw
         try await service.search(SearchRequest(query: "orchard"))
     }
 }
+
+@Test(arguments: [SearchMode.keyword, .hybrid, .meaning])
+func searchReadsAgainWhenAPageIsEmptiedBeforeTheAnswer(mode: SearchMode) async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let page = try fixture.addMoment("orchard draft")
+    try fixture.addMoment("orchard harvest and a much longer page of notes", minutes: 60)
+    try await fixture.indexEverything()
+    let rounds = Rounds()
+    let database = fixture.database
+    var service = fixture.service()
+    service.beforeCheck = {
+        guard rounds.next() == 1 else { return }
+        var emptied = page
+        emptied.windowTitle = ""
+        emptied.url = nil
+        emptied.text = ""
+        try database.moments.update(emptied)
+    }
+
+    let answer = try await service.search(SearchRequest(query: "orchard", mode: mode))
+
+    #expect(answer.items.map(\.text) == ["orchard harvest and a much longer page of notes"])
+    #expect(rounds.next() == 3)
+}

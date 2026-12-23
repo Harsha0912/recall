@@ -210,3 +210,25 @@ func panelSeeksAcrossDisplaysWithMatchingMovieOffsets() async throws {
     }
     #expect(error?.code == .fileNoSuchFile)
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func anOpenPageDropsItsPictureWhenOnlyThePictureIsDeleted() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(0)
+    let context = fixture.context
+    let item = try #require(try await fixture.search.results(.init(query: "")).items.first)
+    let saver = SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
+    try saver.saveMovie(try await twoColorMovie(), at: fixture.start)
+    let model = MomentDetailModel()
+    await model.load(item: item, context: context, now: fixture.start.addingTimeInterval(3_600))
+    await model.recheck(item: item, context: context)
+    try #require(model.image != nil)
+
+    _ = try context.database.video.deleteFrames(from: .distantPast, to: .distantFuture)
+    await model.recheck(item: item, context: context)
+
+    #expect(model.canShowDetails)
+    #expect(model.image == nil)
+    #expect(model.previewMessage == "This frame is no longer available.")
+}

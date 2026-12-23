@@ -13,7 +13,7 @@ final class Database {
     private var afterCommit: [() -> Void] = []
 
     var momentSpan = MomentSpan()
-    var knownApps: KnownApps?
+    var knownApps: [Bool: KnownApps] = [:]
 
     init(
         url: URL,

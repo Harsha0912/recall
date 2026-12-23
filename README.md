@@ -252,6 +252,24 @@ recall delete --last 1d --yes    # deletes the last 24 hours
 
 `--last` takes any whole number of minutes (`m`), hours (`h`) or days (`d`), up to a week. A recording that only partly falls in the range is deleted whole. If `recall.db` is missing or empty, the command deletes nothing and says so.
 
+**A page that was already open when the range began.** Recall saves a page's text when it first appears or changes, so its text can be older than the range. **Delete Recent** in the menu removes that page too:
+
+- Its saved text, title, address and pins go, however long ago you opened it. If Recall was paused, locked or asleep when the range began, or had a window in front that it does not record, the page goes only if it was on screen again during the range.
+- Very similar copies saved just before it go too, but only of the same page: the same app, title and address, last on screen up to an hour before the newer version was saved. "Diary" and "Diary (Edited)" count as the same title.
+- A page over 20,000 characters is saved in parts. The part just before the open one goes too, if Recall knows that both belong to the same page. A very long window, such as a long chat or Terminal session, can have many small parts. Of those, every part that still had at least half of its lines in the window goes, if it was saved since Recall last started.
+- **Pictures from before the range stay in Timeline and still show the page.** Timeline lists them with the app's name and the times only. Recall never gives these pictures or that entry to AI apps, whether or not you hide anything. `recall frame` cannot get them either. An older version of Recall does not know this rule.
+- If you record [Recall's own windows](#recording-recalls-own-windows), every such recording made since the oldest of these texts was saved goes too, with its video.
+- If the page is still open and Recall is recording, its text is saved again as new.
+
+Some text can stay:
+
+- Recall knows which page was open only since it last started. If the range began before that, or if it could not read the screen at that moment, it keeps the page and says so. A longer range removes it.
+- `recall delete` runs outside the app and does not know which page was open. It keeps that page and says so, unless the page changed during the range. While Recall is running, use **Delete Recent** in the menu instead.
+- An older copy stays if its title or address was different, or if more than about a tenth of it is not in the open page. An earlier visit stays too, if you opened another page in between.
+- Recall reads only the window in front. Text from another window that was in view stays if it was read before the range.
+
+Deleting the same range again removes nothing more, unless you opened something again in between.
+
 Recall.app holds some recordings in memory before it saves them: the audio chunk in progress, chunks waiting for transcription, and the 5-minute video file in progress. A delete drops those first, then deletes what is saved, so the deleted minutes cannot be saved a moment later.
 
 - The menu does both steps inside the app.
@@ -526,7 +544,7 @@ What happens to these recordings:
 
 - The picture shows only the Recall window. Recall draws it itself instead of asking macOS, so shadows and see-through backgrounds can look a little different. It takes a picture at most twice a second, and only when something in the window changed. The pointer is in it only with **Steady Video Sampling** on.
 - Screen video goes on and never contains a Recall window. With **Steady Video Sampling** off, it can skip a few seconds after a picture of Recall. The picture is saved as a short video of its own, which belongs to the Recall-window recording and goes when it goes.
-- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
+- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay, except a page that was already open, as [described above](#delete-recent-history).
 - Changing what's hidden from AI apps, or what's excluded, hides every earlier Recall-window recording from AI apps while any hide rule is on. They stay hidden through later settings changes, clock changes and restored files. They show again only if you go back to the rules they were made under before Recall records another window, or remove every hide rule, which shows the originals too. Hiding Recall itself hides them all. With no hide rule on, changing what's excluded still hides their earlier pictures from AI apps, but not their text.
 - Recall keeps a small file for this, `own-windows.json`. It holds a fingerprint of the rules, the first and last recording they cover and the last one's ID, no history. It's written only when a Recall window is recorded. If it's missing or unreadable, or the last recording it names was deleted, the earlier recordings stay hidden while any hide rule is on.
 - `recall feedback preview` always leaves them out.

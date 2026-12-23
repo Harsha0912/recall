@@ -639,6 +639,33 @@ func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
     #expect(try !rig.review.allows(rig.view([shown])))
 }
 
+@Test(arguments: [false, true])
+func aPageEmptiedByADeleteKeepsAWindowOut(listsApps: Bool) throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let page = try rig.original()
+    try rig.picture(apps: listsApps ? ["com.apple.Notes"] : nil)
+    let timeline = try rig.view(spans: true)
+    var picture = timeline
+    picture.spans = []
+    var span = timeline
+    span.frames = []
+    let views = [try rig.view([page]), timeline, picture, span]
+    for view in views { #expect(try rig.review.allows(view, more: !listsApps)) }
+
+    _ = try rig.database.deleteRecords(
+        from: rig.old.addingTimeInterval(4.5),
+        to: rig.old.addingTimeInterval(60)
+    )
+
+    #expect(try rig.database.video.frameCount() == 1)
+    #expect(try rig.database.moments.count() == 1)
+    for view in views {
+        #expect(try !rig.review.allows(view))
+        #expect(try !rig.review.allows(view, more: true))
+    }
+}
+
 @Test func aWindowShowingAnEarlierCopyIsLeftOutSoReplayCannotLoop() throws {
     let rig = try Rig()
     defer { rig.remove() }
