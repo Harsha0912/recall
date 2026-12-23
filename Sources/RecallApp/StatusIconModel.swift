@@ -53,6 +53,8 @@ struct StatusIconModel: Equatable {
         case .recording:
             if let problem = state.permissionProblem {
                 (.recording, problem + ".")
+            } else if let issue = state.videoStorageIssue {
+                (.recording, issue.explanation + " Check Settings → Storage.")
             } else if state.sourceFailure {
                 (.recording, "Recall recording is limited.")
             } else {

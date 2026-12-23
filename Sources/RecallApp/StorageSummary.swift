@@ -34,8 +34,11 @@ struct StorageSummary: View {
                 )
                 if snapshot.lowSpace {
                     Label {
-                        Text("Low disk space. Free up space on this disk to keep recording.")
-                            .fixedSize(horizontal: false, vertical: true)
+                        Text(
+                            "Low disk space. Screen video pauses below 5 GB free. "
+                                + "Free at least 6 GB to let it resume."
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     }

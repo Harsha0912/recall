@@ -70,6 +70,38 @@ struct MenuState: Equatable {
     var localUpdate: LocalUpdateMonitor.Progress?
     var appUpdate: AppUpdateMenuState?
 
+    enum VideoStorageIssue {
+        case low, unknown
+
+        var title: String {
+            switch self {
+            case .low: "Video Paused • Low Disk Space"
+            case .unknown: "Video Paused • Disk Space Unknown"
+            }
+        }
+
+        var explanation: String {
+            switch self {
+            case .low: "Screen video is paused because disk space is low."
+            case .unknown: "Screen video is paused because Recall can’t check disk space."
+            }
+        }
+    }
+
+    var videoStorageIssue: VideoStorageIssue? {
+        guard phase == .recording, control.recordsScreenPixels, !backupRemovalPending,
+            permissionProblem == nil, audioIssue == nil
+        else { return nil }
+        let prefix = "Visual record: stopped ("
+        if sourceLines.contains(where: { $0.hasPrefix(prefix + "low disk space,") }) {
+            return .low
+        }
+        if sourceLines.contains(where: { $0.hasPrefix(prefix + "cannot check disk space,") }) {
+            return .unknown
+        }
+        return nil
+    }
+
     var systemStatus: String {
         guard let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") }) else { return "" }
         if audio.hasPrefix("Audio: system ") {

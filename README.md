@@ -429,7 +429,7 @@ What it records:
 
 Pause and delete throw away the 5-minute file in progress. Quitting, or switching to text only, saves it. Without the Screen Recording permission, `recall status` shows "Visual record: needs Screen Recording permission" and screen text keeps working.
 
-Screen video stops if the recording disk has less than 5 GB free or Recall cannot check it. The visual record line in `recall status` shows the reason, the latest gap and how many buffered frames could not be saved this session. Recall tries to finish an open movie only if there is room to leave 1 GB free plus 16 MiB for other writes. Free at least 6 GB on that disk to let video resume when recording is allowed. This check leaves saved history, retention settings, audio and text capture alone.
+Settings → Storage warns below 10 GB free. Screen video stops if the recording disk has less than 5 GB free or Recall cannot check it. Choose **Review Storage…** in the menu to check available space. The visual record line in `recall status` shows the reason, the latest gap and how many buffered frames could not be saved this session. Recall tries to finish an open movie only if there is room to leave 1 GB free plus 16 MiB for other writes. Free at least 6 GB on that disk to let video resume when recording is allowed. This check leaves saved history, retention settings, audio and text capture alone.
 
 ## Settings
 
