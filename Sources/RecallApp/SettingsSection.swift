@@ -214,7 +214,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 if issue == .limited {
                     entries.append(
                         .info(
-                            "A privacy check can mute all system audio, including calls. If a browser is involved, save your work and quit the browser completely before reopening it."
+                            "A privacy check can mute all system audio, including calls. If a browser is involved, save your work, quit the browser completely and keep it closed while you need the sound."
                         )
                     )
                 }
