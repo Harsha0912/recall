@@ -105,7 +105,7 @@ public struct SearchService: Sendable {
             groupingSpeech: request.groupsRepeatedSpeech,
             query: request.query,
             newerFirst: request.newerFirst,
-            lastWordUnfinished: request.matchLastWordPrefix && !request.phrase,
+            lastWordUnfinished: Self.looksForLongerWords(request),
             realMatchesFirst: request.realMatchesFirst,
             now: request.askedAt ?? Date()
         )
@@ -169,8 +169,8 @@ public struct SearchService: Sendable {
         best: Int,
         for request: SearchRequest
     ) -> Bool {
-        guard request.realMatchesFirst, request.matchLastWordPrefix, !request.phrase,
-            best == Self.candidates(for: request),
+        guard request.realMatchesFirst, best == Self.candidates(for: request),
+            Self.looksForLongerWords(request), SearchQuery.looksUpLastWord(of: request.query),
             let word = NewerFirst.lastWord(of: request.query)
         else { return false }
         var whole = 0
@@ -179,6 +179,11 @@ public struct SearchService: Sendable {
             if whole == request.limit { return false }
         }
         return true
+    }
+
+    private static func looksForLongerWords(_ request: SearchRequest) -> Bool {
+        request.matchLastWordPrefix && !request.phrase
+            && SearchQuery.looksUpLastWord(of: request.query + "*")
     }
 
     private func screenHits(
