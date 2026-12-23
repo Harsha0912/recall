@@ -84,3 +84,16 @@ func callNotesNeverClaimSoundThatIsNotSaved(_ system: String) {
     state.sourceLines.append("Visual record: stopped (needs Screen Recording permission)")
     #expect(words(MenuModel.entries(for: state)) == ["Screen Access Needed"])
 }
+
+@Test(arguments: [
+    ("Audio: mic recording, system off", ["Recording"]),
+    ("Audio: mic not connected, system off", ["Recording • No Microphone"]),
+    ("Visual record: stopped (low disk space)", ["Recording Limited"]),
+    ("Audio: mic needs Microphone permission, system off", ["Microphone Access Needed"]),
+])
+func theStatusPageStartsLikeTheMenu(_ line: String, _ expected: [String]) {
+    var state = recording(line)
+    #expect(words(SettingsSection.diagnostics.entries(for: state)) == expected + [line])
+    state.control.paused = true
+    #expect(words(SettingsSection.diagnostics.entries(for: state)).first == "Paused")
+}

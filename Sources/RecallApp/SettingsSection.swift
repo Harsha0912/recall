@@ -212,7 +212,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
         case .diagnostics:
-            entries.append(.info(state.stateLine))
+            if let line = state.statusPageLine { entries.append(.info(line)) }
             if let today = state.today {
                 entries.append(.info(today.line))
             } else if let count = state.momentCount {

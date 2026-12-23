@@ -411,6 +411,11 @@ extension MenuState {
         }
     }
 
+    var statusPageLine: String? {
+        guard phase == .recording else { return stateLine }
+        return permissionProblem == nil || hasFailureBesidesPermission ? menuStatus : nil
+    }
+
     var lostChoiceNotice: MenuEntry? {
         if control.pauseIsUnsaved { return .info(UnsavedPause.notice) }
         let paused = control.pauseIsUnknown
