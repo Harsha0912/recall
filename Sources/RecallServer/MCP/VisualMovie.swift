@@ -20,18 +20,19 @@ final class VisualMovie: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sen
             info.isByteRangeAccessSupported = true
         }
         if let read = request.dataRequest {
-            let offset = read.currentOffset > 0 ? read.currentOffset : read.requestedOffset
-            guard offset >= 0, offset <= Int64(data.count) else {
+            guard
+                let bytes = MemoryMovieFrame.bytes(
+                    from: read.requestedOffset,
+                    current: read.currentOffset,
+                    length: read.requestedLength,
+                    toEnd: read.requestsAllDataToEndOfResource,
+                    of: data.count
+                )
+            else {
                 request.finishLoading(with: CocoaError(.fileReadCorruptFile))
                 return true
             }
-            let wanted = read.requestedOffset.addingReportingOverflow(
-                Int64(read.requestedLength)
-            )
-            let end =
-                read.requestsAllDataToEndOfResource || wanted.overflow
-                ? data.count : Int(min(Int64(data.count), max(offset, wanted.partialValue)))
-            read.respond(with: data.subdata(in: Int(offset)..<end))
+            read.respond(with: data.subdata(in: bytes))
         }
         request.finishLoading()
         return true
