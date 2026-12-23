@@ -23,6 +23,14 @@ refuses() {
 }
 
 check_release_values "$version_file" || fail "The values in scripts/release-values.sh don't work"
+chosen="$RELEASE_FEED_PUBLIC_KEY"
+made_up_key "$chosen" && fail "The release's update key looks made up"
+(
+    export RECALL_SHIPPING=1
+    unset RECALL_FEED_PUBLIC_KEY
+    use_release_feed_key
+    [[ -n "$chosen" && "$RECALL_FEED_PUBLIC_KEY" == "$chosen" ]]
+) || fail "A shipping build doesn't get the release's update key"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
