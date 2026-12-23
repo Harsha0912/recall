@@ -71,13 +71,9 @@ func quietLoop() -> AVAudioPlayer? {
 
 func joinCall() -> AVAudioPlayer? {
     let quiet = quietLoop()
-    let device = audioNumber(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice)
-    var reader: AudioDeviceIOProcID?
-    let made = AudioDeviceCreateIOProcIDWithBlock(&reader, device, nil) { _, _, _, _, _ in }
-    let began = AudioDeviceStart(device, reader)
     var held = IOPMAssertionID(0)
     let kept = IOPMAssertionCreateWithName("PreventUserIdleDisplaySleep" as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Microsoft Teams Call in progress" as CFString, &held)
-    print("JOINED device \(device) made \(made) began \(began) held \(kept) quiet loop \(quiet != nil) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+    print("JOINED held \(kept) quiet loop \(quiet != nil)")
     return quiet
 }
 

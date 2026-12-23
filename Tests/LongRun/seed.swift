@@ -29,20 +29,24 @@ struct Maker {
         return parts.joined(separator: " ")
     }
 
-    mutating func page() -> String {
-        var lines: [String] = []
-        for _ in 0..<18 { lines.append(sentence(12)) }
+    mutating func page(_ pool: [String]) -> String {
+        let first = pick(pool.count)
+        var lines = (0..<16).map { pool[(first + $0) % pool.count] }
+        lines.append(sentence(12))
         return lines.joined(separator: "\n")
     }
 }
 
 var maker = Maker(words: "the and of review budget meeting notes quarter plan draft update status ticket invoice design chart report launch week travel garden supplier price office training repair window letter bridge harbor lantern copper orchard".split(separator: " ").map(String.init))
 let apps = [("Editor", "test.example.editor"), ("Reader", "test.example.reader"), ("Chat", "test.example.chat"), ("Terminal", "test.example.shell")]
+var pool: [String] = []
+for _ in 0..<4_000 { pool.append(maker.sentence(12)) }
 let database = try RecallDatabase.open(in: folder, keyStore: KeychainKeyStore())
 let begin = Date()
 let days = 80.0 * 86_400
 var made = 0
-while made < count {
+var told = 0
+while made < count, Date().timeIntervalSince(begin) < 1_200 {
     try autoreleasepool {
         try database.inTransaction {
             for _ in 0..<min(500, count - made) {
@@ -51,7 +55,7 @@ while made < count {
                 try database.moments.insert(
                     Moment(
                         timestamp: at, appName: app.0, bundleID: app.1, windowTitle: "Old \(app.0) \(made / 10)",
-                        text: maker.page(), source: .accessibility, updatedAt: at.addingTimeInterval(20)
+                        text: maker.page(pool), source: .accessibility, updatedAt: at.addingTimeInterval(20)
                     )
                 )
                 if made % 10 < 3 {
@@ -62,6 +66,10 @@ while made < count {
                 made += 1
             }
         }
+    }
+    if made / 10_000 > told {
+        told = made / 10_000
+        print("MADE \(made) in \(Int(Date().timeIntervalSince(begin))) s")
     }
 }
 print("SEEDED \(try database.moments.count()) screens in \(Int(Date().timeIntervalSince(begin))) s")

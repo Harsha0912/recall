@@ -15,6 +15,18 @@ git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/
 git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
 git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
 echo "APP $(git rev-parse HEAD) TOOLS $(git -C "$here" rev-parse HEAD) ARM $arm HOURS $hours"
+if [ "$arm" = notes ]; then
+    /usr/bin/python3 -I - Sources/RecallApp/MeetingSignalHardware.swift <<'PATCH' || finish 28
+import sys
+text = open(sys.argv[1]).read()
+real = "guard let input = number(object, kAudioProcessPropertyIsRunningInput),"
+assert text.count(real) == 1
+made = 'guard let input = number(object, kAudioProcessPropertyIsRunningInput).map({ Self.bundle(object) == "com.microsoft.teams2" ? UInt32(1) : $0 }),'
+open(sys.argv[1], "w").write(text.replace(real, made))
+PATCH
+    git diff --stat
+    echo "MADE UP: this test build is told that the call app uses the microphone, and that the Mac was locked once. All else is Recall's own code."
+fi
 began=$(date +%s)
 RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build.log" 2>&1 || { grep error "$work/build.log" | head; tail -5 "$work/build.log"; finish 23; }
 cp -R build/Recall.app "$work/Recall.app" || finish 23
