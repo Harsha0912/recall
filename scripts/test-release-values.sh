@@ -23,6 +23,14 @@ refuses() {
 }
 
 check_release_values "$version_file" || fail "The values in scripts/release-values.sh don't work"
+chosen="$RELEASE_FEED_PUBLIC_KEY"
+made_up_key "$chosen" && fail "The release's update key looks made up"
+(
+    export RECALL_SHIPPING=1
+    unset RECALL_FEED_PUBLIC_KEY
+    use_release_feed_key
+    [[ -n "$chosen" && "$RECALL_FEED_PUBLIC_KEY" == "$chosen" ]]
+) || fail "A shipping build doesn't get the release's update key"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -72,6 +80,16 @@ client() (
 [[ "$(RECALL_SHIPPING=1 client)" == 2 ]] || fail "Google Drive is on, but a missing client was accepted"
 export RECALL_GOOGLE_CLIENT_ID=id RECALL_GOOGLE_CLIENT_SECRET=secret
 [[ "$(client)" == 0 && "$(RECALL_SHIPPING=1 client)" == 0 ]] || fail "Left out the Google client"
+for bad in "" " " "se cret" "se'cret" 'se"cret' "secret "; do
+    [[ "$(RECALL_SHIPPING=1 RECALL_GOOGLE_CLIENT_SECRET="$bad" client)" == 2 ]] || fail "Accepted a damaged client secret"
+    [[ "$(RECALL_SHIPPING=1 RECALL_GOOGLE_CLIENT_ID="$bad" client)" == 2 ]] || fail "Accepted a damaged client ID"
+    [[ "$(RECALL_GOOGLE_CLIENT_SECRET="$bad" client)" == 1 ]] || fail "An ordinary build took a damaged client"
+done
+/usr/bin/plutil -create xml1 "$work/Info.plist"
+write_google_client "$work/Info.plist" || fail "The Google client wasn't saved"
+[[ "$(/usr/bin/plutil -extract RecallGoogleClientID raw "$work/Info.plist")" == id ]] || fail "Wrong client ID"
+[[ "$(/usr/bin/plutil -extract RecallGoogleClientSecret raw "$work/Info.plist")" == secret ]] || fail "Wrong client secret"
+refuses "wasn't saved in the app" write_google_client "$work/missing/Info.plist"
 RELEASE_GOOGLE_DRIVE="off"
 [[ "$(client)" == 0 ]] || fail "An ordinary build lost its Google client"
 [[ "$(RECALL_SHIPPING=1 client)" == 1 ]] || fail "A shipping build published the Google client"

@@ -31,6 +31,8 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             ? .granted : .missing("Microphone")
     }
 
+    func hasDevice() async -> Bool { MicrophoneDevice.isAnyConnected() }
+
     func start(
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void

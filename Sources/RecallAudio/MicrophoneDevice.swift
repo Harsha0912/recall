@@ -63,27 +63,41 @@ struct MicrophoneDevice: Equatable, Sendable {
         )
     }
 
-    private static func inputs() -> [MicrophoneDevice] {
+    static func isAnyConnected(
+        devices: () -> [AudioDeviceID]? = MicrophoneDevice.devices,
+        inputSize: (AudioDeviceID) -> UInt32? = MicrophoneDevice.inputSize
+    ) -> Bool {
+        guard let devices = devices() else { return true }
+        return devices.contains { inputSize($0) != 0 }
+    }
+
+    private static func devices() -> [AudioDeviceID]? {
         var devices = address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &devices, 0, nil, &size) == noErr else {
-            return []
+            return nil
         }
         var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(system, &devices, 0, nil, &size, &ids) == noErr else {
-            return []
+            return nil
         }
-        return ids.prefix(Int(size) / MemoryLayout<AudioDeviceID>.size).compactMap { id in
-            guard hasInput(id), let transport = number(kAudioDevicePropertyTransportType, of: id)
+        return Array(ids.prefix(Int(size) / MemoryLayout<AudioDeviceID>.size))
+    }
+
+    private static func inputs() -> [MicrophoneDevice] {
+        (devices() ?? []).compactMap { id in
+            guard let size = inputSize(id), size > 0,
+                let transport = number(kAudioDevicePropertyTransportType, of: id)
             else { return nil }
             return MicrophoneDevice(id: id, transport: transport)
         }
     }
 
-    private static func hasInput(_ device: AudioDeviceID) -> Bool {
+    private static func inputSize(_ device: AudioDeviceID) -> UInt32? {
         var streams = address(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput)
         var size: UInt32 = 0
-        return AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &size) == noErr && size > 0
+        let status = AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &size)
+        return status == noErr ? size : nil
     }
 
     private static func number(

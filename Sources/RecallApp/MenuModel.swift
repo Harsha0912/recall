@@ -105,7 +105,7 @@ enum MenuModel {
                     )
                 }
                 if let episode = state.meeting.episode {
-                    if let caption = state.meeting.caption { entries.append(.info(caption)) }
+                    if let caption = state.meetingCaption { entries.append(.info(caption)) }
                     entries.append(
                         .button(
                             MenuButton(title: "Stop Meeting Notes", action: .stopMeeting(episode))

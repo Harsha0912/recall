@@ -16,6 +16,8 @@ final class MeetingAudioPermission: @unchecked Sendable {
     private var drainingManual: Int?
     private var ending: Ending?
     private var revision = 0
+    private var approvedAt: ContinuousClock.Instant?
+    static let longestOrdinaryStart: Duration = .seconds(3)
     static let lifetime: Duration = .milliseconds(2500)
 
     init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
@@ -29,7 +31,10 @@ final class MeetingAudioPermission: @unchecked Sendable {
             let instant = now()
             let current = self.app == app && until.map({ instant < $0 }) == true
             if continuing && (manual || !current) { return false }
-            if !manual && !current { revision += 1 }
+            if !manual && !current {
+                revision += 1
+                approvedAt = instant
+            }
             self.app = app
             until = instant + Self.lifetime
             return true
@@ -141,6 +146,13 @@ final class MeetingAudioPermission: @unchecked Sendable {
         lock.withLock {
             guard let until, now() < until else { return nil }
             return app
+        }
+    }
+
+    func startedLate(_ generation: Int) -> Bool {
+        lock.withLock {
+            guard !manual, generation == revision, let approvedAt else { return false }
+            return now() - approvedAt > Self.longestOrdinaryStart
         }
     }
 

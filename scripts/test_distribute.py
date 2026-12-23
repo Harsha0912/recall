@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -477,6 +478,17 @@ class Preflight(Base):
         code, _, err = self.check(app, "--publish-drive-client")
         self.assertEqual(code, 0, err)
 
+    def test_refuses_half_a_google_client(self):
+        whole = {"RecallGoogleClientID": "id", "RecallGoogleClientSecret": "secret"}
+        for key in whole:
+            for damaged in (None, "", " ", "se cret", 7):
+                with self.subTest(key=key, damaged=damaged):
+                    shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
+                    app = self.app(info={name: value for name, value in {**whole, key: damaged}.items() if value is not None})
+                    code, _, err = self.check(app, "--publish-drive-client")
+                    self.assertEqual(code, 1)
+                    self.assertIn("damaged or incomplete Google client", err)
+
     def test_refuses_code_that_cannot_run_on_every_supported_mac(self):
         for guard, body in (("architecture", thin(0x01000007)), ("minimum-os", thin(minos=(15, 0))),
                             ("platform", thin(platform=6))):
@@ -588,6 +600,24 @@ class Release(Base):
             self.assertEqual(code, 1, changes)
             self.assertIn("error: release-values:", err)
             self.assertFalse((self.root / f"out-{number}").exists())
+
+    def test_a_release_carries_exactly_the_chosen_update_key(self):
+        chosen = "0pJO7UfCl2crzYu8mnVc0ZBEmAVG3YN7OmRqXhvl3fQ="
+        text = ship.RELEASE_VALUES.read_text(encoding="utf-8")
+        self.assertIn(f'RELEASE_FEED_PUBLIC_KEY="{chosen}"\n', text)
+        for name, value in (("VERSION", "0.2.0"), ("MINIMUM_MACOS", "14.0"), ("GOOGLE_DRIVE", "off"), ("DECIDED", "yes")):
+            text = re.sub(rf'^RELEASE_{name}=.*$', f'RELEASE_{name}="{value}"', text, flags=re.MULTILINE)
+        values = self.root / "release-values.sh"
+        values.write_text(text)
+        previous, ship.RELEASE_VALUES = ship.RELEASE_VALUES, values
+        self.addCleanup(setattr, ship, "RELEASE_VALUES", previous)
+        other = base64.b64encode(bytes(range(120, 152))).decode()
+        for built, code in ((chosen, 0), (other, 1)):
+            app = make_app(self.root / f"key-{code}", info={"SUPublicEDKey": built, "SUFeedURL": ship.RELEASE_FEED})
+            result, _, err = self.main("release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
+                                       "--out", str(self.root / f"key-out-{code}"), "--resign", "--first-release", practice=False)
+            self.assertEqual(result, code, err)
+        self.assertIn("RELEASE_FEED_PUBLIC_KEY is 0pJO7UfCl2crzYu8mnVc0ZBEmAVG3YN7OmRqXhvl3fQ=, but the app was built with", err)
 
     def test_ships_the_exact_signatures_of_a_timestamped_build(self):
         app = self.shipping_app()

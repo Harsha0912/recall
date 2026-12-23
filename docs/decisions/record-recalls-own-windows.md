@@ -6,7 +6,7 @@ The risk is that a Recall window shows old history. A recording of it is a secon
 
 What was chosen:
 
-- Recall's process stays out of the capture filter. Only the one window that has just been checked is added, by window ID. A menu, dialog or approval is never added, and frames wait while one covers the window.
+- Recall's process and its windows stay out of the capture filter. Until December 22 the checked window was added to it; see the end of this note.
 - A window is checked against the saved history it shows before any picture is kept, and again every 2 seconds. The check uses the saved text with its address, and the picture's saved list of apps. When one of these is missing, the window is left out. New content revokes the approval before it is drawn. Only showing the window again, followed by a new check, brings it back. A pause, a settings change or a Marking change never does.
 - The saved text row and the check share one database transaction, so a delete cannot fall between them.
 - Copies are ordinary rows under Recall's own bundle identifier. There is no new table, column, stored format or key. The choice is one optional value in `control.json`, written only when it is not Off.
@@ -17,10 +17,7 @@ What was chosen:
 - A copy's video lives half the video limit, and a window that shows older video is left out, so a copied picture does not outlive the video it shows. Two gaps remain: shortening the text or video limit, and cleanup that removes video early to save space.
 - Copies show to AI apps only when they were saved after the current hide and exclude rules took effect. That goes by the order rows were saved, never by a date, so a clock change, an unrelated settings save or a restored settings file cannot show one again. Recall keeps a fingerprint of the rules, the range of rows saved under them and the ID of the last one in `own-windows.json`, beside `control.json`. It holds no history. Each new copy extends the range only if the file already names the copy before it, so an old file put back never covers a copy made under other rules. Any mismatch, a missing or damaged file, or a deleted last copy hides every copy. An earlier version compared the settings file's date with each copy's time, which failed when the clock was moved back.
 - A window that shows something dated in the future is left out, since deleting that item would look for later copies only.
-- When a Recall window closes or leaves a display, frames drawn just before can still arrive. For 2 seconds they count as part of its recording. Its video ends at most 2 seconds after the window was last seen on that display, however long the screen stays still, because deleting the recording deletes that video. Later frames that could still show it are dropped. Then one fresh picture is taken, so a still screen keeps a picture of its own.
-- A display counts as crossed only when the window's straight path between two places Recall saw it touches that display. A display that is only inside the box around both places drops frames drawn before the move was seen, and is never counted.
 - A copy is one row for at most a minute, so a window left open adds about one row a minute.
-- A frame counts only when it was drawn while its window's contents were approved, not when it arrived. Each approval keeps its start and end, so a page that hasn't been checked is never saved under the page before it. A frame that arrives too late to be marked is dropped, for up to 10 seconds after the window moved.
 - An opened memory and a timeline show one picture at a time, so only that picture must be proven, with the text listed around it. Checking the whole stretch left nearly every memory out, because one frame taken while an app was starting has no app list. While either is playing or loading a picture, it is left out.
 - When text that was part of an open timeline disappears, that window is left out until it shows something else.
 
@@ -33,5 +30,18 @@ Left out for now: Replay, meeting windows, setup, Hidden Apps, Diagnostics and R
 - The Status page changes every few seconds. Its live lines are left out of the saved text, since each change would otherwise start a new row and a new check.
 - The page of apps hidden from AI apps names them in the saved text, so AI apps can read that list.
 - Turning it on or off starts a new check of the open window before anything more is recorded.
+
+**A picture of its own** (December 22). Adding the checked window to the capture filter could give no picture, or not the right one, in ordinary use. On a Mac where macOS takes 4 to 6 seconds to change that filter, the window's contents had changed again before the change landed. A good picture could also be dropped when the window closed.
+
+- A Recall window never enters the capture filter now, so opening, typing in or closing one changes nothing in the filter.
+- When the window has been checked, Recall draws it into a picture itself. It is saved as a short video of its own, in time order with the others, under the display the window is on. Its list of apps names only Recall.
+- The check is looked at on the main thread right before and right after drawing, and again before the picture is kept. What was checked can only change on that thread, and any change to it takes the approval away first. So a page that is refused, or not checked yet, is never kept.
+- The window is laid out and drawn once more before the picture, so the picture can't show the page before.
+- Each picture of Recall ends the video file that was open and starts another, so there are more and smaller files. Typing without a break for 40 seconds over a moving screen made 91 files and 8.9 MB, against 1 file and 0.14 MB with the choice off. That is about 135 more files and 13 MB more a minute, only while what the window shows keeps changing. The age and storage limits go by each file's own time and size, and a delete finds these files through the saved text they belong to, so neither depends on how many there are. Keeping two files open side by side would make fewer, but it changes how video is stored.
+- A page that lies behind another one in the window is still part of it, at no opacity, and macOS leaves it out of the drawing. Tested on macOS 26: a result list, an opened memory and a timeline behind Settings, and a list behind an opened memory, left nothing in the picture. A test without a window checks the same macOS call wherever the tests run.
+- The picture looks like the window, with small differences: no scroll bar, a slightly different background gray, and square corners filled with the window's color. Drawing it held up the main thread for 4 to 9 ms in the middle and 32 ms at most, on that cloud Mac.
+- Asking macOS for a picture of only that window stays in the code as the other choice. On a cloud Mac with macOS 26 it took 5 ms, but up to 3.5 seconds while the filter was changing. macOS also answered with a picture of a window that had already closed.
+- A page is checked 0.25 seconds after its last change, or 0.75 seconds after the first one while someone keeps typing. It was 1 second after the last change, which left out what was typed.
+- Results are checked while their small pictures still load. The list says which pictures it is about to draw before it draws them, and each new one starts a new check. Waiting for all of them could leave a search out altogether.
 
 The tests use generated data.

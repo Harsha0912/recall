@@ -67,7 +67,7 @@ jobs:
 
       - name: Use the app
         timeout-minutes: 25
-        run: scripts/try-older-macos.sh "$PWD/unpacked" "$PWD/pictures"
+        run: scripts/time-first-window.sh "$PWD/unpacked" "$PWD/pictures"
 
       - uses: actions/upload-artifact@v7
         if: always()

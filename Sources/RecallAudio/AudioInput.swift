@@ -65,6 +65,7 @@ protocol AudioInput: AnyObject, Sendable {
     func beginBuffering(generation: Int)
     func endBuffering(generation: Int)
     func permission() -> AudioPermission
+    func hasDevice() async -> Bool
 
     func start(
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
@@ -97,12 +98,18 @@ protocol AudioInput: AnyObject, Sendable {
     func discardHeld()
 
     var isStillClosing: Bool { get }
+
+    func startedLate(generation: Int) -> Bool
+
+    func missed(_ samples: ArraySlice<Float>)
 }
 
 extension AudioInput {
     var isStillClosing: Bool { false }
 
     var bufferedGeneration: Int { 0 }
+
+    func hasDevice() async -> Bool { true }
 
     func beginBuffering(generation: Int) {}
 
@@ -143,6 +150,10 @@ extension AudioInput {
     func savingNothing() -> String? { nil }
 
     func discardHeld() {}
+
+    func startedLate(generation: Int) -> Bool { false }
+
+    func missed(_ samples: ArraySlice<Float>) {}
 }
 
 enum AudioInputError: Error, CustomStringConvertible {

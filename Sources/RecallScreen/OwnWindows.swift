@@ -99,6 +99,21 @@ public final class OwnWindows: @unchecked Sendable {
         lock.withLock { self.changed = changed }
     }
 
+    struct Approved: Equatable, Sendable {
+        var windowID: UInt32
+        var token: UUID
+        var since: ContinuousClock.Instant
+    }
+
+    func approved() -> Approved? {
+        lock.withLock {
+            guard let shown, shown.approved, let last = approvals.last, last.end == nil,
+                last.token == shown.token
+            else { return nil }
+            return Approved(windowID: shown.windowID, token: shown.token, since: last.start)
+        }
+    }
+
     package func isApproved(_ windowID: UInt32) -> Bool { admitted(windowID) != nil }
 
     package func approvedToken(_ windowID: UInt32) -> UUID? { admitted(windowID) }

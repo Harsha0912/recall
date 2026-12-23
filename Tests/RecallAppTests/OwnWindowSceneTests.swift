@@ -264,8 +264,8 @@ private final class ClosedRemote: RemoteSetupModel {
     #expect(try controller.control.read() == RecordingState())
     #expect(OwnWindowRecording.allCases.map(\.title) == ["Off", "While Marking", "Always"])
     for part in [
-        "anything else visible on that display", "Deleting anything also deletes",
-        "every video made since then", "with whatever else was on screen",
+        "as pictures and text while one is in front", "Deleting anything also deletes",
+        "every recording of a Recall window made since then",
     ] {
         #expect(OwnWindowRecording.settingsNote.contains(part), "\(part)")
     }

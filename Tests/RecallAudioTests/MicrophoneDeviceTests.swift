@@ -127,3 +127,14 @@ func aSwitchBeforeEngineOwnershipRequestsARestart(initial: MicrophoneDevice) thr
     #expect(changes == 1)
     #expect(listening == (initial == airPods))
 }
+
+@Test func aDeviceLookupThatFailsCountsAsConnected() {
+    func connected(_ devices: [AudioDeviceID]?, _ sizes: [AudioDeviceID: UInt32]) -> Bool {
+        MicrophoneDevice.isAnyConnected(devices: { devices }, inputSize: { sizes[$0] })
+    }
+    #expect(connected(nil, [:]))
+    #expect(!connected([], [:]))
+    #expect(!connected([1, 2], [1: 0, 2: 0]))
+    #expect(connected([1, 2], [1: 0, 2: 4]))
+    #expect(connected([1, 2], [1: 0]))
+}

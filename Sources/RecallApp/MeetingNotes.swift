@@ -118,12 +118,14 @@ struct MeetingNotesPreview: Sendable {
     let lines: [MeetingNotesLine]
     let partial: Bool
     var endsMidSpeech = false
+    var missesSound = false
 
     @concurrent
     static func load(
         context: CaptureContext,
         range: MeetingNotesRange,
         micOnly: Bool,
+        expectsSound: Bool = false,
         noticed: Date? = nil
     ) async throws -> Self {
         try Task.checkCancellation()
@@ -157,13 +159,23 @@ struct MeetingNotesPreview: Sendable {
                 else { return nil }
                 return DateInterval(start: moment.timestamp, end: end)
             } + filter.intervals.map { DateInterval(start: $0.start, end: $0.end) }
-        return try preview(
+        var result = try preview(
             records,
             range: range,
             micOnly: micOnly,
             hidden: hidden,
             noticed: noticed
         )
+        if expectsSound {
+            let clips = try context.database.audioSegments.segments(
+                from: range.start,
+                to: range.end
+            )
+            result.missesSound =
+                !clips.contains { $0.stream == .system }
+                && !records.contains { $0.stream == .system && $0.startedAt < range.end }
+        }
+        return result
     }
 
     static func preview(

@@ -9,5 +9,7 @@ enum AccessibilityRole {
     static let link = "AXLink"
     static let image = "AXImage"
     static let webArea = "AXWebArea"
+    static let radioButton = "AXRadioButton"
+    static let tabButton = "AXTabButton"
     static let toolbar = "AXToolbar"
 }

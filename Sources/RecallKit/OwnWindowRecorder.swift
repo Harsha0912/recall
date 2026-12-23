@@ -7,11 +7,23 @@ import os
 public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     public struct Timing: Sendable {
         public var settle: TimeInterval
+        public var longest: TimeInterval
         public var tick: TimeInterval
+        static let shortest: TimeInterval = 0.03
+        static let holdCheck: TimeInterval = 0.1
 
-        public init(settle: TimeInterval = 1, tick: TimeInterval = 2) {
+        public init(
+            settle: TimeInterval = 0.25,
+            longest: TimeInterval = 0.75,
+            tick: TimeInterval = 2
+        ) {
             self.settle = settle
+            self.longest = max(settle, longest)
             self.tick = tick
+        }
+
+        func delay(waited: TimeInterval) -> TimeInterval {
+            min(settle, max(longest - waited, min(settle, Self.shortest)))
         }
     }
 
@@ -43,6 +55,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var showing: Showing?
         var leftOut = false
         var heldSince: ContinuousClock.Instant?
+        var unsavedSince: ContinuousClock.Instant?
         var holds = 0
         var rows: [UUID: [UUID]] = [:]
         var order: [UUID] = []
@@ -148,36 +161,43 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     }
 
     private func change(endsHold: Bool = false, _ edit: (inout State) -> Void) {
-        let (ended, began, unheld): (Showing?, Showing?, Showing?) = lock.withLock {
-            edit(&state)
-            let wasHeld = state.heldSince != nil
-            if endsHold { state.heldSince = nil }
-            let wanted =
-                state.started && state.recordsScreen && state.mode.records(marking: state.marking)
-                ? state.view : nil
-            if let showing = state.showing, showing.view == wanted, showing.more == state.more {
-                return (nil, nil, wasHeld && endsHold ? showing : nil)
+        let time = ContinuousClock.now
+        let (ended, began, unheld, waited): (Showing?, Showing?, Showing?, TimeInterval) =
+            lock.withLock {
+                edit(&state)
+                let wasHeld = state.heldSince != nil
+                if endsHold { state.heldSince = nil }
+                let wanted =
+                    state.started && state.recordsScreen
+                        && state.mode.records(marking: state.marking)
+                    ? state.view : nil
+                if let showing = state.showing, showing.view == wanted, showing.more == state.more {
+                    return (nil, nil, wasHeld && endsHold ? showing : nil, 0)
+                }
+                let ended = state.showing
+                state.leftOut = false
+                state.showing =
+                    state.heldSince == nil
+                    ? wanted.map {
+                        Showing(
+                            view: $0,
+                            token: UUID(),
+                            since: now(),
+                            stamp: changes.stamp(),
+                            more: state.more
+                        )
+                    } : nil
+                if let began = state.showing {
+                    windows.show(began.view.windowID, as: began.token)
+                } else {
+                    windows.clear()
+                }
+                if state.showing == nil, state.heldSince == nil { state.unsavedSince = nil }
+                guard state.showing != nil else { return (ended, nil, nil, 0) }
+                let since = state.unsavedSince ?? time
+                state.unsavedSince = since
+                return (ended, state.showing, nil, (time - since) / .milliseconds(1) / 1_000)
             }
-            let ended = state.showing
-            state.leftOut = false
-            state.showing =
-                state.heldSince == nil
-                ? wanted.map {
-                    Showing(
-                        view: $0,
-                        token: UUID(),
-                        since: now(),
-                        stamp: changes.stamp(),
-                        more: state.more
-                    )
-                } : nil
-            if let began = state.showing {
-                windows.show(began.view.windowID, as: began.token)
-            } else {
-                windows.clear()
-            }
-            return (ended, state.showing, nil)
-        }
         if let unheld { work.async { self.checkAgain(unheld) } }
         if let ended {
             let end = now()
@@ -185,7 +205,9 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         }
         if let began {
             work.async { self.noteSources(of: began.view) }
-            work.asyncAfter(deadline: .now() + timing.settle) { self.begin(began) }
+            work.asyncAfter(deadline: .now() + timing.delay(waited: waited)) {
+                self.begin(began)
+            }
         }
     }
 
@@ -228,7 +250,10 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             change { if $0.showing?.token == showing.token { $0.view = nil } }
             return
         }
-        work.asyncAfter(deadline: .now() + timing.tick, execute: resume)
+        work.asyncAfter(
+            deadline: .now() + min(timing.tick, Timing.holdCheck),
+            execute: resume
+        )
     }
 
     private func approve(_ token: UUID, checkedAt holds: Int) {
@@ -262,6 +287,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         let isStillShown = lock.withLock {
             guard state.showing?.token == showing.token else { return false }
             state.showing = nil
+            state.unsavedSince = nil
             return true
         }
         if isStillShown { change { _ in } }
@@ -350,7 +376,9 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private func leaveOut(_ token: UUID) {
         windows.leaveOut(token)
         lock.withLock {
-            if state.showing?.token == token { state.leftOut = true }
+            guard state.showing?.token == token else { return }
+            state.leftOut = true
+            state.unsavedSince = nil
         }
     }
 
@@ -391,6 +419,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         lock.withLock {
             if state.rows[token] == nil { state.order.append(token) }
             state.rows[token, default: []].append(moment.id)
+            state.unsavedSince = nil
             while state.order.count > 256 { state.rows[state.order.removeFirst()] = nil }
         }
         return true

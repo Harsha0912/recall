@@ -93,7 +93,8 @@ extension AppDelegate {
                     report(await audio.writesMicrophone(from: start, until: end, in: database))
                 }
                 return { wait.cancel() }
-            }
+            },
+            microphoneGap: { [weak self] in self?.statusItem.audio?.openMicrophoneGap }
         )
         monitor.onStatus = { [weak self, weak monitor] status in
             guard let self else { return }

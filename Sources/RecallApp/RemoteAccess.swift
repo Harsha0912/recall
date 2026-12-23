@@ -99,7 +99,7 @@ final class RemoteAccess: RemoteSetupModel {
     private(set) var quitBlocked = false
     private let clipboard: RemoteClipboard
     private var teardown: Task<Bool, Never>?
-    @ObservationIgnored var openPage: @MainActor () -> Void = {}
+    @ObservationIgnored var openPage: @MainActor (_ asked: Bool) -> Void = { _ in }
     private let keys: RemoteAuthorizationStore
     private var activeGrant: OSAllocatedUnfairLock<RemoteGrant>?
     private var queries: (@MainActor () -> RecallQueries)?
@@ -426,7 +426,7 @@ final class RemoteAccess: RemoteSetupModel {
             removalPending
             ? "Recording and access stopped. Recall couldn’t delete the saved pairing. Restore write access to the library and retry quitting."
             : "Recording and access stopped. Reconnect Tailscale so Recall can confirm route removal, then retry quitting."
-        show()
+        openPage(false)
     }
 
     private func disconnect() -> Task<Bool, Never> {
@@ -499,5 +499,5 @@ final class RemoteAccess: RemoteSetupModel {
         clipboard.refreshOwnership()
     }
 
-    func show() { openPage() }
+    func show() { openPage(true) }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 struct MeetingSettings: View {
     let controller: MeetingController
     let manual: Bool
+    let caption: String?
     var mark: SettingsMark?
     let review: (MeetingReview) -> Void
 
@@ -31,7 +32,7 @@ struct MeetingSettings: View {
                     }
                 }
                 Text(
-                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time and uses only your microphone, so the other people aren’t included yet."
+                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time, and records sound from every tab in that browser until the call ends. Another call in that browser can keep it going."
                 )
                 .foregroundStyle(.secondary)
                 Text(
@@ -54,7 +55,7 @@ struct MeetingSettings: View {
                     .foregroundStyle(.secondary)
                 } else if let offer = controller.status.offer {
                     MeetingOfferActions(offer: offer) { controller.respond(to: offer, accept: $0) }
-                } else if let caption = controller.status.caption {
+                } else if let caption {
                     Text(caption)
                 }
                 if let episode = controller.status.episode {

@@ -6,6 +6,7 @@ import Testing
 
 @Test func theClaudeLineSaysWhenNothingHasConnected() {
     #expect(ClaudeStatusLine.text(for: nil).contains("never connected"))
+    #expect(ClaudeStatusLine.text(for: nil).contains("AI Apps on This Mac"))
 }
 
 @Test func theClaudeLineNamesTheClientAndWhetherItAsked() {

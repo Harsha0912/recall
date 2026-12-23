@@ -83,6 +83,14 @@ final class FakeSurvey: @unchecked Sendable {
         resumed.forEach { $0.resume() }
     }
 
+    func finishOneAndHoldTheNext() {
+        let resumed = lock.withLock {
+            defer { waiting = [] }
+            return waiting
+        }
+        resumed.forEach { $0.resume() }
+    }
+
     private var beforeAnswer: (@Sendable () -> Void)?
 
     func onNextAnswer(_ action: @escaping @Sendable () -> Void) {
@@ -152,6 +160,36 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
 
     var listingCount: Int { lock.withLock { listings } }
 
+    private var holdsStarts = false
+    private var heldStarts: [CheckedContinuation<Void, Never>] = []
+
+    var isHoldingStart: Bool { lock.withLock { !heldStarts.isEmpty } }
+
+    func holdStarts() { lock.withLock { holdsStarts = true } }
+
+    func finishStarts() {
+        let resumed = lock.withLock {
+            defer {
+                heldStarts = []
+                holdsStarts = false
+            }
+            return heldStarts
+        }
+        resumed.forEach { $0.resume() }
+    }
+
+    private func waitWhileHeld() async -> Bool {
+        guard lock.withLock({ holdsStarts }) else { return false }
+        await withCheckedContinuation { continuation in
+            let isHeld = lock.withLock {
+                if holdsStarts { heldStarts.append(continuation) }
+                return holdsStarts
+            }
+            if !isHeld { continuation.resume() }
+        }
+        return true
+    }
+
     func failStartOnce() {
         lock.withLock { failNextStart = true }
     }
@@ -214,6 +252,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
+        if await waitWhileHeld(), !authorized() { throw CancellationError() }
         try lock.withLock {
             startCount += 1
             if failNextStart {

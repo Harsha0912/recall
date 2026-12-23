@@ -383,6 +383,8 @@ def bundle_facts(app, revision, publish_drive_client):
     if schema != UPDATE_SCHEMA:
         refuse("schema", f"signed updates ship schema {UPDATE_SCHEMA} only, not {schema}; a new schema needs a reviewed update migration first")
     drive = any(key in info for key in DRIVE_KEYS)
+    if drive and not all(isinstance(info.get(key), str) and re.fullmatch(r"[A-Za-z0-9._-]+", info[key]) for key in DRIVE_KEYS):
+        refuse("drive-client", "the bundle has a damaged or incomplete Google client, so nobody could sign in to Drive; build it again")
     if drive and not publish_drive_client:
         refuse("drive-client", "the bundle embeds a Google client ID and secret; pass --publish-drive-client to publish them")
     sparkle = sparkle_facts(app, info)

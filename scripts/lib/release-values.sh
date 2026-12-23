@@ -66,12 +66,26 @@ adds_google_client() {
     if shipping_build && [[ "$RELEASE_GOOGLE_DRIVE" == off ]]; then
         return 1
     fi
-    if [[ -n "${RECALL_GOOGLE_CLIENT_ID:-}" && -n "${RECALL_GOOGLE_CLIENT_SECRET:-}" ]]; then
+    if [[ "${RECALL_GOOGLE_CLIENT_ID:-}" =~ ^[A-Za-z0-9._-]+$ && "${RECALL_GOOGLE_CLIENT_SECRET:-}" =~ ^[A-Za-z0-9._-]+$ ]]; then
         return 0
     fi
     if shipping_build; then
-        echo "error: RELEASE_GOOGLE_DRIVE is on, but there is no Google client" >&2
+        echo "error: RELEASE_GOOGLE_DRIVE is on, but the Google client ID or secret is missing or has a character that doesn't belong there" >&2
         return 2
     fi
     return 1
+}
+
+write_google_client() {
+    local plist="$1" name value
+    for name in ID SECRET; do
+        value="RECALL_GOOGLE_CLIENT_$name"
+        value="${!value}"
+        [[ $name == ID ]] && name=RecallGoogleClientID || name=RecallGoogleClientSecret
+        if ! /usr/bin/plutil -insert "$name" -string "$value" "$plist" >/dev/null 2>&1 ||
+            [[ "$(/usr/bin/plutil -extract "$name" raw -expect string "$plist" 2>/dev/null)" != "$value" ]]; then
+            echo "error: $name wasn't saved in the app" >&2
+            return 1
+        fi
+    done
 }

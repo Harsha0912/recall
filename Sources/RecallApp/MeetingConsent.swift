@@ -9,7 +9,11 @@ nonisolated struct MeetingConsent: Sendable {
 
     private var preference: MeetingPreference = .off
     private(set) var confirmed = false
-    private var suppressed: [MeetingEndpoint] = []
+    private var refused: [MeetingEndpoint] = []
+    private var lapsed: [MeetingEndpoint] = []
+    private var unanswered: [MeetingEndpoint] = []
+    private var soundGaveUp = false
+    private static let repeats = 3
 
     init() {}
 
@@ -22,25 +26,29 @@ nonisolated struct MeetingConsent: Sendable {
         case .none:
             self = MeetingConsent()
         case .uncertain:
-            interrupt()
+            lapse()
         case .possible(let endpoint), .confirmed(let endpoint):
             if let current, current != endpoint {
                 stop()
             }
-            guard !suppressed.contains(endpoint) else { return }
+            let isConfirmed = signal == .confirmed(endpoint)
+            guard !refused.contains(endpoint), isConfirmed || !lapsed.contains(endpoint)
+            else { return }
 
             let next = preferences[endpoint.app] ?? .off
-            let isConfirmed = signal == .confirmed(endpoint)
             guard next != .off,
                 !endpoint.app.asksEveryTime || next == .ask,
-                !endpoint.app.usesMicrophoneOnly || !isConfirmed,
-                !confirmed || isConfirmed,
                 preference != .always || next == .always
             else {
                 stop()
                 return
             }
+            guard !confirmed || isConfirmed else {
+                lapse()
+                return
+            }
 
+            lapsed.removeAll { $0 == endpoint }
             confirmed = isConfirmed
             if next != preference {
                 preference = next
@@ -57,6 +65,7 @@ nonisolated struct MeetingConsent: Sendable {
     mutating func accept(_ endpoint: MeetingEndpoint) {
         guard prompt == endpoint else { return }
         prompt = nil
+        unanswered.removeAll { $0 == endpoint }
         if confirmed || endpoint.app.asksEveryTime {
             active = endpoint
         } else {
@@ -73,21 +82,52 @@ nonisolated struct MeetingConsent: Sendable {
         confirmed = false
     }
 
+    mutating func giveUpSound() {
+        soundGaveUp = true
+    }
+
     func isSuppressed(_ endpoint: MeetingEndpoint) -> Bool {
-        suppressed.contains(endpoint)
+        refused.contains(endpoint) || lapsed.contains(endpoint)
     }
 
     mutating func interrupt() {
         stop()
+        refused += lapsed
+        lapsed = []
+    }
+
+    mutating func refuseOffers(for endpoint: MeetingEndpoint) {
+        decline(endpoint)
+        guard lapsed.contains(endpoint) else { return }
+        lapsed.removeAll { $0 == endpoint }
+        refused.append(endpoint)
+    }
+
+    mutating func lapse() {
+        guard let current else { return }
+        let isOver = preference == .always && active != nil
+        let wasRepeated = unanswered.filter { $0 == current }.count >= Self.repeats
+        guard !isOver, !soundGaveUp, !wasRepeated else {
+            stop()
+            return
+        }
+        lapsed.append(current)
+        unanswered.append(current)
+        clear()
     }
 
     mutating func stop() {
         guard let current else { return }
-        suppressed.append(current)
+        refused.append(current)
+        clear()
+    }
+
+    private mutating func clear() {
         prompt = nil
         active = nil
         waiting = nil
         confirmed = false
         preference = .off
+        soundGaveUp = false
     }
 }

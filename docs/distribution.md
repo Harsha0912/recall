@@ -6,7 +6,7 @@ The free RC4 preview is for **fresh installs** on Apple Silicon Macs running mac
 
 **Already using Recall?** Keep your existing copy. Never replace a certificate-signed app with the ad hoc preview. See [Upgrade an existing copy](#upgrade-an-existing-copy).
 
-1. Look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The automatic **Source code** archives are for [building with Xcode](../README.md#install). If the disk image isn’t listed, the preview download isn’t available there yet.
+1. Look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The automatic **Source code** archives are for [building with Xcode](../README.md#build-from-source). If the disk image isn’t listed, the preview download isn’t available there yet.
 2. Double-click the DMG in Downloads. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
 3. In Finder, eject the Recall disk. Open the Applications folder you used and double-click **Recall**.
 4. If macOS can’t verify the developer, read [Apple’s first-open guidance](https://support.apple.com/en-us/102445). Only if you trust the source and are sure the download is intact, look for **Open Anyway** for Recall in **System Settings → Privacy & Security** after trying to open it. Leave system-wide protections on. Stop if macOS reports damage or malware, or if your administrator blocks the app.
@@ -45,7 +45,7 @@ You need a Developer ID Application certificate in your Keychain, a notarytool k
 
 Every release on this channel ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
 
-First set the four values in `scripts/release-values.sh`: the version, the oldest macOS, the public update key and whether Google Drive is on. They end up inside the app, so a later change needs a new build and new tests. `RELEASE_DECIDED` stays `no` until all four are final. Until then, and with a missing or made-up update key, a shipping build stops. The version must match `Sources/RecallCore/RecallVersion.swift`, and the build stops if it doesn't. With Google Drive off, a shipping build leaves the Google client out even if this Mac has one.
+First set the four values in `scripts/release-values.sh`: the version, the oldest macOS, the public update key and whether Google Drive is on. They end up inside the app, so a later change needs a new build and new tests. `RELEASE_DECIDED` stays `no` until all four are final. Until then, and with a missing or made-up update key, a shipping build stops. The version must match `Sources/RecallCore/RecallVersion.swift`, and the build stops if it doesn't. With Google Drive off, a shipping build leaves the Google client out even if this Mac has one. With Google Drive on, it stops before building if the client's ID or secret is missing or damaged. Checking and releasing that app both need `--publish-drive-client`.
 
 1. Check out the reviewed commit in a clean folder outside your home folder, so that no build path from your home folder ends up in the binaries. The release step refuses a bundle that contains your home folder path.
 2. Build it in shipping mode with your Developer ID identity, so every item gets a secure timestamp and the update feed keys.
@@ -63,7 +63,7 @@ First set the four values in `scripts/release-values.sh`: the version, the oldes
 3. Check the build. This reads the bundle and its signatures only:
 
    ```sh
-   /usr/bin/python3 -IB scripts/distribute.py preflight --app build/Recall.app --revision "$(git rev-parse HEAD)"
+   /usr/bin/python3 -IB scripts/distribute.py preflight --app build/Recall.app --revision "$(git rev-parse HEAD)" [--publish-drive-client]
    ```
 
 4. Release it into a new folder:

@@ -183,6 +183,22 @@ private struct SoundRig {
         #expect(await rig.kept() == [0.4])
     }
 
+    @Test(arguments: [true, false])
+    func audibleSoundDroppedAfterResumeCountsAsMissed(audible: Bool) async throws {
+        let rig = try await SoundRig(.system)
+        rig.clocks.pass(30)
+        rig.clocks.setAway(true)
+        rig.send(0, late: 1)
+        rig.clocks.pass(1)
+        rig.clocks.setAway(false)
+        #expect(!rig.input.lock.withLock { rig.input.held.missedSound })
+        rig.send(audible ? 0.2 : 0, late: 3, lasting: 0.5)
+        #expect(rig.input.lock.withLock { rig.input.held.missedSound } == audible)
+        rig.clocks.pass(1)
+        rig.send(0.3)
+        #expect(await rig.kept() == [0.3])
+    }
+
     @Test(arguments: SoundStream.allCases)
     func soundFromBeforeAPauseIsDroppedWhenItArrivesLater(_ stream: SoundStream) async throws {
         let rig = try await SoundRig(stream)

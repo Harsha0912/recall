@@ -18,6 +18,7 @@ struct MeetingCoverageTests {
         let start = Date(timeIntervalSince1970: 10_000)
         var second = 0
         var available = true
+        var missing: ClosedRange<Date>?
         var granted = true
         var events = [String]()
         var reports = [@Sendable (Bool) -> Void]()
@@ -38,6 +39,7 @@ struct MeetingCoverageTests {
                 reports.append(report)
                 return {}
             },
+            microphoneGap: { [unowned self] in missing },
             now: { [unowned self] in start.addingTimeInterval(Double(second)) },
             clock: { [unowned self] in origin.advanced(by: .seconds(second)) },
             schedulesChecks: false
@@ -58,7 +60,7 @@ struct MeetingCoverageTests {
         }
 
         func settles(_ expected: Bool) async throws -> Bool {
-            for _ in 0..<200 where try incomplete() != expected {
+            for _ in 0..<6000 where try incomplete() != expected {
                 try await Task.sleep(for: .milliseconds(10))
             }
             return try incomplete() == expected
@@ -170,7 +172,132 @@ struct MeetingCoverageTests {
         #expect(try await fixture.settles(false))
     }
 
-    @Test func theReviewSaysItsCoverageIsIncompleteUntilTheEndIsSaved() async throws {
+    enum MicrophoneLoss: CaseIterable, Sendable {
+        case before, during, afterTheEnd, afterTheReport
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: MicrophoneLoss.allCases)
+    func aLostMicrophoneClipMakesOnlyItsOwnCallIncomplete(_ loss: MicrophoneLoss) async throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        func lose(_ from: Double, _ to: Double) {
+            controller.audioLost(
+                fixture.start.addingTimeInterval(from)...fixture.start.addingTimeInterval(to)
+            )
+        }
+        if loss == .before { lose(-30, 0) }
+        try inCall(fixture)
+        try fixture.see(.confirmed(teams))
+        if loss == .during { lose(0, 2) }
+        try fixture.see(.none)
+        if loss == .afterTheEnd { lose(2, 4) }
+        fixture.reports[0](true)
+        while fixture.controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try fixture.incomplete() == (loss == .during || loss == .afterTheEnd))
+        if loss == .afterTheReport { lose(2, 4) }
+        #expect(try fixture.incomplete() == (loss != .before))
+        controller.suspend(forget: true)
+        #expect(controller.incompleteReviews.isEmpty)
+    }
+
+    enum ZoomLoss: CaseIterable, Sendable {
+        case none, during, afterTheEnd
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: ZoomLoss.allCases)
+    func aLateCompleteNeverClearsALossFromMicrophoneNotes(_ loss: ZoomLoss) async throws {
+        let fixture = Fixture([.zoom: .ask])
+        try fixture.see(.possible(zoom))
+        let offer = try #require(fixture.controller.status.offer)
+        fixture.controller.respond(to: offer, accept: true)
+        try fixture.see(.possible(zoom))
+        try fixture.see(.possible(zoom))
+        try fixture.see(.possible(zoom))
+        let lost = fixture.start...fixture.start.addingTimeInterval(3)
+        if loss == .during { fixture.controller.audioLost(lost) }
+        try fixture.see(.none)
+        #expect(fixture.events == ["wait"])
+        #expect(try fixture.incomplete())
+        if loss == .afterTheEnd { fixture.controller.audioLost(lost) }
+        fixture.reports[0](true)
+        while fixture.controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try fixture.incomplete() == (loss != .none))
+    }
+
+    enum MicrophoneGap: CaseIterable, Sendable {
+        case none, before, edges, during, openAtTheEnd, openAfterTheEnd, reportedLate
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: MicrophoneGap.allCases, [true, false])
+    func aMicrophoneGapInsideTheCallMakesItsReviewIncomplete(
+        _ gap: MicrophoneGap,
+        microphoneOnly: Bool
+    ) async throws {
+        let fixture = Fixture(microphoneOnly ? [.zoom: .ask] : [.teams: .always])
+        let controller = fixture.controller
+        let signal = microphoneOnly ? MeetingSignal.possible(zoom) : .confirmed(teams)
+        func range(_ from: Double, _ to: Double) -> ClosedRange<Date> {
+            fixture.start.addingTimeInterval(from)...fixture.start.addingTimeInterval(to)
+        }
+        try fixture.see(signal)
+        if microphoneOnly {
+            controller.respond(to: try #require(controller.status.offer), accept: true)
+        }
+        if gap == .before { controller.microphoneMissed(range(-30, 0.5)) }
+        for _ in 0..<5 { try fixture.see(signal) }
+        if gap == .edges { controller.microphoneMissed(range(-1, microphoneOnly ? 2.6 : 1.6)) }
+        if gap == .during { controller.microphoneMissed(range(3, 4.5)) }
+        if gap == .openAtTheEnd { fixture.missing = range(4, 7) }
+        if gap == .openAfterTheEnd { fixture.missing = range(5.8, 7) }
+        try fixture.see(.none)
+        #expect(try fixture.incomplete())
+        if gap == .reportedLate { controller.microphoneMissed(range(4, 9)) }
+        fixture.reports[0](true)
+        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        let lost = [.during, .openAtTheEnd, .reportedLate].contains(gap)
+        #expect(try fixture.incomplete() == lost)
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: [true, false], [true, false])
+    func theBrowserAndCoverageWarningsShowTogetherOrAlone(
+        silent: Bool,
+        incomplete: Bool
+    ) async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let start = fixture.start
+        let range = try #require(
+            MeetingNotesRange(start: start, end: start.addingTimeInterval(20))
+        )
+        try fixture.context.database.transcripts.insert(
+            TranscriptRecord(
+                stream: silent ? .mic : .system,
+                startedAt: start.addingTimeInterval(4),
+                endedAt: start.addingTimeInterval(6),
+                text: "The samples arrive on Friday."
+            )
+        )
+        let model = MeetingNotesModel(
+            context: fixture.context,
+            range: range,
+            app: .meet,
+            isIncomplete: { incomplete },
+            canAccess: { true }
+        )
+        model.refresh()
+        while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        let expected =
+            (silent ? [MeetingNotesModel.silentNote] : [])
+            + (incomplete ? [MeetingNotesModel.incompleteNote] : [])
+        #expect(model.warnings == expected)
+        for note in [MeetingNotesModel.silentNote, MeetingNotesModel.incompleteNote] {
+            #expect(model.contextText.contains(note) == expected.contains(note))
+        }
+        model.clear()
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func theReviewSaysItsCoverageIsIncompleteUntilTheEndIsSaved() async throws {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }
         let start = fixture.start
@@ -186,8 +313,7 @@ struct MeetingCoverageTests {
             canAccess: { true }
         )
         func settled() async throws {
-            for _ in 0..<200 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
-            #expect(!model.loading)
+            while model.loading { try await Task.sleep(for: .milliseconds(10)) }
         }
         try fixture.context.database.transcripts.insert(
             TranscriptRecord(

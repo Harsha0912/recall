@@ -14,7 +14,7 @@ Labels used below:
 | --- | --- |
 | Mac | Apple Silicon. Intel Macs are not supported. |
 | macOS to run | 14 or newer. Meaning search needs macOS 15 or newer; on macOS 14 search is keyword only. |
-| To build | macOS 15.6 or newer with a compatible Xcode 26 or newer (Swift 6.2). Recall is installed by building from source with `scripts/install.sh`. |
+| To build | macOS 15.6 or newer with a compatible Xcode 26 or newer (Swift 6.2). To install a source build, run `scripts/install.sh`. |
 | Permissions | Accessibility, Screen & System Audio Recording and Microphone. Calendar is optional for meeting suggestions. Each one is optional, and a missing one turns off only its part. |
 | Network | None for recording or search. Speech and meaning models download once from Hugging Face, with no account. |
 
@@ -56,7 +56,7 @@ Limits you should know before you rely on it:
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
 - Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Calls & Sound**. Locking the screen turns it off.
-- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Teams, Webex and Zoom can add their app's sound after confirmation. Zoom and Google Meet ask every time. Zoom uses only the microphone transcript until the call is confirmed, and Google Meet always does. Ask for consent. Unclear signals can stop notes early.
+- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Each can add its app's sound after confirmation. Zoom and Google Meet ask every time. Zoom uses only the microphone transcript until the call is confirmed. Google Meet records every tab in that browser during the call, and another call in that browser can keep it going. Ask for consent. Unclear signals can stop notes early.
 - After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Closing or locking clears edits. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
 - To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.
@@ -142,9 +142,9 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 
 | Client | Connect |
 | --- | --- |
-| Claude Code | **Connect** in the welcome window, or `recall connect` |
+| Claude Code | **Connect** in the welcome window, or `/Applications/Recall.app/Contents/MacOS/recall connect` |
 | Claude Desktop and Codex | **Settings… > AI Apps on This Mac > Manage Codex and Claude Desktop…** |
-| Codex from Terminal | `~/Applications/Recall.app/Contents/MacOS/recall connect --client codex` |
+| Codex from Terminal | `/Applications/Recall.app/Contents/MacOS/recall connect --client codex` |
 
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
 - **Settings… > AI Apps on This Mac > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.
@@ -219,6 +219,8 @@ On a Developer ID signed copy with that feed, **Update Now** in the menu checks,
 - A database restore can discard everything since the backup. Quit Recall and all clients first and preserve a copy of the entire data folder. Follow the [upgrade notes](../README.md#upgrade) for the matching version. Never pair a restored database with the newer `recall.db-wal` or `recall.db-shm` files.
 
 ## Uninstall
+
+For a downloaded copy, follow [the steps in the README](../README.md#a-downloaded-copy). For a copy built from source:
 
 ```sh
 scripts/uninstall.sh --dry-run

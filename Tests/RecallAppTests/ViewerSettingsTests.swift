@@ -16,6 +16,61 @@ struct ViewerSettingsTests {
         )
     }
 
+    @Test(arguments: [MeetingApp.teams, .zoom, .meet])
+    func settingsSayACallsSoundIsWaitingAsTheMenuDoes(_ app: MeetingApp) throws {
+        let call = MeetingEndpoint(app: app, pid: 42)
+        let controller = MeetingController(
+            preferences: [app: .ask],
+            eligible: { true },
+            save: { _, _ in },
+            renew: { _, _ in true },
+            endAudio: {},
+            schedulesChecks: false
+        )
+        func confirm() throws {
+            let check = try #require(controller.beginCheck())
+            controller.complete(check, signal: .confirmed(call))
+        }
+        let page = settings(
+            in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        page.meetings = controller
+        var state = MenuState()
+        state.isDatabaseOpen = true
+        state.lastTick = .recording
+        state.sourceLines = ["Audio: mic recording, system waiting to retry (synthetic)"]
+        page.present(.diagnostics, state: state)
+        let warning = MenuEntry.info(MenuState.AudioIssue.unavailable.rawValue)
+        #expect(page.shown.meetingCaption == nil)
+        #expect(!page.entries.contains(warning))
+        try confirm()
+        controller.respond(to: try #require(controller.status.offer), accept: true)
+        try confirm()
+        #expect(page.shown.meetingCaption == app.displayName + " · Waiting to record its sound")
+        #expect(page.entries.contains(warning))
+        state.sourceLines = ["Audio: mic recording, system off, 0 clips saved"]
+        page.state = state
+        #expect(page.shown.meetingCaption == app.displayName + " · Waiting to record its sound")
+        state.sourceLines = ["Audio: mic recording, system stopping, 0 clips saved"]
+        page.state = state
+        #expect(page.shown.meetingCaption == app.displayName + " · Waiting to record its sound")
+        #expect(!page.entries.contains(warning))
+        #expect(AudioCapture(page.shown).unknown == [.system])
+        for status in ["still closing", "not answering"] {
+            state.sourceLines = ["Audio: mic recording, system \(status), 0 clips saved"]
+            page.state = state
+            #expect(
+                page.shown.meetingCaption == app.displayName + " · Waiting to record its sound"
+            )
+        }
+        state.sourceLines = ["Audio: mic recording, system recording, 0 clips saved"]
+        page.state = state
+        #expect(page.shown.meetingCaption == controller.status.caption)
+        #expect(!page.entries.contains(warning))
+        controller.suspend()
+        #expect(page.shown.meetingCaption == nil)
+    }
+
     private func viewer() -> SearchPanelController {
         _ = NSApplication.shared
         let panel = SearchPanelController()

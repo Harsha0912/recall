@@ -53,19 +53,32 @@ struct MeetCallTests {
         #expect(MeetSource.parent(of: -1) == nil)
     }
 
+    private enum Page: Equatable {
+        case found(String), same, unclear, unreadable
+    }
+
     private final class Browser: @unchecked Sendable {
         let origin = ContinuousClock.Instant.now
         var second = 0
-        var page = OpenPage.none
+        var page = Page.same
         var access: MeetingAccess? = MeetingAccess(exclusions: .defaults, hidden: ShareFilter())
         var known = [String?]()
         var holdsLooks = false
         var waiting: [@Sendable () -> Void] = []
         lazy var call = MeetCall(
             now: { [unowned self] in origin + .seconds(second) },
-            look: { [unowned self] _, _, room in
-                known.append(room)
-                return page
+            find: { [unowned self] _, _ in
+                known.append(nil)
+                guard case .found(let room) = page else { return nil }
+                return MeetPage(room: room) { [unowned self] in
+                    known.append(room)
+                    return switch page {
+                    case .same: .open
+                    case .found(let shown): shown == room ? .open : .gone
+                    case .unclear: .gone
+                    case .unreadable: .unreadable
+                    }
+                }
             },
             run: { [unowned self] work in
                 if holdsLooks { waiting.append(work) } else { work() }
@@ -77,7 +90,7 @@ struct MeetCallTests {
             _ source: MeetSource?,
             _ connected: Set<Int32> = [],
             at second: Int,
-            _ page: OpenPage = .none,
+            _ page: Page = .same,
             playing: Set<Int32> = []
         ) -> MeetCheck {
             self.second = second
@@ -89,8 +102,8 @@ struct MeetCallTests {
         }
     }
 
-    private let a = OpenPage.found("aaa-aaaa-aaa")
-    private let b = OpenPage.found("bbb-bbbb-bbb")
+    private let a = Page.found("aaa-aaaa-aaa")
+    private let b = Page.found("bbb-bbbb-bbb")
 
     @Test func chromeNeedsAConnectionAndAnOpenRoom() throws {
         let browser = Browser()
@@ -132,20 +145,45 @@ struct MeetCallTests {
         #expect(browser.waiting.count == 1)
         browser.waiting.removeFirst()()
         #expect(browser.check(chrome, [10], at: 6, a).call != nil)
-        for second in stride(from: 8, through: 14, by: 2) {
-            #expect(browser.check(chrome, [10], at: second, a).call != nil)
-        }
-        #expect(browser.check(chrome, [10], at: 16, a).call == nil)
+        #expect(browser.check(chrome, [10], at: 8, a).call != nil)
+        #expect(browser.check(chrome, [10], at: 10, a).call != nil)
+        #expect(browser.check(chrome, [10], at: 12, a).call == nil)
     }
 
     @Test func anotherRoomIsAnotherCall() throws {
         let browser = Browser()
         let first = try #require(browser.check(chrome, [10], at: 0, a).call)
-        #expect(browser.check(chrome, [10], at: 1, b).call == first)
-        let second = try #require(browser.check(chrome, [10], at: 2, b).call)
+        #expect(browser.check(chrome, [10], at: 1, a).call == first)
+        browser.second = 2
+        browser.page = b
+        func next() -> MeetingEndpoint? {
+            browser.call.check(chrome, connected: [10]) { browser.access }.call
+        }
+        #expect(next() == first)
+        #expect(next() == nil)
+        let second = try #require(next())
         #expect(second != first && second.pid == first.pid)
         #expect(browser.check(chrome, [10], at: 4, .unclear).call == nil)
         #expect(browser.check(chrome, [10], at: 7, a).call == first)
+    }
+
+    @Test func aPageThatCannotBeReadEndsTheCallAfterAFewSeconds() {
+        for source in [chrome, safari] {
+            let browser = Browser()
+            #expect(browser.check(source, [10], at: 0, a).call != nil)
+            #expect(browser.check(source, [10], at: 1, a).call != nil)
+            for second in 2..<7 {
+                #expect(browser.check(source, [10], at: second, .unreadable).call != nil)
+            }
+            #expect(browser.check(source, [10], at: 7, .unreadable).call == nil)
+            #expect(browser.check(source, [10], at: 8, a).call == nil)
+            let brief = Browser()
+            #expect(brief.check(source, [10], at: 0, a).call != nil)
+            for second in 1..<30 {
+                let page = second % 3 == 0 ? a : .unreadable
+                #expect(brief.check(source, [10], at: second, page).call != nil)
+            }
+        }
     }
 
     @Test func aShortMicrophoneGapStaysPartOfTheCall() {
@@ -185,12 +223,13 @@ struct MeetCallTests {
         #expect(second != first)
     }
 
-    @Test func aHiddenBrowserOrSiteIsNeverRead() {
-        func exclusions(apps: Set<String> = [], hosts: [String] = []) -> ExclusionList {
-            ExclusionList(bundleIDs: apps, hosts: hosts, privateWindowMarkers: ["Incognito"])
-        }
+    private func exclusions(apps: Set<String> = [], hosts: [String] = []) -> ExclusionList {
+        ExclusionList(bundleIDs: apps, hosts: hosts, privateWindowMarkers: ["Incognito"])
+    }
+
+    private var leftOut: [MeetingAccess?] {
         let chromeID = MeetBrowser.chrome.rawValue
-        let left: [MeetingAccess?] = [
+        return [
             nil,
             MeetingAccess(exclusions: exclusions(apps: [chromeID]), hidden: ShareFilter()),
             MeetingAccess(
@@ -201,15 +240,17 @@ struct MeetCallTests {
             MeetingAccess(exclusions: exclusions(), hidden: ShareFilter(bundleIDs: [chromeID])),
             MeetingAccess(exclusions: exclusions(), hidden: ShareFilter(hosts: ["google.com"])),
         ]
-        for access in left {
+    }
+
+    @Test func aHiddenBrowserOrSiteIsNeverRead() {
+        for access in leftOut {
             let browser = Browser()
-            #expect(browser.check(chrome, [10], at: 0, a).call != nil)
-            let looks = browser.known.count
             browser.access = access
-            #expect(browser.check(chrome, [10], at: 1, a) == MeetCheck())
-            #expect(browser.check(chrome, [10], at: 5, a) == MeetCheck())
-            #expect(browser.check(nil, [10], at: 6) == MeetCheck())
-            #expect(browser.known.count == looks)
+            for second in 0..<8 {
+                #expect(browser.check(chrome, [10], at: second, a) == MeetCheck())
+            }
+            #expect(browser.check(nil, [10], at: 8) == MeetCheck())
+            #expect(browser.known.isEmpty)
         }
         let other = MeetingAccess(
             exclusions: exclusions(apps: ["com.apple.Safari"], hosts: ["bank.example"]),
@@ -217,6 +258,51 @@ struct MeetCallTests {
         )
         #expect(other.offersMeet(in: .chrome))
         #expect(!other.offersMeet(in: .safari))
+    }
+
+    @Test func hidingTheBrowserDuringACallStopsTheReadingButNotTheCall() throws {
+        for access in leftOut {
+            let browser = Browser()
+            let call = try #require(browser.check(chrome, [10], at: 0, a).call)
+            let looks = browser.known.count
+            browser.access = access
+            for second in 1..<40 {
+                #expect(
+                    browser.check(chrome, [10], at: second, b)
+                        == MeetCheck(call: call, isHidden: true)
+                )
+            }
+            #expect(browser.known.count == looks)
+            browser.access = MeetingAccess(exclusions: .defaults, hidden: ShareFilter())
+            #expect(browser.check(chrome, [10], at: 40, a).call == call)
+            #expect(browser.known.count == looks + 1)
+            browser.access = access
+            #expect(browser.check(chrome, [10], at: 41, b).isHidden)
+            browser.access = MeetingAccess(exclusions: .defaults, hidden: ShareFilter())
+            #expect(browser.check(chrome, [10], at: 42, b).call != call)
+        }
+    }
+
+    @Test func aHiddenCallEndsAtItsFirstGap() throws {
+        let other = MeetSource(browser: .chrome, pid: 10, audio: 12)
+        for gap in 0..<4 {
+            let browser = Browser()
+            let source = gap == 3 ? safari : chrome
+            #expect(browser.check(source, [10], at: 0, a).call != nil)
+            browser.access = nil
+            #expect(browser.check(source, [10], at: 1).isHidden)
+            switch gap {
+            case 0, 3: #expect(browser.check(nil, [10], at: 2, playing: [10, 20]) == MeetCheck())
+            case 1: #expect(browser.check(source, [], at: 2) == MeetCheck())
+            default: #expect(browser.check(other, [10], at: 2) == MeetCheck())
+            }
+            #expect(browser.check(source, [10], at: 3) == MeetCheck())
+            #expect(browser.check(source, [10], at: 4) == MeetCheck())
+        }
+        let stopped = Browser()
+        #expect(stopped.check(chrome, [10], at: 0, a).call != nil)
+        stopped.access = nil
+        #expect(stopped.check(chrome, [10], at: 3) == MeetCheck())
     }
 
     @Test func aPrivateOrUnnamedWindowIsNotRead() {
@@ -276,6 +362,7 @@ struct MeetCallTests {
             live: Int32?,
             input: Bool = true,
             second: Int32?? = nil,
+            hidden: Bool = false,
             extra: [MeetingSignalProcess] = [],
             assertions: [MeetingSignalAssertion] = []
         ) -> MeetingSignal {
@@ -286,12 +373,15 @@ struct MeetCallTests {
                         + extra,
                     assertions: assertions,
                     meet: MeetCheck(
-                        call: calls.next().map { MeetingEndpoint(app: .meet, pid: $0, call: 3) }
+                        call: calls.next().map { MeetingEndpoint(app: .meet, pid: $0, call: 3) },
+                        isHidden: hidden
                     )
                 )
             }).read(enabled: [.meet])
         }
-        #expect(read(live: 10) == .possible(room))
+        #expect(read(live: 10) == .confirmed(room))
+        #expect(read(live: 10, hidden: true) == .possible(room))
+        #expect(read(live: nil, hidden: true) == .uncertain)
         #expect(read(live: nil) == .uncertain)
         #expect(read(live: 9) == .uncertain)
         #expect(read(live: 10, second: .some(nil)) == .uncertain)
@@ -309,6 +399,47 @@ struct MeetCallTests {
             level: Int(kIOPMAssertionLevelOn)
         )
         #expect(read(live: 10, assertions: [call]) == .uncertain)
+    }
+
+    @Test func aMeetCallTakesItsBundleFromAKnownBrowser() {
+        #expect(MeetingEndpoint(app: .meet, pid: getpid()).bundleID == nil)
+        #expect(MeetingEndpoint(app: .teams, pid: 1).bundleID == "com.microsoft.teams2")
+    }
+
+    @MainActor
+    @Test func theSettingsFileDecidesBeforeEachBrowserSound() throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let settings = fixture.context.dataDirectory.appendingPathComponent("config.json")
+        let meet = MeetingEndpoint(app: .meet, pid: 10)
+        func source(_ bundleID: String? = "com.google.Chrome") -> String? {
+            MeetingAccess.soundSource(of: meet, bundleID: bundleID, in: fixture.context)
+        }
+        func write(_ text: String) throws { try Data(text.utf8).write(to: settings) }
+        try write(#"{"claudeHiddenHosts":["example.com"]}"#)
+        #expect(source() == "com.google.Chrome")
+        #expect(source("com.apple.Safari") == "com.apple.Safari")
+        #expect(source("com.brave.Browser") == nil)
+        #expect(source(nil) == nil)
+        for hidden in [
+            #"{"claudeHiddenBundleIDs":["com.google.Chrome"]}"#,
+            #"{"claudeHiddenHosts":["meet.google.com"]}"#, "{",
+        ] {
+            try write(hidden)
+            #expect(source() == nil)
+            try write("{}")
+            #expect(source() == "com.google.Chrome")
+        }
+        var app = fixture.context
+        app.config.exclusions.bundleIDs.insert("com.google.Chrome")
+        var site = fixture.context
+        site.config.exclusions.hosts.append("meet.google.com")
+        for context in [app, site] {
+            #expect(
+                MeetingAccess.soundSource(of: meet, bundleID: "com.google.Chrome", in: context)
+                    == nil
+            )
+        }
     }
 
     private final class Turns: @unchecked Sendable {
@@ -329,21 +460,29 @@ struct MeetNotesTests {
         let start = Date(timeIntervalSince1970: 10_000)
         var second = 0
         var microphone = true
-        var sounds = 0
+        var granted = true
+        var hears = true
         var starts = [Date]()
+        var events = [String]()
         var ends = [Date]()
         var reports = [@Sendable (Bool) -> Void]()
         var withdrawn = 0
+        var preferences: [MeetingApp: MeetingPreference] = [.meet: .ask]
         lazy var controller = MeetingController(
-            preferences: [.meet: .ask],
+            preferences: preferences,
             eligible: { true },
             micAvailable: { [unowned self] in microphone },
             save: { _, _ in },
-            renew: { [unowned self] _, _ in
-                sounds += 1
-                return true
+            addsSound: { [unowned self] _ in hears },
+            renew: { [unowned self] _, continuing in
+                events.append(continuing ? "keep" : "start")
+                return granted
             },
-            endAudio: {},
+            endAudio: { [unowned self] in events.append("discard") },
+            finishAudio: { [unowned self] _ in
+                events.append("finish")
+                return { [unowned self] in events.append("withdraw") }
+            },
             finishMicrophone: { [unowned self] start, end, report in
                 starts.append(start)
                 ends.append(end)
@@ -362,75 +501,152 @@ struct MeetNotesTests {
         }
     }
 
-    @Test func anAcceptedCallBecomesAMicrophoneReview() throws {
+    private func recording() throws -> Fixture {
         let fixture = Fixture()
-        let controller = fixture.controller
-        try fixture.see(.uncertain)
-        #expect(controller.status.offer == nil)
-        try fixture.see(.possible(meet))
-        let offer = try #require(controller.status.offer)
-        #expect(offer.endpoint == meet)
-        #expect(controller.status.active == nil)
-        controller.respond(to: offer, accept: true)
-        for _ in 0..<3 { try fixture.see(.possible(meet)) }
-        #expect(controller.status.caption == "Google Meet · Microphone notes")
-        try fixture.see(.none)
-        let review = try #require(controller.status.previous)
-        #expect(review.app == .meet)
-        #expect(review.end.timeIntervalSince(review.start) == 2)
-        #expect(controller.status.active == nil)
-        #expect(fixture.sounds == 0)
-    }
-
-    @Test func aYesOrSkipBelongsToOneRoom() throws {
-        let first = MeetingEndpoint(app: .meet, pid: 10, call: 1)
-        let second = MeetingEndpoint(app: .meet, pid: 10, call: 2)
-        let fixture = Fixture()
-        let controller = fixture.controller
-        try fixture.see(.possible(first))
-        controller.respond(to: try #require(controller.status.offer), accept: true)
-        for _ in 0..<3 { try fixture.see(.possible(first)) }
-        #expect(controller.status.active == first)
-        try fixture.see(.possible(second))
-        let review = try #require(controller.status.previous)
-        #expect(review.end.timeIntervalSince(review.start) == 2)
-        #expect(controller.status.active == nil)
-        #expect(fixture.ends.count == 1)
-        let offer = try #require(controller.status.offer)
-        #expect(offer.endpoint == second)
-        controller.respond(to: offer, accept: false)
-        try fixture.see(.uncertain)
-        for _ in 0..<2 { try fixture.see(.possible(second)) }
-        #expect(controller.status.offer == nil)
-        #expect(controller.status.active == nil)
-        #expect(controller.status.previous == review)
-    }
-
-    @Test func aStoppedCallIsNotOfferedAgainAfterAGap() throws {
-        let fixture = try finished {
-            $0.controller.stop(try #require($0.controller.status.episode))
-        }
-        try fixture.see(.uncertain)
-        for _ in 0..<2 { try fixture.see(.possible(meet)) }
-        #expect(fixture.controller.status.offer == nil)
-        try fixture.see(.none)
-        try fixture.see(.possible(meet))
-        #expect(fixture.controller.status.offer != nil)
-    }
-
-    private func finished(_ ending: (Fixture) throws -> Void) throws -> Fixture {
-        let fixture = Fixture()
-        try fixture.see(.possible(meet))
+        try fixture.see(.confirmed(meet))
         fixture.controller.respond(to: try #require(fixture.controller.status.offer), accept: true)
-        for _ in 0..<3 { try fixture.see(.possible(meet)) }
-        try ending(fixture)
+        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        #expect(fixture.events == ["start", "keep", "keep"])
+        fixture.events = []
         return fixture
     }
 
-    @Test(.timeLimit(.minutes(5)))
-    func theEndStaysIncompleteUntilTheMicrophoneCatchesUp() async throws {
-        let fixture = try finished { try $0.see(.none) }
+    @Test func browserSoundNeedsAYesOnEveryCall() throws {
+        let fixture = Fixture()
         let controller = fixture.controller
+        try fixture.see(.uncertain)
+        #expect(controller.status.offer == nil)
+        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        #expect(controller.status.offer?.endpoint == meet)
+        #expect(controller.status.active == nil)
+        #expect(fixture.events.isEmpty)
+        for _ in 0..<30 { try fixture.see(.confirmed(meet)) }
+        #expect(controller.status.offer == nil)
+        #expect(fixture.events.isEmpty)
+        try fixture.see(.none)
+        try fixture.see(.confirmed(meet))
+        controller.respond(to: try #require(controller.status.offer), accept: true)
+        #expect(fixture.events.isEmpty)
+        try fixture.see(.confirmed(meet))
+        #expect(fixture.events == ["start"])
+        #expect(controller.status.caption == "Google Meet · Recording all browser sound")
+        #expect(controller.status.episode != nil)
+        try fixture.see(.none)
+        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        #expect(controller.status.offer != nil)
+        #expect(controller.status.active == nil)
+        #expect(fixture.events == ["start", "finish"])
+    }
+
+    @Test func noSettingStartsBrowserSound() throws {
+        for preference in [MeetingPreference.always, .off] {
+            var sounds = 0
+            let controller = MeetingController(
+                preferences: [.meet: preference, .teams: .always],
+                eligible: { true },
+                save: { _, _ in },
+                renew: { _, _ in
+                    sounds += 1
+                    return true
+                },
+                endAudio: {},
+                schedulesChecks: false
+            )
+            #expect(controller.preferences[.meet] != .always)
+            controller.set(.always, for: .meet)
+            #expect(controller.preferences[.meet] != .always)
+            for _ in 0..<3 {
+                let check = try #require(controller.beginCheck())
+                controller.complete(check, signal: .confirmed(meet))
+            }
+            #expect(sounds == 0)
+            #expect(controller.status.active == nil)
+        }
+        let fixture = Fixture()
+        try fixture.see(.confirmed(meet))
+        fixture.controller.set(.always, for: .meet)
+        #expect(fixture.controller.preferences[.meet] == .ask)
+        try fixture.see(.confirmed(meet))
+        #expect(fixture.events.isEmpty)
+    }
+
+    @Test func aCallThatEndsStopsTheSoundAndKeepsItOnlyUntilTheLastCheck() throws {
+        for ending in [MeetingSignal.none, .uncertain] {
+            let fixture = try recording()
+            try fixture.see(ending)
+            #expect(fixture.events == ["finish"])
+            #expect(fixture.controller.status.active == nil)
+            let review = try #require(fixture.controller.status.previous)
+            #expect(!review.microphoneOnly)
+            #expect(review.end == fixture.start.addingTimeInterval(4))
+            #expect(fixture.controller.incompleteReviews == [review.id])
+            for _ in 0..<3 { try fixture.see(ending) }
+            #expect(fixture.events == ["finish"])
+        }
+    }
+
+    @Test func aPrivacyStopDiscardsTheSound() throws {
+        for stop in 0..<3 {
+            let fixture = try recording()
+            let controller = fixture.controller
+            switch stop {
+            case 0: controller.suspend()
+            case 1: controller.stop(try #require(controller.status.episode))
+            default: controller.set(.off, for: .meet)
+            }
+            #expect(fixture.events == ["discard"])
+            #expect(controller.status.active == nil)
+            #expect(!controller.incompleteReviews.isEmpty)
+        }
+    }
+
+    @Test func aDeleteEndsTheBrowserSoundAndForgetsTheReview() throws {
+        let fixture = try recording()
+        let controller = fixture.controller
+        controller.suspend(forget: true)
+        #expect(fixture.events == ["discard"])
+        #expect(controller.status.previous == nil)
+        #expect(controller.incompleteReviews.isEmpty)
+        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        #expect(fixture.events == ["discard"])
+        #expect(controller.status.active == nil)
+        #expect(controller.status.offer == nil)
+    }
+
+    @Test func aPrivateWindowLeavesOnlyTheMicrophoneForTheRestOfTheCall() throws {
+        let fixture = try recording()
+        let controller = fixture.controller
+        fixture.granted = false
+        try fixture.see(.confirmed(meet))
+        #expect(fixture.events == ["keep", "discard"])
+        #expect(controller.status.caption == "Google Meet · Microphone notes")
+        fixture.granted = true
+        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        #expect(fixture.events == ["keep", "discard"])
+        try fixture.see(.none)
+        let review = try #require(controller.status.previous)
+        #expect(review.soundLost)
+        #expect(controller.incompleteReviews == [review.id])
+        let refused = Fixture()
+        refused.granted = false
+        try refused.see(.confirmed(meet))
+        refused.controller.respond(to: try #require(refused.controller.status.offer), accept: true)
+        for _ in 0..<3 { try refused.see(.confirmed(meet)) }
+        try refused.see(.none)
+        #expect(refused.events == ["start", "discard"])
+        #expect(refused.controller.status.previous?.microphoneOnly == true)
+        #expect(refused.ends.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aMicrophoneEndStaysIncompleteUntilItIsWritten() async throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        fixture.granted = false
+        try fixture.see(.confirmed(meet))
+        controller.respond(to: try #require(controller.status.offer), accept: true)
+        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        try fixture.see(.none)
         let review = try #require(controller.status.previous)
         #expect(fixture.ends == [fixture.start.addingTimeInterval(5)])
         #expect(review.noticed == fixture.ends[0])
@@ -441,70 +657,291 @@ struct MeetNotesTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(controller.incompleteReviews.isEmpty)
+        controller.suspend()
+        #expect(fixture.withdrawn == 0)
     }
 
-    @Test func aPauseOrStopLeavesTheReviewIncomplete() throws {
-        let paused = try finished { $0.controller.suspend() }
-        let stopped = try finished {
-            $0.controller.stop(try #require($0.controller.status.episode))
+    @Test func aYesOrSkipBelongsToOneRoom() throws {
+        let first = MeetingEndpoint(app: .meet, pid: 10, call: 1)
+        let second = MeetingEndpoint(app: .meet, pid: 10, call: 2)
+        let fixture = Fixture()
+        let controller = fixture.controller
+        try fixture.see(.confirmed(first))
+        controller.respond(to: try #require(controller.status.offer), accept: true)
+        for _ in 0..<3 { try fixture.see(.confirmed(first)) }
+        #expect(controller.status.active == first)
+        #expect(fixture.events == ["start", "keep", "keep"])
+        try fixture.see(.confirmed(second))
+        #expect(fixture.events == ["start", "keep", "keep", "finish"])
+        let review = try #require(controller.status.previous)
+        #expect(review.end.timeIntervalSince(review.start) == 2)
+        #expect(controller.status.active == nil)
+        let offer = try #require(controller.status.offer)
+        #expect(offer.endpoint == second)
+        controller.respond(to: offer, accept: false)
+        try fixture.see(.uncertain)
+        for signal in [MeetingSignal.confirmed(second), .confirmed(first), .confirmed(second)] {
+            try fixture.see(signal)
+            #expect(controller.status.offer == nil)
         }
-        for fixture in [paused, stopped] {
-            let review = try #require(fixture.controller.status.previous)
-            #expect(fixture.controller.incompleteReviews == [review.id])
-            #expect(fixture.ends.isEmpty)
-        }
-        let after = try finished { try $0.see(.none) }
-        after.controller.suspend()
-        #expect(after.withdrawn == 1)
-        #expect(!after.controller.incompleteReviews.isEmpty)
+        #expect(controller.status.active == nil)
+        #expect(controller.status.previous == review)
+        #expect(fixture.events == ["start", "keep", "keep", "finish"])
     }
 
-    @Test func theOfferSaysWhoIsLeftOut() {
-        let offer = MeetingOffer(id: UUID(), endpoint: meet)
-        #expect(offer.explanation.contains("other people aren’t included"))
+    @Test func aStoppedCallIsNotOfferedAgainAfterAGap() throws {
+        let room = MeetingEndpoint(app: .meet, pid: 10, call: 1)
+        let another = MeetingEndpoint(app: .meet, pid: 10, call: 2)
+        let fixture = Fixture()
+        let controller = fixture.controller
+        try fixture.see(.confirmed(room))
+        controller.respond(to: try #require(controller.status.offer), accept: true)
+        for _ in 0..<2 { try fixture.see(.confirmed(room)) }
+        controller.stop(try #require(controller.status.episode))
+        #expect(fixture.events == ["start", "keep", "discard"])
+        try fixture.see(.uncertain)
+        for _ in 0..<2 { try fixture.see(.confirmed(room)) }
+        #expect(controller.status.offer == nil)
+        try fixture.see(.confirmed(another))
+        #expect(controller.status.offer?.endpoint == another)
+        try fixture.see(.confirmed(room))
+        #expect(controller.status.offer == nil)
+        try fixture.see(.none)
+        try fixture.see(.confirmed(room))
+        #expect(controller.status.offer?.endpoint == room)
+        #expect(fixture.events == ["start", "keep", "discard"])
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func hidingRightAfterTheYesKeepsTheSoundOff(checkWasRunning: Bool, sameRoom: Bool) throws {
+        let room = MeetingEndpoint(app: .meet, pid: 10, call: 1)
+        let another = MeetingEndpoint(app: .meet, pid: 10, call: 2)
+        let fixture = Fixture()
+        let controller = fixture.controller
+        try fixture.see(.confirmed(room))
+        let offer = try #require(controller.status.offer)
+        if checkWasRunning {
+            let check = try #require(controller.beginCheck())
+            controller.respond(to: offer, accept: true)
+            fixture.hears = false
+            controller.complete(check, signal: .possible(room))
+        } else {
+            controller.respond(to: offer, accept: true)
+            fixture.hears = false
+            try fixture.see(.possible(room))
+        }
+        fixture.hears = true
+        for _ in 0..<3 { try fixture.see(.confirmed(room)) }
+        #expect(fixture.events.isEmpty)
+        #expect(controller.status.active == room)
+        #expect(controller.status.microphoneOnly)
+        try fixture.see(sameRoom ? .none : .confirmed(another))
+        #expect(controller.status.active == nil)
+        #expect(controller.status.previous?.microphoneOnly == true)
+        try fixture.see(.confirmed(sameRoom ? room : another))
+        #expect(fixture.events.isEmpty)
+        controller.respond(to: try #require(controller.status.offer), accept: true)
+        try fixture.see(.confirmed(sameRoom ? room : another))
+        #expect(fixture.events == ["start"])
+    }
+
+    @Test func aHiddenCallDoesNotSilenceAnotherAppsCall() throws {
+        let teams = MeetingEndpoint(app: .teams, pid: 11)
+        let fixture = Fixture()
+        fixture.preferences[.teams] = .always
+        let controller = fixture.controller
+        try fixture.see(.confirmed(meet))
+        let offer = try #require(controller.status.offer)
+        let check = try #require(controller.beginCheck())
+        controller.respond(to: offer, accept: true)
+        controller.complete(check, signal: .possible(meet))
+        try fixture.see(.confirmed(teams))
+        #expect(controller.status.active == teams)
+        #expect(!controller.status.microphoneOnly)
+        #expect(fixture.events == ["start"])
+    }
+
+    @Test func aHideThatEndsBeforeTheNotesBeginDoesNotSilenceTheNextCall() throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        try fixture.see(.confirmed(meet))
+        let offer = try #require(controller.status.offer)
+        let check = try #require(controller.beginCheck())
+        controller.respond(to: offer, accept: true)
+        controller.complete(check, signal: .possible(meet))
+        try fixture.see(.none)
+        #expect(controller.status.active == nil)
+        try fixture.see(.confirmed(meet))
+        controller.respond(to: try #require(controller.status.offer), accept: true)
+        try fixture.see(.confirmed(meet))
+        #expect(fixture.events == ["start"])
+        #expect(!controller.status.microphoneOnly)
+    }
+
+    @Test func hidingTheBrowserDuringTheCallLeavesOnlyTheMicrophone() throws {
+        let fixture = try recording()
+        let controller = fixture.controller
+        let episode = controller.status.episode
+        fixture.hears = false
+        try fixture.see(.possible(meet))
+        #expect(fixture.events == ["discard"])
+        #expect(controller.status.active == meet)
+        #expect(controller.status.episode == episode)
+        #expect(controller.status.caption == "Google Meet · Microphone notes")
+        for _ in 0..<10 { try fixture.see(.possible(meet)) }
+        fixture.hears = true
+        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        #expect(fixture.events == ["discard"])
+        #expect(controller.status.active == meet)
+        try fixture.see(.none)
+        #expect(fixture.events == ["discard"])
+        let review = try #require(controller.status.previous)
+        #expect(review.soundLost)
+        #expect(!review.microphoneOnly)
+        #expect(controller.incompleteReviews == [review.id])
+    }
+
+    @Test func soundIsDroppedWhenTheCallEndsWhileItIsHidden() throws {
+        for ending in 0..<3 {
+            let fixture = try recording()
+            fixture.hears = false
+            switch ending {
+            case 0: try fixture.see(.none)
+            case 1: try fixture.see(.uncertain)
+            default:
+                fixture.microphone = false
+                try fixture.see(.possible(meet))
+            }
+            #expect(fixture.events == ["discard"])
+            #expect(fixture.controller.status.active == nil)
+            #expect(fixture.controller.incompleteReviews.count == 1)
+        }
+    }
+
+    @Test func aHiddenBrowserGetsNoOfferAndLosesAnOpenOne() throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        for _ in 0..<3 { try fixture.see(.possible(meet)) }
+        #expect(controller.status.offer == nil)
+        try fixture.see(.none)
+        try fixture.see(.confirmed(meet))
+        #expect(controller.status.offer != nil)
+        try fixture.see(.possible(meet))
+        #expect(controller.status.offer == nil)
+        #expect(controller.status.active == nil)
+        #expect(fixture.events.isEmpty)
+    }
+
+    @Test func anOfferWithoutBrowserSoundSaysSo() throws {
+        let fixture = Fixture()
+        fixture.hears = false
+        try fixture.see(.confirmed(meet))
+        let offer = try #require(fixture.controller.status.offer)
         #expect(offer.menuTitle == "Use My Microphone Only")
+        #expect(offer.explanation.contains("Google Meet’s sound stays off"))
+        fixture.hears = true
+        fixture.controller.respond(to: offer, accept: true)
+        for _ in 0..<2 { try fixture.see(.confirmed(meet)) }
+        #expect(!fixture.events.contains("start"))
+        #expect(fixture.controller.status.microphoneOnly)
+    }
+
+    @Test func theOfferSaysWhatIsRecordedBeforeTheYes() {
+        let offer = MeetingOffer(id: UUID(), endpoint: meet)
+        #expect(offer.explanation.contains("sound from every tab in this browser"))
+        #expect(offer.explanation.contains("not only Meet"))
+        #expect(offer.explanation.contains("Another call in this browser can keep it going"))
+        #expect(offer.menuTitle == "Record All Browser Sound During Call")
         let teams = MeetingOffer(id: UUID(), endpoint: MeetingEndpoint(app: .teams, pid: 1))
         #expect(teams.explanation.contains("add sound from this app"))
         #expect(teams.menuTitle == "Allow This App’s Audio During Call")
     }
 
-    @Test func browserSoundNeverStartsEvenWithAClaimedConfirmation() throws {
-        let fixture = Fixture()
-        let controller = fixture.controller
-        try fixture.see(.possible(meet))
-        controller.respond(to: try #require(controller.status.offer), accept: true)
-        try fixture.see(.possible(meet))
-        try fixture.see(.confirmed(meet))
-        #expect(controller.status.active == nil)
-        #expect(fixture.sounds == 0)
-        controller.set(.always, for: .meet)
-        #expect(controller.preferences[.meet] == .ask)
-        #expect(
-            MeetingController(
-                preferences: [.meet: .always],
-                eligible: { true },
-                save: { _, _ in },
-                renew: { _, _ in true },
-                endAudio: {},
-                schedulesChecks: false
-            ).preferences[.meet] == nil
+    @Test func theReviewSaysOtherTabsMayBeInIt() throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let range = try #require(
+            MeetingNotesRange(start: fixture.start, end: fixture.start.addingTimeInterval(20))
         )
+        let model = MeetingNotesModel(
+            context: fixture.context,
+            range: range,
+            app: .meet,
+            canAccess: { true }
+        )
+        #expect(model.source.contains("sound from every tab in the browser"))
+        #expect(model.source.contains("other tabs, another call"))
+        #expect(model.contextText.contains("covers every tab in the browser"))
     }
 
-    @Test func skippingOrLosingTheMicrophoneMarksNothing() throws {
-        let fixture = Fixture()
-        let controller = fixture.controller
-        try fixture.see(.possible(meet))
-        controller.respond(to: try #require(controller.status.offer), accept: false)
-        for _ in 0..<3 { try fixture.see(.possible(meet)) }
-        #expect(controller.status.offer == nil)
-        #expect(controller.status.active == nil)
-        try fixture.see(.none)
-        #expect(controller.status.previous == nil)
-        fixture.microphone = false
-        try fixture.see(.possible(meet))
-        #expect(controller.status.offer == nil)
-        #expect(controller.status.notice == .microphone)
+    enum Heard: CaseIterable, Sendable {
+        case nothing, late, lateWords, onlyBeforeAndAfter
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: Heard.allCases)
+    func theReviewSaysWhenNoBrowserSoundWasRecorded(_ heard: Heard) async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let database = fixture.context.database
+        let start = fixture.start
+        let range = try #require(
+            MeetingNotesRange(start: start, end: start.addingTimeInterval(20))
+        )
+        func clip(_ stream: AudioStream, _ from: Double, _ to: Double) throws {
+            try database.audioSegments.insert(
+                AudioSegment(
+                    stream: stream,
+                    file: UUID().uuidString,
+                    startedAt: start.addingTimeInterval(from),
+                    endedAt: start.addingTimeInterval(to),
+                    bytes: 1
+                )
+            )
+        }
+        func words(_ stream: AudioStream, _ from: Double, _ text: String) throws {
+            try database.transcripts.insert(
+                TranscriptRecord(
+                    stream: stream,
+                    startedAt: start.addingTimeInterval(from),
+                    endedAt: start.addingTimeInterval(from + 1),
+                    text: text
+                )
+            )
+        }
+        try clip(.mic, 2, 6)
+        try words(.mic, 3, "Can you hear me?")
+        switch heard {
+        case .nothing: break
+        case .late: try clip(.system, 18, 19.5)
+        case .lateWords: try words(.system, 18, "Yes, I can.")
+        case .onlyBeforeAndAfter:
+            try clip(.system, -9, -5)
+            try clip(.system, 25, 28)
+        }
+        let silent = heard == .nothing || heard == .onlyBeforeAndAfter
+        for (app, microphoneOnly, soundLost) in [
+            (MeetingApp.meet, false, false), (.meet, false, true), (.meet, true, false),
+            (.teams, false, false),
+        ] {
+            let model = MeetingNotesModel(
+                context: fixture.context,
+                range: range,
+                app: app,
+                microphoneOnly: microphoneOnly,
+                soundLost: soundLost,
+                isIncomplete: { soundLost },
+                canAccess: { true }
+            )
+            model.refresh()
+            while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+            let warns = silent && app == .meet && !microphoneOnly
+            #expect(model.missesSound == warns)
+            #expect(model.warnings.contains(MeetingNotesModel.silentNote) == warns)
+            #expect(model.contextText.contains(MeetingNotesModel.silentNote) == warns)
+            #expect(model.warnings.contains(model.gap) == soundLost)
+            #expect(model.warnings.count == (warns ? 1 : 0) + (soundLost ? 1 : 0))
+            if soundLost { #expect(model.contextText.hasSuffix(model.gap)) }
+        }
     }
 
     @Test(.timeLimit(.minutes(5)), arguments: [false, true])
@@ -544,15 +981,15 @@ struct MeetNotesTests {
         let whole = try await review()
         #expect(whole.lines.map(\.quote) == ["I will send the drawing."])
         #expect(whole.source.contains("other people may be missing"))
-        #expect(!whole.missesTheEnd)
+        #expect(!whole.coverageIncomplete)
         #expect(whole.contextText.contains("Use only microphone transcript"))
         #expect(!whole.contextText.contains(MeetingNotesModel.incompleteNote))
         try insert(.mic, 21.5, 22, "Talking after the call.")
-        #expect(try await !review().missesTheEnd)
+        #expect(try await !review().coverageIncomplete)
         try insert(.mic, late ? 20.2 : 19, late ? 20.8 : 21, "Thanks, goodbye.")
         let cut = try await review()
         #expect(cut.lines.count == 1)
-        #expect(cut.missesTheEnd)
+        #expect(cut.coverageIncomplete)
         #expect(cut.contextText.hasSuffix(MeetingNotesModel.incompleteNote))
     }
 }

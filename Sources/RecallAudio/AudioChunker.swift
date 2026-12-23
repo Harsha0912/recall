@@ -25,6 +25,7 @@ public struct AudioChunker: Sendable {
     private var samplesSinceReplayCut: Int?
     private var pauseMark: PauseMark?
     private var replayCutMark: PauseMark?
+    private var tooShortToKeep: ClosedRange<Date>?
 
     private struct OpenChunk {
         var startedAt: Date
@@ -110,6 +111,21 @@ public struct AudioChunker: Sendable {
         (open?.samples.count ?? 0) + leftover.count + preRoll.count
     }
 
+    var heldSpeech: ClosedRange<Date>? { open.flatMap(speechRange) }
+
+    mutating func takeSpeechTooShortToKeep() -> ClosedRange<Date>? {
+        defer { tooShortToKeep = nil }
+        return tooShortToKeep
+    }
+
+    private func speechRange(of chunk: OpenChunk) -> ClosedRange<Date>? {
+        guard chunk.speechSamples >= sampleCount(for: rules.leastSpeech),
+            chunk.loudestFrame >= rules.silenceGate ?? -120
+        else { return nil }
+        let length = Double(chunk.samples.count) / sampleRate
+        return chunk.startedAt...chunk.startedAt.addingTimeInterval(length)
+    }
+
     var holdsTooLittleSpeech: Bool {
         guard let open, open.speechSamples > 0 else { return false }
         return open.samples.count + leftover.count < sampleCount(for: rules.shortestFinalChunk)
@@ -155,6 +171,7 @@ public struct AudioChunker: Sendable {
         guard let open else { return nil }
         guard open.samples.count >= sampleCount(for: rules.shortestFinalChunk) else {
             gates?.tooShort += 1
+            tooShortToKeep = speechRange(of: open)
             return nil
         }
         return keepUnlessSilent(open)
@@ -163,6 +180,7 @@ public struct AudioChunker: Sendable {
     public mutating func discard() {
         if open != nil { gates?.discarded += 1 }
         clear()
+        tooShortToKeep = nil
     }
 
     private mutating func clear() {

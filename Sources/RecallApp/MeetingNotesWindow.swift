@@ -121,8 +121,11 @@ final class MeetingNotesModel: ObservableObject {
     private let isIncomplete: @MainActor () -> Bool
     @Published private(set) var incomplete = false
     @Published private(set) var endsMidSpeech = false
-    var missesTheEnd: Bool { incomplete || endsMidSpeech }
-    static let incompleteNote = "Coverage is incomplete. The end of this call may be missing."
+    @Published private(set) var missesSound = false
+    var coverageIncomplete: Bool { incomplete || endsMidSpeech }
+    static let silentNote =
+        "No sound from the browser was recorded, so other people may be missing."
+    static let incompleteNote = "Coverage is incomplete. Parts of this call may be missing."
     private var task: Task<Void, Never>?
     private var generation = UUID()
 
@@ -173,15 +176,17 @@ final class MeetingNotesModel: ObservableObject {
         let token = generation
         let previous = Set(lines.compactMap(\.recordID))
         lines = []
+        missesSound = false
         if !edited { draft.notes = "" }
         loading = true
         status = "Loading permitted transcript…"
-        task = Task { [weak self, range, microphoneOnly, noticed] in
+        task = Task { [weak self, range, app, microphoneOnly, noticed] in
             do {
                 let preview = try await MeetingNotesPreview.load(
                     context: context,
                     range: range,
                     micOnly: microphoneOnly,
+                    expectsSound: app == .meet && !microphoneOnly,
                     noticed: noticed
                 )
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
@@ -189,6 +194,7 @@ final class MeetingNotesModel: ObservableObject {
                 }
                 lines = preview.lines
                 endsMidSpeech = preview.endsMidSpeech
+                missesSound = preview.missesSound
                 if edited && !previous.isSubset(of: Set(lines.compactMap(\.recordID))) {
                     feedback =
                         "Some quotes are no longer available. Review your edited draft before copying."
@@ -196,7 +202,7 @@ final class MeetingNotesModel: ObservableObject {
                 if !edited {
                     draft.notes = MeetingHighlights.draft(
                         lines: preview.lines,
-                        partial: preview.partial || missesTheEnd
+                        partial: preview.partial || !warnings.isEmpty
                     )
                 }
                 loading = false
@@ -249,14 +255,13 @@ final class MeetingNotesModel: ObservableObject {
     }
 
     var source: String {
-        guard microphoneOnly else {
-            return "Microphone and system audio may include unrelated speech."
+        if microphoneOnly {
+            return
+                "Microphone only. \(app.displayName)’s sound wasn’t added, so other people may be missing. May include unrelated speech."
         }
-        let missing =
-            app == .meet
-            ? "Google Meet’s sound isn’t recorded yet" : "\(app.displayName)’s sound wasn’t added"
-        return
-            "Microphone only. \(missing), so other people may be missing. May include unrelated speech."
+        return app == .meet
+            ? "Microphone and sound from every tab in the browser. May include other tabs, another call and unrelated speech."
+            : "Microphone and system audio may include unrelated speech."
     }
 
     var gap: String {
@@ -269,9 +274,17 @@ final class MeetingNotesModel: ObservableObject {
             : Self.incompleteNote
     }
 
+    var warnings: [String] {
+        (missesSound ? [Self.silentNote] : []) + (coverageIncomplete ? [gap] : [])
+    }
+
     var contextText: String {
-        let text = draft.context(range: range, micOnly: microphoneOnly)
-        return missesTheEnd ? text + "\n" + gap : text
+        var text = draft.context(range: range, micOnly: microphoneOnly)
+        if app == .meet, !microphoneOnly {
+            text +=
+                "\nSystem audio covers every tab in the browser. Some of it may be from other tabs or another call."
+        }
+        return ([text] + warnings).joined(separator: "\n")
     }
 
     func copy(notes: Bool) {
@@ -312,6 +325,7 @@ final class MeetingNotesModel: ObservableObject {
         draft = MeetingNotesDraft()
         edited = false
         lines = []
+        missesSound = false
         status = ""
         loading = false
     }
@@ -373,8 +387,8 @@ private struct MeetingNotesView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 188)
-                if model.missesTheEnd {
-                    Label(model.gap, systemImage: "exclamationmark.triangle")
+                ForEach(model.warnings, id: \.self) { warning in
+                    Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 }
                 Text(model.status).font(.caption).foregroundStyle(.secondary)
