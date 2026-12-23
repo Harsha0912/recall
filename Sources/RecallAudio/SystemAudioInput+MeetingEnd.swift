@@ -32,10 +32,11 @@ extension SystemAudioInput {
     }
 
     func stopAtMeetingEnd(generation: Int) async -> MeetingEndCheck {
-        let (waiting, events, deliver, away, whole) = lock.withLock {
+        let (waiting, events, deliver, away, whole, unclearAtEnd) = lock.withLock {
             defer { held = HeldSystemAudio() }
             return (
-                held, windowEventTimes, onSamples, sessionAway, heldAtEnd == held.heldSeconds
+                held, windowEventTimes, onSamples, sessionAway, heldAtEnd == held.heldSeconds,
+                unclearSession == session
             )
         }
         var tail = waiting
@@ -53,8 +54,12 @@ extension SystemAudioInput {
         if case .failure(let error) = checked, !(error is CancellationError) {
             endCall(generation, because: .checkFailed)
         }
-        guard case .success((.only, _)) = checked, allowsEnding(generation: generation)
+        guard case .success((.only, let note)) = checked, allowsEnding(generation: generation)
         else { return .unsafe }
+        if unclearAtEnd { ledger.dropped(.surveyFailed, tail.dropAll()) }
+        if let unclear = note.unclearUntil {
+            ledger.dropped(.surveyFailed, tail.drop(heardBefore: unclear))
+        }
         let changed = events.filter { $0 <= surveyedAt }.min()
         let (released, dropped) = tail.release(surveyedAt: surveyedAt, suspectFrom: changed)
         ledger.dropped(dropped)
