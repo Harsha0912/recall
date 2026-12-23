@@ -13,6 +13,7 @@ enum OwnWindowDrawing {
         var background: CGColor
         var capturedAt: Date
         var drawnAt: ContinuousClock.Instant
+        var pointer: CGPoint?
     }
 
     private struct Place: Sendable {
@@ -35,7 +36,8 @@ enum OwnWindowDrawing {
                         pixelBuffer: $0,
                         displayID: drawn.displayID,
                         capturedAt: drawn.capturedAt,
-                        drawnAt: drawn.drawnAt
+                        drawnAt: drawn.drawnAt,
+                        pointer: drawn.pointer
                     )
                 }
             }
@@ -107,9 +109,10 @@ enum OwnWindowDrawing {
         -> Drawn?
     {
         let (capturedAt, drawnAt) = (Date(), ContinuousClock.now)
+        var pointer: CGPoint?
         guard !Task.isCancelled, isCurrent(), let window = window(windowID),
             let displayID = window.screen?.captureDisplayID,
-            let image = image(of: window, showsCursor: showsCursor), isCurrent()
+            let image = image(of: window, showsCursor: showsCursor, pointer: &pointer), isCurrent()
         else { return nil }
         var background = CGColor(gray: 0, alpha: 1)
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -120,12 +123,25 @@ enum OwnWindowDrawing {
             displayID: displayID,
             background: background,
             capturedAt: capturedAt,
-            drawnAt: drawnAt
+            drawnAt: drawnAt,
+            pointer: pointer
         )
     }
 
+    static func pointerPlace() -> CGPoint? { CGEvent(source: nil)?.location }
+
     @MainActor
     static func image(of window: NSWindow, showsCursor: Bool) -> CGImage? {
+        var pointer: CGPoint?
+        return image(of: window, showsCursor: showsCursor, pointer: &pointer)
+    }
+
+    @MainActor
+    private static func image(
+        of window: NSWindow,
+        showsCursor: Bool,
+        pointer: inout CGPoint?
+    ) -> CGImage? {
         guard let content = window.contentView else { return nil }
         let view = content.superview ?? content
         view.layoutSubtreeIfNeeded()
@@ -133,16 +149,17 @@ enum OwnWindowDrawing {
             let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return nil }
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        if showsCursor { drawPointer(over: window, in: bitmap) }
+        if showsCursor { pointer = drawPointer(over: window, in: bitmap) }
         return bitmap.cgImage
     }
 
     @MainActor
-    private static func drawPointer(over window: NSWindow, in bitmap: NSBitmapImageRep) {
+    private static func drawPointer(over window: NSWindow, in bitmap: NSBitmapImageRep) -> CGPoint?
+    {
         let mouse = NSEvent.mouseLocation
         guard window.frame.contains(mouse),
             let context = NSGraphicsContext(bitmapImageRep: bitmap)
-        else { return }
+        else { return nil }
         let cursor = NSCursor.current
         let size = cursor.image.size
         let place = NSRect(
@@ -155,6 +172,7 @@ enum OwnWindowDrawing {
         NSGraphicsContext.current = context
         cursor.image.draw(in: place)
         NSGraphicsContext.restoreGraphicsState()
+        return CGPoint(x: mouse.x - window.frame.minX, y: mouse.y - window.frame.minY)
     }
 
     static func pixels(of image: CGImage, on background: CGColor) -> CVPixelBuffer? {

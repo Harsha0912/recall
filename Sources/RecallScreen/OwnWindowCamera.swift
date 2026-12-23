@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreVideo
 import Foundation
 import RecallCore
@@ -7,6 +8,7 @@ struct OwnWindowPicture: @unchecked Sendable {
     var displayID: UInt32
     var capturedAt = Date()
     var drawnAt = ContinuousClock.now
+    var pointer: CGPoint?
 }
 
 final class OwnWindowCamera: @unchecked Sendable {
@@ -18,6 +20,10 @@ final class OwnWindowCamera: @unchecked Sendable {
     static let retry: Duration = .milliseconds(100)
     static let idle: Duration = .milliseconds(250)
     static let longest: Duration = .seconds(10)
+    static let pointerRest: Duration = .milliseconds(200)
+    static let pointerSpacing: Duration = .milliseconds(950)
+    static let pointerStep: CGFloat = 4
+    static let pointerJitter: CGFloat = 2
 
     private struct Last {
         var approval: OwnWindows.Approved?
@@ -25,28 +31,54 @@ final class OwnWindowCamera: @unchecked Sendable {
         var drawn: ContinuousClock.Instant?
         var token: UUID?
         var thumbnail: LumaThumbnail?
+        var delivered: ContinuousClock.Instant?
+        var pointer: CGPoint?
+        var pointerAsked: CGPoint?
+        var pointerSeen: CGPoint?
+        var pointerSince = ContinuousClock.now
+
+        mutating func restingPointer(
+            _ place: CGPoint?,
+            at now: ContinuousClock.Instant
+        ) -> CGPoint? {
+            if place == nil
+                || OwnWindowCamera.isElsewhere(
+                    place,
+                    than: pointerSeen,
+                    by: OwnWindowCamera.pointerJitter
+                )
+            {
+                pointerSeen = place
+                pointerSince = now
+            }
+            return now - pointerSince >= OwnWindowCamera.pointerRest ? place : nil
+        }
     }
 
     private let windows: OwnWindows
     private let take: Take
     private let isBlocked: @Sendable () -> Bool
     private let isIdle: @Sendable () -> Bool
+    private let pointer: @Sendable () -> CGPoint?
     private let deliver: @Sendable (ScreenFrame) -> Void
     private let deadline = CaptureDeadline()
     private let lock = NSLock()
     private var worker: Task<Void, Never>?
+    private var delivered: (token: UUID, at: ContinuousClock.Instant)?
     private var isStopped = false
 
     init(
         windows: OwnWindows,
         isBlocked: @escaping @Sendable () -> Bool = { false },
         isIdle: @escaping @Sendable () -> Bool = { false },
+        pointer: @escaping @Sendable () -> CGPoint? = { nil },
         take: @escaping Take,
         deliver: @escaping @Sendable (ScreenFrame) -> Void
     ) {
         self.windows = windows
         self.isBlocked = isBlocked
         self.isIdle = isIdle
+        self.pointer = pointer
         self.take = take
         self.deliver = deliver
     }
@@ -77,6 +109,10 @@ final class OwnWindowCamera: @unchecked Sendable {
 
     private func work() async {
         var last = Last()
+        if let delivered = lock.withLock({ delivered }) {
+            last.token = delivered.token
+            last.delivered = delivered.at
+        }
         while !Task.isCancelled {
             guard let shown = windows.approved() else {
                 if isFinished() { return }
@@ -84,8 +120,12 @@ final class OwnWindowCamera: @unchecked Sendable {
             }
             let now = ContinuousClock.now
             let isSame = shown == last.approval
+            let resting = last.restingPointer(pointer(), at: now)
+            let isPointed = isSame && Self.isElsewhere(resting, than: last.pointerAsked)
+            let wait = isPointed ? Self.spacing : isSame ? Self.interval : Self.retry
             let due = [
-                last.asked.map { $0 + (isSame ? Self.interval : Self.retry) },
+                last.asked.map { $0 + wait },
+                isPointed ? last.delivered.map { $0 + Self.pointerSpacing } : nil,
                 last.drawn.map { $0 + Self.spacing },
             ].compactMap { $0 }.max()
             if let due, now < due {
@@ -96,17 +136,29 @@ final class OwnWindowCamera: @unchecked Sendable {
                 try? await Task.sleep(for: Self.idle)
                 continue
             }
-            await picture(of: shown, asked: now, last: &last)
+            await picture(of: shown, asked: now, resting: resting, last: &last)
         }
+    }
+
+    private static func isElsewhere(
+        _ place: CGPoint?,
+        than other: CGPoint?,
+        by step: CGFloat = pointerStep
+    ) -> Bool {
+        guard let place else { return false }
+        guard let other else { return true }
+        return hypot(place.x - other.x, place.y - other.y) >= step
     }
 
     private func picture(
         of shown: OwnWindows.Approved,
         asked: ContinuousClock.Instant,
+        resting: CGPoint?,
         last: inout Last
     ) async {
         last.approval = shown
         last.asked = asked
+        last.pointerAsked = resting
         let (take, windows, isBlocked) = (take, windows, isBlocked)
         let isCurrent: @Sendable () -> Bool = { windows.approved() == shown && !isBlocked() }
         guard isCurrent(),
@@ -117,17 +169,28 @@ final class OwnWindowCamera: @unchecked Sendable {
         else { return }
         last.drawn = taken.drawnAt
         let thumbnail = LumaThumbnail(pixelBuffer: taken.pixelBuffer)
+        let isPointed = resting != nil && Self.isElsewhere(taken.pointer, than: last.pointer)
+        let isSpaced = last.delivered.map { taken.drawnAt - $0 >= Self.pointerSpacing } ?? true
         if last.token == shown.token, let before = last.thumbnail, let thumbnail,
             thumbnail.changedFraction(
                 comparedTo: before,
                 level: FrameKeeper.defaultChangeLevel
-            ) < FrameKeeper.defaultMinChangedFraction
+            ) < FrameKeeper.defaultMinChangedFraction, !isPointed || !isSpaced
         {
+            if isPointed { last.pointerAsked = nil }
             return
         }
-        guard lock.withLock({ !isStopped }) else { return }
+        let isTooSoon = last.token == shown.token && !isSpaced
+        let mayDeliver = lock.withLock {
+            if !isStopped { delivered = (shown.token, taken.drawnAt) }
+            return !isStopped
+        }
+        guard mayDeliver else { return }
         last.token = shown.token
         last.thumbnail = thumbnail
+        last.delivered = taken.drawnAt
+        last.pointer = isTooSoon ? nil : taken.pointer
+        if isTooSoon { last.pointerAsked = nil }
         var frame = ScreenFrame(
             pixelBuffer: taken.pixelBuffer,
             capturedAt: taken.capturedAt,

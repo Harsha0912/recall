@@ -12,29 +12,67 @@ private final class Studio: @unchecked Sendable {
     private var x = 10
     private var during: (@Sendable () -> Void)?
     private var blocked = false
+    private var place: CGPoint?
+    private var isOver = true
+    private var moves = false
+    private var fails = 0
+    private var places: [ContinuousClock.Instant: CGPoint] = [:]
 
+    var saved: [CGPoint?] {
+        var keeper = FrameKeeper(maxFramesPerSecond: 1)
+        keeper.reset(steady: true)
+        let (frames, places) = lock.withLock { (self.frames, self.places) }
+        return frames.compactMap { frame -> CGPoint?? in
+            guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer),
+                keeper.shouldKeep(thumbnail, displayID: 7, at: frame.capturedAt)
+            else { return nil }
+            keeper.markKept(thumbnail, displayID: 7, at: frame.capturedAt)
+            return .some(places[frame.heldAt])
+        }
+    }
+
+    func failOnce() { lock.withLock { fails = 1 } }
     var kept: [ScreenFrame] { lock.withLock { frames } }
     var asked: Int { lock.withLock { asks } }
     var isBlocked: Bool { lock.withLock { blocked } }
 
     func keep(_ frame: ScreenFrame) { lock.withLock { frames.append(frame) } }
     func block() { lock.withLock { blocked = true } }
+    func point(at place: CGPoint, over: Bool = true) {
+        lock.withLock { (self.place, isOver) = (place, over) }
+    }
+    func keepMoving(_ moves: Bool) { lock.withLock { self.moves = moves } }
+    func pointer() -> CGPoint? {
+        lock.withLock {
+            if moves { place = CGPoint(x: (place?.x ?? 0) + 10, y: 40) }
+            return place
+        }
+    }
     func scroll(to x: Int) { lock.withLock { self.x = x } }
     func whileTaking(_ work: (@Sendable () -> Void)?) { lock.withLock { during = work } }
 
-    func take() -> OwnWindowPicture {
-        let (x, work) = lock.withLock {
+    func take() -> OwnWindowPicture? {
+        let (x, work, pointer, fails) = lock.withLock {
             asks += 1
-            return (self.x, during)
+            defer { self.fails = 0 }
+            return (self.x, during, isOver ? place : nil, self.fails > 0)
         }
         work?()
-        return OwnWindowPicture(pixelBuffer: squareFrame(x: x, at: 0).pixelBuffer, displayID: 7)
+        guard !fails else { return nil }
+        let picture = OwnWindowPicture(
+            pixelBuffer: squareFrame(x: x, at: 0).pixelBuffer,
+            displayID: 7,
+            pointer: pointer
+        )
+        lock.withLock { places[picture.drawnAt] = pointer }
+        return picture
     }
 
     func camera(_ windows: OwnWindows) -> OwnWindowCamera {
         let camera = OwnWindowCamera(
             windows: windows,
             isBlocked: { self.isBlocked },
+            pointer: { self.pointer() },
             take: { _, _ in self.take() },
             deliver: { self.keep($0) }
         )
@@ -153,6 +191,103 @@ func aPictureThatTakesLongIsKeptWhileItsPageStays() async throws {
     windows.approve(token)
     try await reached { studio.kept.count == 1 || studio.asked > 1 }
     #expect(studio.kept.map(\.ownWindow) == [token])
+}
+
+@Test(.timeLimit(.minutes(5)))
+func aPointerThatComesToRestSomewhereNewIsPicturedOnce() async throws {
+    let windows = OwnWindows()
+    let studio = Studio()
+    studio.point(at: CGPoint(x: 10, y: 10))
+    let camera = studio.camera(windows)
+    defer { camera.stop() }
+    let token = UUID()
+    windows.show(9, as: token)
+    windows.approve(token)
+    try await reached { studio.kept.count == 1 }
+    for turn in 1...4 {
+        studio.point(at: CGPoint(x: 10 + 40 * turn, y: 10))
+        try await reached { studio.kept.count == turn + 1 }
+    }
+    let asked = studio.asked
+    try await reached { studio.asked >= asked + 2 }
+    #expect(studio.kept.count == 5)
+    #expect(studio.kept.allSatisfy { $0.ownWindow == token })
+    let kept = studio.kept.map(\.heldAt)
+    #expect(
+        zip(kept, kept.dropFirst()).allSatisfy { $1 - $0 >= OwnWindowCamera.pointerSpacing }
+    )
+}
+
+@Test(.timeLimit(.minutes(5)), arguments: ["moving", "outside", "nudged", "blocked"])
+func aPointerThatIsNotAtRestInTheWindowGivesNoPicture(_ what: String) async throws {
+    let windows = OwnWindows()
+    let studio = Studio()
+    studio.point(at: CGPoint(x: 10, y: 10))
+    let camera = studio.camera(windows)
+    defer { camera.stop() }
+    let token = UUID()
+    windows.show(9, as: token)
+    windows.approve(token)
+    try await reached { studio.kept.count == 1 }
+    switch what {
+    case "moving": studio.keepMoving(true)
+    case "outside": studio.point(at: CGPoint(x: 900, y: 900), over: false)
+    case "nudged": studio.point(at: CGPoint(x: 12, y: 10))
+    default:
+        studio.block()
+        studio.point(at: CGPoint(x: 300, y: 10))
+    }
+    if what == "blocked" {
+        try await Task.sleep(for: .milliseconds(1_800))
+    } else {
+        let asked = studio.asked
+        try await reached { studio.asked >= asked + 3 }
+    }
+    #expect(studio.kept.count == 1)
+    guard what == "moving" else { return }
+    studio.keepMoving(false)
+    try await reached { studio.kept.count == 2 }
+}
+
+@Test(.timeLimit(.minutes(5)), arguments: ["clicked", "opened again", "moved", "failed"])
+func theLastPlaceThePointerRestsIsInTheSavedVideo(_ what: String) async throws {
+    let windows = OwnWindows()
+    let studio = Studio()
+    studio.point(at: CGPoint(x: 10, y: 10))
+    let camera = studio.camera(windows)
+    defer { camera.stop() }
+    let token = UUID()
+    windows.show(9, as: token)
+    windows.approve(token)
+    try await reached { studio.kept.count == 1 }
+    let rest = CGPoint(x: 200, y: 10)
+    switch what {
+    case "clicked":
+        studio.point(at: rest)
+        studio.scroll(to: 160)
+        windows.hold(token)
+        windows.approve(token)
+    case "opened again":
+        windows.hold(token)
+        try await Task.sleep(for: .milliseconds(200))
+        studio.point(at: rest)
+        windows.approve(token)
+    case "moved":
+        studio.point(at: CGPoint(x: 100, y: 10))
+        studio.whileTaking {
+            studio.whileTaking(nil)
+            studio.point(at: rest)
+        }
+    default:
+        studio.failOnce()
+        studio.point(at: rest)
+    }
+    try await reached { studio.saved.last == .some(rest) }
+    let asked = studio.asked
+    try await reached { studio.asked >= asked + 2 }
+    let kept = studio.kept.count
+    try await reached { studio.asked >= asked + 4 }
+    #expect(studio.kept.count == kept && kept <= 5)
 }
 
 @Test(.timeLimit(.minutes(5)))

@@ -521,6 +521,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             windows: .shared,
             isBlocked: { arrival.isBlocked() },
             isIdle: { UserInput.isResting() },
+            pointer: { showsCursor ? OwnWindowDrawing.pointerPlace() : nil },
             take: OwnWindowDrawing.drawn(showsCursor: showsCursor),
             deliver: { flow.pictured($0) }
         )
