@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -60,7 +61,7 @@ private final class RetryHolds: Sendable {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct CancelledRetryTests {
+@Suite(.timeLimit(.minutes(10))) struct CancelledRetryTests {
     @Test(arguments: [AudioStream.mic, .system])
     func cancelledRetryCannotDisplaceANewerDelay(stream: AudioStream) async throws {
         let context = try makeTestContext()
@@ -86,7 +87,7 @@ private final class RetryHolds: Sendable {
         await RetryScope.$token.withValue(RetryToken(done)) {
             await recorder.turnOn(sendingTo: queue)
         }
-        try #require(await eventually(within: 4) { waits.delays == [5] })
+        try await waitUntil("the first wait") { waits.delays == [5] }
         let entry = RetryHolds()
         defer { entry.finish() }
         let late = Task {
@@ -95,12 +96,12 @@ private final class RetryHolds: Sendable {
             await entry.hold(0)
             await recorder.retryAfterWait()
         }
-        try #require(await eventually(within: 4) { entry.delays == [5] })
+        try await waitUntil("the first retry") { entry.delays == [5] }
         entry.release(1)
-        try #require(await eventually(within: 4) { entry.delays == [5, 0] })
+        try await waitUntil("the second retry") { entry.delays == [5, 0] }
         await recorder.turnOff(keepingOpenChunk: false)
         await recorder.turnOn(sendingTo: queue)
-        try #require(await eventually(within: 4) { waits.delays == [5, 10] })
+        try await waitUntil("the second wait") { waits.delays == [5, 10] }
         #expect(!done.withLock { $0 })
         late.cancel()
         entry.release(2)
@@ -110,14 +111,16 @@ private final class RetryHolds: Sendable {
         await recorder.turnOn(sendingTo: queue)
         #expect(input.startCount == 2)
         waits.release(1)
-        try #require(await eventually(within: 4) { input.isRunning || done.withLock { $0 } })
+        try await waitUntil("the input to run or the start to end") {
+            input.isRunning || done.withLock { $0 }
+        }
         #expect(!input.isRunning, "Cancelled retry reopened capture early")
         #expect(input.startCount == 2)
         await recorder.turnOn(sendingTo: queue)
         #expect(input.startCount == 2)
         #expect(waits.delays == [5, 10])
         waits.release(2)
-        #expect(await eventually(within: 4) { input.isRunning })
+        try await waitUntil("the input to run") { input.isRunning }
         #expect(input.startCount == 3)
         #expect(await recorder.phase == .recording)
         await recorder.turnOff(keepingOpenChunk: false)

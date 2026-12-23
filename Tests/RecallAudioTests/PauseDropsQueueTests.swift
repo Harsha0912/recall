@@ -1,7 +1,9 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallAudio
 
@@ -28,12 +30,10 @@ import Testing
     try await recorder.start()
 
     mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
-    #expect(await eventually { await engine.waitingCount == 1 })
-    #expect(
-        await eventually {
-            (try? audio.segments(from: .distantPast, to: .distantFuture).count) == 2
-        }
-    )
+    try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
+    try await waitUntil("two saved clips") {
+        (try? audio.segments(from: .distantPast, to: .distantFuture).count) == 2
+    }
 
     #expect(recorder.lastSavedMicrophoneEnd != nil)
     await recorder.apply(RecordingState(paused: true))
@@ -75,27 +75,20 @@ private final class StuckStretchHandler: AudioChunkHandler, @unchecked Sendable 
     }
 }
 
-@Test func pauseDoesNotWaitForAStretchThatIsStillFinishing() async {
+@Test func pauseDoesNotWaitForAStretchThatIsStillFinishing() async throws {
     let handler = StuckStretchHandler()
+    defer { handler.release() }
     let queue = ChunkQueue(handler: handler)
     queue.finishStretches()
 
-    let answered = await withTaskGroup(of: Bool.self) { group in
-        group.addTask {
-            _ = await queue.dropWaiting(PausedSpeech(pausedAt: Date()))
-            return true
-        }
-        group.addTask {
-            try? await Task.sleep(for: .seconds(5))
-            return false
-        }
-        let first = await group.next() ?? false
-        handler.release()
-        group.cancelAll()
-        return first
+    let isAnswered = OSAllocatedUnfairLock(initialState: false)
+    Task {
+        _ = await queue.dropWaiting(PausedSpeech(pausedAt: Date()))
+        isAnswered.withLock { $0 = true }
     }
+    try await waitUntil("the pause to be answered") { isAnswered.withLock { $0 } }
 
-    #expect(answered)
+    handler.release()
     queue.finish()
     await queue.waitUntilDone()
 }
@@ -146,7 +139,7 @@ private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
     queue.send(
         AudioChunk(stream: .mic, startedAt: Date() - 2, samples: loudSecond, audioSegment: segment)
     )
-    #expect(await eventually { handler.hasEntered })
+    try await waitUntil("the handler to begin") { handler.hasEntered }
 
     let dropped = Set(
         await queue.dropWaiting(PausedSpeech(pausedAt: Date())).compactMap(\.identity)
@@ -154,7 +147,9 @@ private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
     for each in dropped {
         _ = try context.database.audioSegments.delete(id: each.id)
     }
-    #expect(await eventually { await engine.waitingCount > 0 || dropped.contains(identity) })
+    try await waitUntil("the clip to be transcribed or dropped") {
+        await engine.waitingCount > 0 || dropped.contains(identity)
+    }
     await engine.openGate()
     queue.finish()
     await queue.waitUntilDone()

@@ -1,4 +1,6 @@
 import Foundation
+import RecallProcessTestSupport
+import Testing
 import os
 
 @testable import RecallAudio
@@ -11,7 +13,6 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var failuresLeft: Int
     private var stopsLeft: Int
     private let failure: any Error
-    private let stopDelay: Duration
     private let startDelay = Duration.milliseconds(100)
     private let holdsStoppingStarts: Bool
     private let holdsStops: Bool
@@ -30,7 +31,6 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         failingStarts: Int = 0,
         failingWith failure: any Error = CocoaError(.fileLocking),
         stoppingStarts: Int = 0,
-        stopDelay: Duration = .zero,
         holdingStoppingStarts: Bool = false,
         holdingStops: Bool = false,
         heard: @escaping @Sendable (Date) -> ContinuousClock.Instant = heardMatchingWallClock
@@ -40,7 +40,6 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         failuresLeft = failingStarts
         self.failure = failure
         stopsLeft = stoppingStarts
-        self.stopDelay = stopDelay
         holdsStoppingStarts = holdingStoppingStarts
         holdsStops = holdingStops
     }
@@ -161,8 +160,6 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
                 }
                 if released { continuation.resume() }
             }
-        } else {
-            try? await Task.sleep(for: stopDelay)
         }
         lock.withLock {
             onSamples = nil
@@ -255,14 +252,19 @@ final class SlowHandler: AudioChunkHandler, @unchecked Sendable {
     }
 }
 
-func eventually(
-    within seconds: Double = 60,
+func waitUntilOrRecord(
+    _ what: String,
+    file: StaticString = #fileID,
+    line: UInt = #line,
     _ condition: @Sendable () async -> Bool
-) async -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+) async {
+    do {
+        try await waitUntil(what, file: file, line: line, condition)
+    } catch {
+        Issue.record(error)
     }
-    return await condition()
+}
+
+extension SurveyDeadline {
+    static let anHour = SurveyDeadline(timeout: .seconds(3_600))
 }

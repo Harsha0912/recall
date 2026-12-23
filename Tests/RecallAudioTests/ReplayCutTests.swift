@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -530,6 +531,7 @@ private final class Heard: @unchecked Sendable {
     }
 
     func pushRoomTone() {
+        guard all.count < Int(7 * TestAudio.rate) else { return }
         push(TestAudio.noise(seconds: 0.1))
     }
 }
@@ -552,14 +554,12 @@ private let spoken =
     heard.push(spoken)
     let always = [Date.distantPast...Date.distantFuture]
     #expect(await rig.recorder.saveBuffered(capturedIn: always) == nil)
-    let saved = await eventually(within: 5) {
+    try await waitUntil("the early cut within seven seconds of sound") {
         if await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture) {
             heard.pushRoomTone()
         }
         return (try? transcripts.count()) == 1
     }
-    try #require(saved)
-    #expect(heard.all.count < Int(7.5 * TestAudio.rate))
     await rig.recorder.stop()
     await rig.pipeline?.waitUntilIdle()
 
@@ -590,14 +590,13 @@ private let spoken =
     let heard = Heard(by: [rig.mic], from: Date())
 
     heard.push(spoken)
-    let cut = await eventually(within: 5) {
+    try await waitUntil("the early cut") {
         if await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture) {
             heard.pushRoomTone()
         }
         return rig.segments.count == 1
     }
-    try #require(cut)
-    #expect(await eventually { await engine.waitingCount == 1 })
+    try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
 
     #expect(try transcripts.count() == 0)
     #expect(try transcripts.pendingAudioSegments().map(\.id) == rig.segments.map(\.id))
@@ -605,7 +604,7 @@ private let spoken =
     #expect(!FileManager.default.fileExists(atPath: store.playbackFolder.path))
 
     await engine.openGate()
-    #expect(await eventually { (try? transcripts.count()) == 1 })
+    try await waitUntil("one transcript") { (try? transcripts.count()) == 1 }
     #expect(try transcripts.pendingAudioSegments().isEmpty)
     await rig.recorder.stop()
     await rig.pipeline?.waitUntilIdle()
@@ -624,15 +623,14 @@ private let spoken =
     let heard = Heard(by: [rig.mic, rig.system], from: began)
 
     heard.push(spoken)
-    let cut = await eventually(within: 5) {
+    try await waitUntil("the early cut") {
         if await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture) {
             heard.pushRoomTone()
         }
         return handler.chunks.count == 2
     }
-    try #require(cut)
     heard.push(TestAudio.syllables(seconds: 2) + TestAudio.noise(seconds: 3.5))
-    #expect(await eventually { handler.chunks.count == 4 })
+    try await waitUntil("four clips in the handler") { handler.chunks.count == 4 }
     await rig.recorder.stop()
 
     #expect(handler.chunks.count == 4)
@@ -666,7 +664,7 @@ private let spoken =
     let heard = Heard(by: [rig.mic, rig.system], from: began)
 
     heard.push(spoken + TestAudio.noise(seconds: 3.5))
-    #expect(await eventually { handler.chunks.count == 2 })
+    try await waitUntil("two clips in the handler") { handler.chunks.count == 2 }
     await rig.recorder.stop()
 
     #expect(handler.chunks.count == 2)
@@ -688,17 +686,16 @@ private let spoken =
     let began = Date()
 
     rig.mic.push(Array(spoken.dropLast(16_000)), startingAt: began)
-    let asked = await eventually(within: 5) {
+    try await waitUntil("the early cut to be asked for") {
         await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture)
     }
-    try #require(asked)
     await rig.recorder.apply(RecordingState(paused: true))
     #expect(await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture) == false)
     await rig.recorder.apply(RecordingState())
 
     let resumed = began.addingTimeInterval(30)
     rig.mic.push(spoken + TestAudio.noise(seconds: 2.5), startingAt: resumed)
-    #expect(await eventually { handler.chunks.count == 1 })
+    try await waitUntil("one clip in the handler") { handler.chunks.count == 1 }
     await rig.recorder.stop()
 
     let chunk = try #require(handler.chunks.first)
@@ -716,21 +713,19 @@ private let spoken =
     let heard = Heard(by: [rig.mic], from: Date())
 
     heard.push(spoken)
-    let judged = await eventually(within: 5) {
+    try await waitUntil("the first speech check") {
         if await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture) {
             heard.pushRoomTone()
         }
         return await check.asked == 1
     }
-    try #require(judged)
     await check.load()
     heard.push(TestAudio.noise(seconds: 3.5))
-    let skipped = await eventually(within: 5) {
+    try await waitUntil("the clip without speech to be left out") {
         await rig.recorder.statusLine().contains("1 without speech not saved")
     }
     await rig.recorder.stop()
 
-    #expect(skipped)
     #expect(rig.segments.isEmpty)
     #expect(rig.handler.chunks.isEmpty)
     #expect(await check.asked == 2)
@@ -746,13 +741,12 @@ private let spoken =
     let heard = Heard(by: [rig.mic], from: began)
 
     heard.push(spoken)
-    let cut = await eventually(within: 5) {
+    try await waitUntil("the early cut") {
         if await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture) {
             heard.pushRoomTone()
         }
         return handler.chunks.count == 1
     }
-    try #require(cut)
     await rig.recorder.stop()
 
     let head = try #require(handler.chunks.first)
@@ -775,20 +769,18 @@ private let spoken =
     let heard = Heard(by: [rig.mic], from: began)
 
     heard.push(TestAudio.noise(seconds: 1) + TestAudio.syllables(seconds: 4).map { $0 * 1.5 })
-    let asked = await eventually(within: 5) {
+    try await waitUntil("the early cut to be asked for") {
         await rig.recorder.saveSpeechAtNextPause(heardBy: .distantFuture)
     }
-    try #require(asked)
     heard.push(
         TestAudio.noise(seconds: 1.6) + TestAudio.syllables(seconds: 40)
             + TestAudio.noise(seconds: 3.5)
     )
-    let skipped = await eventually {
+    try await waitUntil("the clip without speech to be left out") {
         await rig.recorder.statusLine().contains("1 without speech not saved")
     }
     await rig.recorder.stop()
 
-    #expect(skipped)
     let chunks = handler.chunks.sorted { $0.startedAt < $1.startedAt }
     try #require(chunks.count == 2)
     #expect(abs(chunks[0].endedAt.timeIntervalSince(began) - 5.2) < 0.2)

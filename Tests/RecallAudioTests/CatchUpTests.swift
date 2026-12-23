@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import os
 import RecallAudio
 import RecallCore
@@ -125,8 +126,8 @@ func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice(discardFirst: Bool) asy
             audioSegment: segment
         )
         try await pipeline.handle(chunk)
-        while index == 0, await engine.waitingCount == 0 {
-            await Task.yield()
+        if index == 0 {
+            try await waitUntil("one clip in the transcriber") { await engine.waitingCount > 0 }
         }
     }
     #expect(await pipeline.queuedCount() == 2)
@@ -194,9 +195,7 @@ func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice(discardFirst: Bool) asy
     }
 
     try await pipeline.handle(chunk(0))
-    while await engine.waitingCount == 0 {
-        await Task.yield()
-    }
+    try await waitUntil("one clip in the transcriber") { await engine.waitingCount > 0 }
     try await pipeline.handle(chunk(1))
     let third = Task { try await pipeline.handle(chunk(2)) }
     try await Task.sleep(for: .milliseconds(50))
@@ -288,8 +287,8 @@ func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice(discardFirst: Bool) asy
             audioSegment: segment
         )
         try await pipeline.handle(chunk)
-        while index == 0, await engine.waitingCount == 0 {
-            await Task.yield()
+        if index == 0 {
+            try await waitUntil("one clip in the transcriber") { await engine.waitingCount > 0 }
         }
     }
     #expect(await pipeline.counts().deferred == 1)
@@ -325,7 +324,7 @@ func aLateTranscriptCannotClaimAReplacementClip(live: Bool, hearsWords: Bool) as
     } else {
         await pipeline.catchUp()
     }
-    try #require(await eventually { await engine.waitingCount == 1 })
+    try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
     _ = try database.deleteRecords(from: start, to: original.endedAt)
     let replacement = try insertAudioSegment(database, startedAt: start)
     await engine.openGate()

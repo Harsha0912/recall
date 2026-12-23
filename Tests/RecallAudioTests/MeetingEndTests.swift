@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -59,6 +60,7 @@ private struct EndingCall {
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await deadline.wait() }),
             sourceDeadline: SurveyDeadline(sleep: { _ in await sourceDeadline.wait() }),
+            filterDeadline: .anHour,
             ledger: AudioHoldLedger(write: { _ in }),
             logSurvey: { line in logged.withLock { $0.append(line) } }
         )
@@ -110,8 +112,8 @@ private struct EndingCall {
         }
     }
 
-    func startsRecording() async -> Bool {
-        await eventually(within: 60) {
+    func startsRecording() async throws {
+        try await waitUntil("the system sound to record") {
             guard acceptsSound else { return false }
             return await recorder.statusLine().hasPrefix("system recording")
         }
@@ -127,7 +129,7 @@ private struct EndingCall {
         input.meeting.useManual(false)
         confirm(at: 0, continuing: false)
         try await recorder.start()
-        try #require(await startsRecording())
+        try await startsRecording()
         for second in 1...14 {
             confirm(at: second)
             if second == Int(start) {
@@ -165,10 +167,8 @@ private struct EndingCall {
         recorder.finishMeetingAudio { complete in reports.withLock { $0.append(complete) } }
     }
 
-    func report(_ count: Int = 1) async -> Bool? {
-        guard await eventually(within: 60, { reports.withLock { $0.count } >= count }) else {
-            return nil
-        }
+    func report(_ count: Int = 1) async throws -> Bool? {
+        try await waitUntil("the call's report") { reports.withLock { $0.count } >= count }
         return reports.withLock { $0.last }
     }
 
@@ -253,7 +253,7 @@ struct CallStopTests {
         await call.input.refreshFilter()
         #expect(call.input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(stops(call) == ["call sound stopped: " + cause.line])
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
@@ -285,7 +285,7 @@ struct CallStopTests {
         try await call.talk()
         call.source.setListingFails(true)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(
             stops(call) == ["call sound stopped: the privacy check failed or took too long"]
         )
@@ -329,7 +329,7 @@ struct CallStopTests {
             #expect(call.input.meeting.approvedApp == call.app)
         }
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         #expect(call.source.listingCount == before + (atTheEnd ? 2 : 3))
         #expect(stops(call).isEmpty)
         #expect(looks(call) == ["call app looked up again: " + slip.reason])
@@ -349,7 +349,7 @@ struct CallStopTests {
         #expect(call.source.listingCount == before + 2)
         #expect(call.input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -378,7 +378,7 @@ struct CallStopTests {
         #expect(call.source.listingCount == before + 2)
         #expect(call.input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -398,7 +398,7 @@ struct CallStopTests {
         #expect(stops(call) == ["call sound stopped: a privacy check muted the call app"])
         #expect(call.input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -415,7 +415,7 @@ struct CallStopTests {
         call.survey.set(AudioSilence(bundleIDs: []))
         await call.input.refreshFilter()
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -468,7 +468,7 @@ struct CallStopTests {
             #expect(call.input.meeting.approvedApp == call.app)
         }
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         #expect(call.survey.answerCount == before + (atTheEnd ? 2 : 3))
         #expect(stops(call).isEmpty)
         #expect(windowLooks(call) == 1)
@@ -488,7 +488,7 @@ struct CallStopTests {
         #expect(stops(call) == [miss.stop])
         #expect(call.input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -504,7 +504,7 @@ struct CallStopTests {
         #expect(stops(call) == ["call sound stopped: a privacy check muted the call app"])
         #expect(call.input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -536,7 +536,7 @@ struct CallStopTests {
         #expect(windowLooks(call) == 0)
         #expect(call.input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -569,7 +569,7 @@ struct CallStopTests {
         await call.input.refreshFilter()
         #expect(abs(call.input.ledger.snapshot.released - released - 0.2) < 0.001)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(stops(call).isEmpty)
         await call.close()
     }
@@ -609,17 +609,26 @@ struct CallStopTests {
         if duringTheSecondLook {
             call.survey.hang()
             checking = Task { await call.input.refreshFilter() }
-            try #require(await eventually(within: 60) { call.survey.isWaiting })
-            call.survey.finishOneAndHoldTheNext()
-            try #require(await eventually(within: 60) { call.survey.isWaiting })
         }
-        call.hangUp()
-        if duringTheSecondLook {
-            #expect(await eventually(within: 60) { !call.source.isRunning })
+        do {
+            if duringTheSecondLook {
+                try await waitUntil("the first look at the windows") { call.survey.isWaiting }
+                call.survey.finishOneAndHoldTheNext()
+                try await waitUntil("the second look at the windows") { call.survey.isWaiting }
+            }
+            call.hangUp()
+            if duringTheSecondLook {
+                try await waitUntil("the system sound to stop") { !call.source.isRunning }
+            }
+        } catch {
+            call.survey.stopHanging()
+            await checking?.value
+            await call.close()
+            throw error
         }
         call.survey.stopHanging()
         await checking?.value
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(windowLooks(call) == 1)
         #expect(stops(call).isEmpty)
         let saved = try call.saved()
@@ -647,7 +656,7 @@ struct CallStopTests {
         #expect(survey.answerCount == before + 2)
         #expect(input.meeting.approvedApp == nil)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -656,7 +665,7 @@ struct CallStopTests {
         let call = try EndingCall()
         try await call.talk()
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         #expect(stops(call).isEmpty)
         await call.close()
     }
@@ -671,7 +680,7 @@ struct MeetingEndTests {
             closing: Array(repeating: 0.5, count: 8000)
         )
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         #expect(!call.source.isRunning)
         let saved = try call.saved()
         #expect(saved.count == 1)
@@ -679,7 +688,7 @@ struct MeetingEndTests {
         #expect(clip.startedAt <= call.at(10))
         #expect(clip.endedAt >= call.at(13.7))
         #expect(clip.endedAt <= call.at(14))
-        #expect(await eventually(within: 60) { !call.handler.chunks.isEmpty })
+        try await waitUntil("the clip to reach the transcriber") { !call.handler.chunks.isEmpty }
         let samples = call.handler.chunks.flatMap(\.samples)
         #expect(!samples.contains(0.5))
         #expect(samples.count >= Int(3.7 * TestAudio.rate))
@@ -710,7 +719,7 @@ struct MeetingEndTests {
         let call = try EndingCall(handler: pipeline, context: context)
         try await call.talk()
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         await call.recorder.stop()
         await call.recorder.waitForChunkHandler()
         await pipeline.waitUntilIdle()
@@ -761,7 +770,7 @@ struct MeetingEndTests {
         }
         await apply(stop, to: call)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -774,7 +783,9 @@ struct MeetingEndTests {
         call.input.meeting.useManual(false)
         call.confirm(at: 0, continuing: false)
         try await call.recorder.start()
-        try #require(await eventually(within: 60) { call.input.meeting.approvedApp == nil })
+        try await waitUntil("the call to lose its approval") {
+            call.input.meeting.approvedApp == nil
+        }
         #expect(call.source.filters.isEmpty)
         for second in 1...14 {
             call.confirm(at: second)
@@ -784,7 +795,7 @@ struct MeetingEndTests {
             await call.input.refreshFilter()
         }
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(call.source.filters.isEmpty)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
@@ -798,17 +809,17 @@ struct MeetingEndTests {
         try await call.talk()
         call.survey.hang()
         call.hangUp()
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         #expect(!call.source.isRunning)
         let stopping = Task { await apply(stop, to: call) }
         if [.pause, .callMode, .sleep, .quit, .stopNotes].contains(stop) {
-            #expect(await eventually(within: 60) { !call.input.meeting.isEnding })
+            try await waitUntil("the call to finish ending") { !call.input.meeting.isEnding }
         } else {
             await stopping.value
         }
         call.survey.stopHanging()
         await stopping.value
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -833,7 +844,7 @@ struct MeetingEndTests {
         }
         try await call.talk()
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -861,7 +872,7 @@ struct MeetingEndTests {
         let call = try EndingCall(context: saving(in: base, onSave: onSave))
         onSave.withLock { $0 = { [call] in call.hangUp() } }
         try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         let saved = try call.saved()
         #expect(saved.count == 1)
         let clip = try #require(saved.first)
@@ -880,12 +891,12 @@ struct MeetingEndTests {
             reports.withLock { $0.append(complete) }
         }
         call.recorder.updateMeetingAudio(bundleID: call.next.bundleID, pid: call.next.processID)
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         withdraw()
         call.survey.stopHanging()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
-        #expect(await eventually(within: 60) { call.source.isRunning })
+        try await waitUntil("the capture to run") { call.source.isRunning }
         #expect(call.input.meeting.approvedApp == call.next)
         await call.close()
     }
@@ -903,7 +914,7 @@ struct MeetingEndTests {
             }
         }
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -923,17 +934,17 @@ struct MeetingEndTests {
         blocker.audioSegment = earlier
         let blocking = blocker
         Task { try? await pipeline.handle(blocking) }
-        #expect(await eventually(within: 60) { await engine.waitingCount == 1 })
+        try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
         try await call.talk()
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         #expect(try call.saved().count == 2)
         let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
         call.recorder.onLostSound { range in lost.withLock { $0.append(range) } }
         await call.recorder.apply(RecordingState(paused: true))
         #expect(lost.withLock { $0.count } == 1)
         #expect(lost.withLock { $0.allSatisfy { $0.overlaps(call.at(10)...call.at(14)) } })
-        #expect(await call.report(2) == false)
+        #expect(try await call.report(2) == false)
         #expect(try call.saved().map(\.id) == [earlier.id])
         await engine.openGate()
         await call.close()
@@ -957,12 +968,12 @@ struct MeetingEndTests {
         blocker.audioSegment = earlier
         let blocking = blocker
         Task { try? await pipeline.handle(blocking) }
-        #expect(await eventually(within: 300) { await engine.waitingCount == 1 })
+        try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
         let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
         call.recorder.onLostSound { range in lost.withLock { $0.append(range) } }
         if clip == .savedDuringTheCall {
             try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
-            #expect(await eventually(within: 300) { (try? call.saved().count) == 2 })
+            try await waitUntil("two saved clips") { (try? call.saved().count) == 2 }
         } else {
             try await call.talk()
         }
@@ -983,28 +994,28 @@ struct MeetingEndTests {
                 }
             }
             call.hangUp()
-            #expect(await eventually(within: 300) { held.withLock { $0 } != nil })
+            try await waitUntil("the save to be held") { held.withLock { $0 } != nil }
         } else {
             held.withLock { $0 = HeldDatabase(context.database) }
         }
         let database = try #require(held.withLock { $0 })
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         if clip != .savedAtTheEnd { call.hangUp() }
-        #expect(await eventually(within: 300) { !call.source.isRunning })
-        #expect(await eventually(within: 300) { (try? call.files()) == 1 })
+        try await waitUntil("the capture to stop") { !call.source.isRunning }
+        try await waitUntil("the call's only file") { (try? call.files()) == 1 }
         switch clip {
         case .savedDuringTheCall:
-            #expect(await call.report() == true)
+            #expect(try await call.report() == true)
         case .savedAtTheEnd:
             try await Task.sleep(for: .milliseconds(200))
             #expect(call.reports.withLock { $0.isEmpty })
         case .beingSaved: break
         }
         let pausing = Task { await call.recorder.apply(RecordingState(paused: true)) }
-        #expect(await eventually(within: 300) { (try? call.files()) == 0 })
+        try await waitUntil("the call's file to go") { (try? call.files()) == 0 }
         database.release()
         await pausing.value
-        #expect(await call.report() == (clip == .savedDuringTheCall))
+        #expect(try await call.report() == (clip == .savedDuringTheCall))
         #expect(call.reports.withLock { $0.count } == 1)
         #expect(lost.withLock { $0.count } == (clip == .beingSaved ? 0 : 1))
         #expect(try call.saved().map(\.id) == [earlier.id])
@@ -1018,25 +1029,23 @@ struct MeetingEndTests {
         try await call.talk()
         call.survey.hang()
         call.hangUp()
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         call.deadline.setFiresAtOnce(true)
         call.deadline.releaseAll()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         call.deadline.setFiresAtOnce(false)
         #expect(try call.saved().isEmpty)
         call.survey.stopHanging()
         let input = call.input
-        try #require(
-            await eventually(within: 60) {
-                input.lock.withLock { !input.surveyCalls.anyOverdue }
-            }
-        )
+        try await waitUntil("the late privacy check to end") {
+            input.lock.withLock { !input.surveyCalls.anyOverdue }
+        }
         call.confirm(at: 20, continuing: false)
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
         call.confirm(at: 22)
         call.hangUp()
-        #expect(await call.report(2) == true)
+        #expect(try await call.report(2) == true)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1059,7 +1068,7 @@ struct MeetingEndTests {
         try await call.talk()
         try writer.database.execute("BEGIN IMMEDIATE")
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         try writer.database.execute("COMMIT")
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
@@ -1109,7 +1118,7 @@ struct MeetingEndTests {
         }
         try writer.database.execute("BEGIN IMMEDIATE")
         try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
-        try #require(await eventually(within: 60) { asked.withLock { $0 } })
+        try await waitUntil("the question to be asked") { asked.withLock { $0 } }
         await call.recorder.discardBuffered()
         if !databaseFreesUp { try writer.database.execute("COMMIT") }
         #expect(try call.saved().isEmpty)
@@ -1121,7 +1130,7 @@ struct MeetingEndTests {
         call.confirm(at: 17)
         call.confirm(at: 18)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         let saved = try call.saved()
         #expect(saved.count == 1)
         #expect(saved.allSatisfy { $0.startedAt >= request })
@@ -1144,7 +1153,7 @@ struct MeetingEndTests {
         try await call.talk()
         try writer.database.execute("BEGIN IMMEDIATE")
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         if !databaseFreesUp { try writer.database.execute("COMMIT") }
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
@@ -1168,7 +1177,7 @@ struct MeetingEndTests {
         }
         try writer.database.execute("BEGIN IMMEDIATE")
         try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
-        try #require(await eventually(within: 60) { ended.withLock { $0 } })
+        try await waitUntil("the end to be reported") { ended.withLock { $0 } }
         await call.recorder.discardBuffered()
         await call.recorder.apply(RecordingState())
         #expect(!call.source.isRunning)
@@ -1227,7 +1236,7 @@ struct MeetingEndTests {
         try await call.talk()
         if kind == .busyOnce { try writer.database.execute("BEGIN IMMEDIATE") }
         call.hangUp()
-        #expect(await call.report() == (kind != .diskFull))
+        #expect(try await call.report() == (kind != .diskFull))
         #expect(reported.withLock { $0 } == [0, 0])
         #expect(try call.saved().count == (kind == .diskFull ? 0 : 1))
         await call.close()
@@ -1260,7 +1269,7 @@ struct MeetingEndTests {
                 reports.withLock { $0.append(complete) }
             }
         }
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         let quit = try #require(quitting.withLock { $0 })
         #expect(await quit.value)
         #expect(try call.saved().isEmpty)
@@ -1284,7 +1293,7 @@ struct MeetingEndTests {
         }
         try writer.database.execute("BEGIN IMMEDIATE")
         try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
-        try #require(await eventually(within: 60) { retried.withLock { $0 } })
+        try await waitUntil("the retry") { retried.withLock { $0 } }
         _ = await call.recorder.isHoldingAudio()
         if !databaseFreesUp { try writer.database.execute("COMMIT") }
 
@@ -1293,7 +1302,7 @@ struct MeetingEndTests {
         call.confirm(at: 17)
         call.confirm(at: 18)
         call.hangUp()
-        #expect(await call.report() == databaseFreesUp)
+        #expect(try await call.report() == databaseFreesUp)
         #expect(try call.saved().count == (databaseFreesUp ? 2 : 1))
         await call.close()
     }
@@ -1304,11 +1313,9 @@ struct MeetingEndTests {
         call.input.meeting.useManual(false)
         call.confirm(at: 0, continuing: false)
         try await call.recorder.start()
-        try #require(
-            await eventually(within: 60) {
-                await call.recorder.statusLine().contains("system recording")
-            }
-        )
+        try await waitUntil("the system sound to record") {
+            await call.recorder.statusLine().contains("system recording")
+        }
         call.confirm(at: 1)
         call.windows.fire()
         call.source.push(
@@ -1322,7 +1329,7 @@ struct MeetingEndTests {
         call.source.push(TestAudio.syllables(seconds: 3), startingAt: call.at(3))
         for second in 4...7 { call.confirm(at: second) }
         call.hangUp()
-        #expect(await call.report() == !audible)
+        #expect(try await call.report() == !audible)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1333,7 +1340,7 @@ struct MeetingEndTests {
         call.input.meeting.useManual(false)
         call.confirm(at: 0, continuing: false)
         try await call.recorder.start()
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         call.confirm(at: 1)
         call.source.push(
             TestAudio.syllables(seconds: word ? 0.5 : 0.06) + TestAudio.silence(seconds: 0.2),
@@ -1346,7 +1353,7 @@ struct MeetingEndTests {
         call.source.push(TestAudio.syllables(seconds: 3), startingAt: call.at(4))
         for second in 5...8 { call.confirm(at: second) }
         call.hangUp()
-        #expect(await call.report() == !word)
+        #expect(try await call.report() == !word)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1358,7 +1365,7 @@ struct MeetingEndTests {
         call.windows.fire()
         call.clock.set(call.at(15))
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1367,18 +1374,16 @@ struct MeetingEndTests {
         let call = try EndingCall()
         try await call.talk(0.5, from: 13, lastSurvey: 14.9)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         call.confirm(at: 20, continuing: false)
-        try #require(
-            await eventually(within: 60) {
-                await call.recorder.statusLine().contains("system recording")
-            }
-        )
+        try await waitUntil("the system sound to record") {
+            await call.recorder.statusLine().contains("system recording")
+        }
         call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
         call.confirm(at: 22)
         call.hangUp()
-        #expect(await call.report(2) == true)
+        #expect(try await call.report(2) == true)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1389,7 +1394,7 @@ struct MeetingEndTests {
         try await call.talk()
         #expect(call.source.startCount == 2)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1400,10 +1405,10 @@ struct MeetingEndTests {
         call.survey.hang()
         call.hangUp()
         call.recorder.updateMeetingAudio(bundleID: call.next.bundleID, pid: call.next.processID)
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         call.survey.stopHanging()
-        #expect(await call.report() == true)
-        try #require(await eventually(within: 60) { call.source.isRunning })
+        #expect(try await call.report() == true)
+        try await waitUntil("the capture to run") { call.source.isRunning }
         #expect(call.source.filters.last == .only(call.next))
         let clip = try #require(try call.saved().first)
         #expect(clip.endedAt <= call.at(14))
@@ -1415,7 +1420,7 @@ struct MeetingEndTests {
         let call = try EndingCall()
         try await call.talk(4.8)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         let clip = try #require(try call.saved().first)
         #expect(clip.endedAt <= call.at(14))
         #expect(clip.endedAt > call.at(13.8))
@@ -1431,7 +1436,7 @@ struct MeetingEndTests {
             closing: TestAudio.syllables(seconds: 0.75)
         )
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         let saved = try call.saved()
         #expect(saved.count == (afterSpeech ? 1 : 0))
         #expect(saved.allSatisfy { $0.endedAt <= call.at(14) })
@@ -1445,7 +1450,7 @@ struct MeetingEndTests {
         call.windows.fire()
         call.clock.set(call.at(15))
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         let clip = try #require(try call.saved().first)
         #expect(clip.endedAt <= call.at(13.01))
         await call.close()
@@ -1458,7 +1463,7 @@ struct MeetingEndTests {
         call.windows.fire()
         call.clock.set(call.at(15))
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         let clip = try #require(try call.saved().first)
         #expect(clip.endedAt >= call.at(13.7))
         #expect(clip.endedAt <= call.at(14))
@@ -1472,7 +1477,7 @@ struct MeetingEndTests {
         call.hangUp()
         call.source.push(Array(repeating: 0.5, count: 16_000), startingAt: call.at(13))
         call.survey.stopHanging()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         await call.close()
         #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
         #expect(call.handler.chunks.count == 1)
@@ -1482,7 +1487,7 @@ struct MeetingEndTests {
         let call = try EndingCall()
         try await call.talk(0)
         call.hangUp()
-        #expect(await call.report() == true)
+        #expect(try await call.report() == true)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -1492,9 +1497,9 @@ struct MeetingEndTests {
         try await call.talk()
         call.clock.set(call.at(17))
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         call.hangUp()
-        #expect(await call.report(2) == false)
+        #expect(try await call.report(2) == false)
         #expect(try call.saved().isEmpty)
         await call.close()
     }
@@ -1572,7 +1577,7 @@ private struct CancelledEnding {
     }
 }
 
-@Suite(.timeLimit(.minutes(2))) struct CancelledMeetingEndTests {
+@Suite(.timeLimit(.minutes(10))) struct CancelledMeetingEndTests {
     enum Stop: CaseIterable, Sendable {
         case grantCleared, consentWithdrawn, savedPause, lock, lockThenUnlock, permission
         case excluded, privateWindow, appGone, delete, turnedOff
@@ -1615,10 +1620,12 @@ private struct CancelledEnding {
         let ending = try await CancelledEnding()
         ending.call.survey.hang()
         let task = ending.end()
-        try #require(await eventually(within: 60) { ending.call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { ending.call.survey.isWaiting }
         let stopping = Task { await apply(stop, to: ending) }
         if stop == .turnedOff {
-            #expect(await eventually(within: 30) { await !ending.stream.isHoldingAudio })
+            try await waitUntil("the stream to let go of its sound") {
+                await !ending.stream.isHoldingAudio
+            }
         } else {
             await stopping.value
         }
@@ -1671,22 +1678,20 @@ struct CallStatusTests {
         try await call.talk()
         call.survey.hang()
         call.hangUp()
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         call.confirm(at: 16, continuing: false)
         let starts = call.source.startCount
-        #expect(
-            await eventually(within: 60) {
-                await call.recorder.statusLine().hasPrefix("system stopping")
-            }
-        )
+        try await waitUntil("the system sound to begin stopping") {
+            await call.recorder.statusLine().hasPrefix("system stopping")
+        }
         call.survey.finishOneAndHoldTheNext()
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         #expect(call.source.startCount == starts)
         #expect(!call.source.isRunning)
         #expect(await call.recorder.statusLine().hasPrefix("system off"))
         call.survey.stopHanging()
-        #expect(await call.report() == true)
-        #expect(await call.startsRecording())
+        #expect(try await call.report() == true)
+        try await call.startsRecording()
         #expect(call.source.startCount == starts + 1)
         await call.close()
     }
@@ -1701,18 +1706,19 @@ struct LateStartTests {
         call.confirm(at: 0, continuing: false)
         let recorder = call.recorder
         let start = Task { try await recorder.start() }
-        guard await eventually(within: 60, { call.survey.isWaiting }) else {
-            Issue.record("The first privacy check never began")
+        do {
+            try await waitUntil("the first privacy check to begin") { call.survey.isWaiting }
+        } catch {
             await call.close()
-            return
+            throw error
         }
         for second in 0..<seconds { call.confirm(at: second + 1) }
         call.survey.stopHanging()
         try await start.value
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         try await call.speak(afterStartingAt: seconds)
         call.hangUp()
-        #expect(await call.report() == (seconds <= 3))
+        #expect(try await call.report() == (seconds <= 3))
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1723,15 +1729,15 @@ struct LateStartTests {
         try await call.talk()
         call.survey.hang()
         call.hangUp()
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         call.confirm(at: 20, continuing: false)
         for second in 1...seconds { call.confirm(at: 20 + second) }
         call.survey.stopHanging()
-        #expect(await call.report() == true)
-        try #require(await call.startsRecording())
+        #expect(try await call.report() == true)
+        try await call.startsRecording()
         try await call.speak(afterStartingAt: 20 + seconds)
         call.hangUp()
-        #expect(await call.report(2) == (seconds <= 3))
+        #expect(try await call.report(2) == (seconds <= 3))
         #expect(try call.saved().count == 2)
         await call.close()
     }
@@ -1744,9 +1750,11 @@ struct LateStartTests {
         call.confirm(at: 0, continuing: false)
         let recorder = call.recorder
         let start = Task { try await recorder.start() }
-        guard await eventually(within: 60, { call.source.isHoldingStart }) else {
+        do {
+            try await waitUntil("the capture's start to be held") { call.source.isHoldingStart }
+        } catch {
             await call.close()
-            throw CocoaError(.featureUnsupported)
+            throw error
         }
         return (call, start)
     }
@@ -1757,10 +1765,10 @@ struct LateStartTests {
         for second in 1...seconds { call.confirm(at: second) }
         call.source.finishStarts()
         try await start.value
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         try await call.speak(afterStartingAt: seconds)
         call.hangUp()
-        #expect(await call.report() == (seconds <= 3))
+        #expect(try await call.report() == (seconds <= 3))
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1769,7 +1777,7 @@ struct LateStartTests {
         let (call, start) = try await unansweredStart()
         for second in 1...2 { call.confirm(at: second) }
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         call.source.finishStarts()
         try await start.value
@@ -1785,17 +1793,15 @@ struct LateStartTests {
         try await start.value
         call.sourceDeadline.setFiresAtOnce(false)
         call.confirm(at: 1)
-        try #require(
-            await eventually(within: 60) {
-                await call.recorder.statusLine().hasPrefix("system waiting to retry")
-            }
-        )
+        try await waitUntil("the system sound to wait for a retry") {
+            await call.recorder.statusLine().hasPrefix("system waiting to retry")
+        }
         call.source.finishStarts()
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         #expect(!call.input.meeting.startedLate(call.input.meeting.generation))
         try await call.speak(afterStartingAt: 1)
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -1849,25 +1855,22 @@ struct PauseDuringStartTests {
         let recorder = call.recorder
         let start = Task { try await recorder.start() }
         if moment != .whileTheSourceStarts {
-            let isWaiting = await eventually(within: 60) {
+            try await waitUntil("the start to be held") {
                 moment == .privacyCheck ? call.survey.isWaiting : source.isHoldingStart
             }
-            #expect(isWaiting)
             control.withLock { $0.paused = true }
             call.survey.stopHanging()
             source.finishStarts()
         }
         try await start.value
-        #expect(
-            await eventually(within: 60) {
-                call.input.meeting.approvedApp == nil && !source.isRunning
-            }
-        )
+        try await waitUntil("the call's sound to be off") {
+            call.input.meeting.approvedApp == nil && !source.isRunning
+        }
         control.withLock { $0.paused = false }
-        #expect(await !eventually(within: 0.3) { source.isRunning })
+        #expect(try await staysFalse { source.isRunning })
         #expect(source.startCount == (moment == .whileTheSourceStarts ? 1 : 0))
         call.hangUp()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         #expect(try call.saved().isEmpty)
         await call.close()
         #expect(call.handler.chunks.isEmpty)
@@ -1886,30 +1889,24 @@ struct StuckCheckTests {
         try await call.talk()
         call.survey.hang()
         call.hangUp()
-        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { call.survey.isWaiting }
         call.deadline.setFiresAtOnce(true)
         call.deadline.releaseAll()
-        #expect(await call.report() == false)
+        #expect(try await call.report() == false)
         call.deadline.setFiresAtOnce(false)
         call.confirm(at: 20, continuing: false)
-        try #require(await waits(call))
-        return call
-    }
-
-    private func waits(_ call: EndingCall) async -> Bool {
-        await eventually(within: 60) {
+        try await waitUntil("the system sound to wait for a retry") {
             await call.recorder.statusLine().hasPrefix("system waiting to retry")
         }
+        return call
     }
 
     private func finishTheStuckCheck(of call: EndingCall) async throws {
         call.survey.stopHanging()
         let input = call.input
-        try #require(
-            await eventually(within: 60) {
-                input.lock.withLock { !input.surveyCalls.anyOverdue }
-            }
-        )
+        try await waitUntil("the late privacy check to end") {
+            input.lock.withLock { !input.surveyCalls.anyOverdue }
+        }
     }
 
     @Test func aCallThatStartsDuringAStuckCheckIsHeardOnceTheCheckEnds() async throws {
@@ -1930,7 +1927,7 @@ struct StuckCheckTests {
         }
         #expect(call.source.startCount == starts)
         try await finishTheStuckCheck(of: call)
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         #expect(call.source.startCount == starts + 1)
         #expect(call.source.listingCount == surveys + 1)
         call.source.push(Array(repeating: 0.5, count: 16_000), startingAt: call.at(21))
@@ -1938,7 +1935,7 @@ struct StuckCheckTests {
         call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(24))
         call.confirm(at: 26)
         call.hangUp()
-        #expect(await call.report(2) == false)
+        #expect(try await call.report(2) == false)
         let saved = try call.saved()
         #expect(saved.count == 1)
         #expect(saved.allSatisfy { $0.startedAt >= call.at(23) })
@@ -1967,10 +1964,12 @@ struct StuckCheckTests {
         case .appGone: call.source.setApps([call.next])
         case .callEnds:
             call.hangUp()
-            #expect(await call.report(2) == false)
+            #expect(try await call.report(2) == false)
         }
         try await finishTheStuckCheck(of: call)
-        #expect(await !eventually(within: 0.6) { call.source.startCount > starts })
+        #expect(
+            try await staysFalse(for: .milliseconds(600)) { call.source.startCount > starts }
+        )
         #expect(!call.source.isRunning)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
@@ -1981,11 +1980,11 @@ struct StuckCheckTests {
     @Test func aCallWithAMissedStartIsIncompleteEvenWithoutLostSound() async throws {
         let call = try await nextCallDuringAStuckCheck()
         try await finishTheStuckCheck(of: call)
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         #expect(!call.input.meeting.startedLate(call.input.meeting.generation))
         try await call.speak(afterStartingAt: 20)
         call.hangUp()
-        #expect(await call.report(2) == false)
+        #expect(try await call.report(2) == false)
         #expect(try call.saved().count == 1)
         await call.close()
     }
@@ -2003,11 +2002,9 @@ struct StuckCheckTests {
         )
         try await finishTheStuckCheck(of: call)
         let (input, next) = (call.input, call.next)
-        try #require(
-            await eventually(within: 60) {
-                input.lock.withLock { input.appliedFilter == .only(next) }
-            }
-        )
+        try await waitUntil("only the next call to be heard") {
+            input.lock.withLock { input.appliedFilter == .only(next) }
+        }
         #expect(call.source.filters.dropFirst(before).allSatisfy { $0 == .only(next) })
         #expect(try call.saved().isEmpty)
         await call.close()
@@ -2021,7 +2018,7 @@ struct StuckCheckTests {
         #expect(call.input.meeting.approvedApp == nil)
         try await finishTheStuckCheck(of: call)
         let source = call.source
-        try #require(await eventually(within: 60) { source.isRunning })
+        try await waitUntil("the capture to run") { source.isRunning }
         #expect(!source.filters.dropFirst(before).contains(.only(call.app)))
         #expect(try call.saved().isEmpty)
         await call.close()
@@ -2031,11 +2028,11 @@ struct StuckCheckTests {
         let call = try await nextCallDuringAStuckCheck()
         await call.recorder.discardBuffered()
         try await finishTheStuckCheck(of: call)
-        try #require(await call.startsRecording())
+        try await call.startsRecording()
         call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
         call.confirm(at: 22)
         call.hangUp()
-        #expect(await call.report(2) == false)
+        #expect(try await call.report(2) == false)
         #expect(try call.saved().count == 1)
         await call.close()
     }

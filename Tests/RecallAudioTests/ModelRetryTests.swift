@@ -1,6 +1,7 @@
 import enum FluidAudio.DownloadError
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -8,7 +9,6 @@ import os
 @testable import RecallAudio
 
 private let start = Date(timeIntervalSince1970: 9_000)
-private let longWait: Double = 300
 
 private actor OfflineEngine: TranscriptionEngine {
     nonisolated let tier = HardwareTier.light
@@ -75,7 +75,7 @@ func speechHeardBeforeTheModelLoadsIsTranscribedWithoutMoreSpeech(
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == [segment.id])
 
     await engine.goOnline()
-    #expect(await eventually(within: longWait) { await pipeline.counts().caughtUp == 1 })
+    try await waitUntil("one clip to be caught up") { await pipeline.counts().caughtUp == 1 }
     #expect(try database.transcripts.pendingAudioSegments().isEmpty)
     #expect(try database.transcripts.search("purple").count == 1)
     #expect(await pipeline.statusLine() == "1 chunks transcribed")
@@ -91,7 +91,7 @@ func aModelThatStaysUnavailableIsTriedAgainMoreThanOnce() async throws {
     pipeline.retryModel(whileRecording: true)
     try await hear(pipeline, segment)
 
-    #expect(await eventually(within: longWait) { await engine.calls >= 6 })
+    try await waitUntil("six transcriptions") { await engine.calls >= 6 }
     #expect(await pipeline.counts().failed == 1)
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == [segment.id])
     #expect(try database.transcripts.count() == 0)
@@ -107,11 +107,11 @@ func aRetryLeavesOutSpeechThatWasDeleted() async throws {
     pipeline.retryModel(whileRecording: true)
 
     try await hear(pipeline, deleted)
-    #expect(await eventually(within: longWait) { await engine.calls >= 2 })
+    try await waitUntil("two transcriptions") { await engine.calls >= 2 }
     _ = try database.deleteRecords(from: start, to: deleted.endedAt)
     await engine.goOnline()
 
-    #expect(await eventually(within: longWait) { await pipeline.counts().caughtUp == 1 })
+    try await waitUntil("one clip to be caught up") { await pipeline.counts().caughtUp == 1 }
     await pipeline.waitUntilIdle()
     let saved = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
     #expect(saved.map(\.audioSegmentID) == [kept.id])
@@ -156,7 +156,7 @@ func speechThatLoadsTheModelBringsBackWaitingClipsFromEitherStream(
     let second = try insertAudioSegment(database, stream: .mic, startedAt: start + 60)
     try await hear(pipeline, second)
 
-    #expect(await eventually(within: longWait) { await pipeline.counts().caughtUp == 1 })
+    try await waitUntil("one clip to be caught up") { await pipeline.counts().caughtUp == 1 }
     #expect(try database.transcripts.pendingAudioSegments().isEmpty)
 }
 
@@ -238,18 +238,16 @@ private func recorder(
     )
 }
 
-private func expectNoMoreCalls(_ engine: OfflineEngine) async {
+private func expectNoMoreCalls(_ engine: OfflineEngine) async throws {
     let ended = await engine.calls
-    #expect(
-        await eventually(within: longWait) {
-            let before = await engine.calls
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .seconds(1))
-                guard await engine.calls == before else { return false }
-            }
-            return true
+    try await waitUntil("three quiet seconds") {
+        let before = await engine.calls
+        for _ in 0..<3 {
+            try await Task.sleep(for: .seconds(1))
+            guard await engine.calls == before else { return false }
         }
-    )
+        return true
+    }
     #expect(await engine.calls <= ended + 5)
 }
 
@@ -262,14 +260,14 @@ private func retriesEndWithRecordingAndReturnWithIt(_ ending: Ending) async thro
     let recorder = recorder(context, pipeline, mic)
     try await recorder.start()
     mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
-    #expect(await eventually(within: longWait) { await engine.calls >= 8 })
+    try await waitUntil("eight transcriptions") { await engine.calls >= 8 }
 
     await ending.end(recorder)
-    await expectNoMoreCalls(engine)
+    try await expectNoMoreCalls(engine)
 
     let stopped = await engine.calls
     try await ending.resume(recorder)
-    #expect(await eventually(within: longWait) { await engine.calls > stopped })
+    try await waitUntil("a transcription after the stop") { await engine.calls > stopped }
     await recorder.stop()
 }
 
@@ -286,23 +284,21 @@ func aClipSavedAfterTheScreenLocksDoesNotStartRetries() async throws {
     }
     try await recorder.start()
     mic.push(TestAudio.syllables(seconds: 5), startingAt: Date() - 5)
-    #expect(await eventually(within: longWait) { await recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await recorder.isHoldingAudio() }
     mic.interrupt()
-    #expect(await eventually(within: longWait) { mic.isHoldingStop })
+    try await waitUntil("the microphone's stop to be held") { mic.isHoldingStop }
     #expect(clips() == 0)
     let locking = Task { await Ending.away.end(recorder) }
-    #expect(
-        await eventually(within: longWait) {
-            let line = await recorder.statusLine()
-            return line.contains("still closing") || line.contains("not answering")
-        }
-    )
+    try await waitUntil("the microphone to be closing") {
+        let line = await recorder.statusLine()
+        return line.contains("still closing") || line.contains("not answering")
+    }
 
     mic.releaseStop()
     await locking.value
-    #expect(await eventually(within: longWait) { clips() == 1 })
-    #expect(await eventually(within: longWait) { await engine.calls >= 1 })
-    await expectNoMoreCalls(engine)
+    try await waitUntil("one saved clip") { clips() == 1 }
+    try await waitUntil("a first transcription") { await engine.calls >= 1 }
+    try await expectNoMoreCalls(engine)
     await recorder.stop()
 }
 
@@ -315,11 +311,11 @@ func lockingEndsRetriesBeforeTheMicrophoneHasStopped() async throws {
     let recorder = recorder(context, pipeline, mic)
     try await recorder.start()
     mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
-    #expect(await eventually(within: longWait) { await engine.calls >= 8 })
+    try await waitUntil("eight transcriptions") { await engine.calls >= 8 }
 
     let locking = Task { await Ending.away.end(recorder) }
-    #expect(await eventually(within: longWait) { mic.isHoldingStop })
-    await expectNoMoreCalls(engine)
+    try await waitUntil("the microphone's stop to be held") { mic.isHoldingStop }
+    try await expectNoMoreCalls(engine)
 
     mic.releaseStop()
     await locking.value
@@ -337,22 +333,24 @@ func aQuickResumeStartsRetriesAgain(pauseArrivesLate: Bool) async throws {
     await recorder.apply(recording, order: 1)
     try await recorder.start()
     mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
-    #expect(await eventually(within: longWait) { await engine.calls >= 8 })
+    try await waitUntil("eight transcriptions") { await engine.calls >= 8 }
 
     if pauseArrivesLate { await recorder.apply(recording, order: 3) }
     let pausing = Task { await recorder.apply(RecordingState(paused: true), order: 2) }
-    #expect(await eventually(within: longWait) { mic.isHoldingStop })
-    await expectNoMoreCalls(engine)
+    try await waitUntil("the microphone's stop to be held") { mic.isHoldingStop }
+    try await expectNoMoreCalls(engine)
     let paused = await engine.calls
     let resuming = Task { await recorder.apply(recording, order: 4) }
-    #expect(await eventually(within: longWait) { await engine.calls > paused })
+    try await waitUntil("a transcription after the pause") { await engine.calls > paused }
     mic.releaseStop()
     await pausing.value
     await resuming.value
 
     let resumed = await engine.calls
-    #expect(await eventually(within: longWait) { await engine.calls > resumed + 2 })
-    #expect(await eventually(within: longWait) { mic.isRunning })
+    try await waitUntil("three transcriptions after the resume") {
+        await engine.calls > resumed + 2
+    }
+    try await waitUntil("the microphone to run") { mic.isRunning }
     await recorder.stop()
 }
 
@@ -369,7 +367,7 @@ func aModelThatLoadsAfterRecordingEndsWaitsForItToResume() async throws {
     #expect(tries.withLock { $0 } == 0)
 
     retry.setRecording(true)
-    #expect(await eventually(within: longWait) { tries.withLock { $0 } == 1 })
+    try await waitUntil("the first try") { tries.withLock { $0 } == 1 }
 }
 
 @Test func theSpeechEngineTellsNetworkFailuresApart() {

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -9,19 +10,19 @@ import os
 struct MeetingAudioInputTests {
     private let app = ListedApp(processID: 10, bundleID: "com.example.meeting")
     private let other = ListedApp(processID: 20, bundleID: "com.example.player")
-    private let patient = SurveyDeadline(timeout: .seconds(60))
 
     @Test func positivelyIncludesOnlyApprovedIdentity() async throws {
-        let clock = TestClock(Date())
         let source = FakeSystemAudioSource(apps: [app, other])
+        let clock = TestClock(Date())
         let input = SystemAudioInput(
             silencedApps: { AudioSilence(bundleIDs: []) },
             source: source,
             runningApps: { source.listed },
             now: { clock.instant },
             refreshInterval: nil,
-            deadline: patient,
-            sourceDeadline: patient
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour
         )
         input.meeting.useManual(false)
         input.meeting.renew(app)
@@ -35,18 +36,19 @@ struct MeetingAudioInputTests {
     }
 
     @Test func missingOrExcludedAppNeverFallsBackToAllApps() async throws {
-        let clock = TestClock(Date())
         for excluded in [false, true] {
             let source = FakeSystemAudioSource(apps: excluded ? [app, other] : [other])
             let bundleID = app.bundleID
+            let clock = TestClock(Date())
             let input = SystemAudioInput(
                 silencedApps: { AudioSilence(bundleIDs: excluded ? [bundleID] : []) },
                 source: source,
                 runningApps: { source.listed },
                 now: { clock.instant },
                 refreshInterval: nil,
-                deadline: patient,
-                sourceDeadline: patient
+                deadline: .anHour,
+                sourceDeadline: .anHour,
+                filterDeadline: .anHour
             )
             input.meeting.useManual(false)
             input.meeting.renew(app)
@@ -76,16 +78,17 @@ struct MeetingAudioInputTests {
     }
 
     @Test func interruptionRevokesBeforeRetry() async throws {
-        let clock = TestClock(Date())
         let source = FakeSystemAudioSource(apps: [app])
+        let clock = TestClock(Date())
         let input = SystemAudioInput(
             silencedApps: { AudioSilence(bundleIDs: []) },
             source: source,
             runningApps: { source.listed },
             now: { clock.instant },
             refreshInterval: nil,
-            deadline: patient,
-            sourceDeadline: patient
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour
         )
         input.meeting.useManual(false)
         input.meeting.renew(app)
@@ -105,19 +108,15 @@ extension MeetingAudioInputTests {
         try await rig.recorder.start()
         rig.recorder.updateMeetingAudio(bundleID: app.bundleID, pid: app.processID)
         await rig.recorder.apply(RecordingState())
-        try #require(
-            await eventually {
-                await rig.recorder.statusLine().contains("system recording")
-            }
-        )
+        try await waitUntil("the system sound to record") {
+            await rig.recorder.statusLine().contains("system recording")
+        }
         #expect(rig.source.filters.last == .only(app))
         let automaticStarts = rig.source.startCount
         await rig.recorder.apply(RecordingState(callMode: true))
-        #expect(
-            await eventually {
-                rig.source.isRunning && rig.source.startCount == automaticStarts + 1
-            }
-        )
+        try await waitUntil("the restart for all sound") {
+            rig.source.isRunning && rig.source.startCount == automaticStarts + 1
+        }
         #expect(rig.source.filters.last == .leavingOut([]))
         rig.recorder.endMeetingAudio()
         await rig.recorder.apply(RecordingState(callMode: true))
@@ -134,7 +133,10 @@ extension MeetingAudioInputTests {
             source: source,
             runningApps: { source.listed },
             now: { clock.instant },
-            refreshInterval: nil
+            refreshInterval: nil,
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour
         )
         input.meeting.useManual(false)
         input.meeting.renew(app)
@@ -217,13 +219,14 @@ extension MeetingAudioInputTests {
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
-            deadline: patient,
-            sourceDeadline: patient
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour
         )
         input.meeting.useManual(false)
         input.meeting.renew(app)
         let start = Task { try await input.start(onSamples: { _ in }, onStop: { _ in }) }
-        #expect(await eventually { source.base.listingCount == 1 })
+        try await waitUntil("the first window listing") { source.base.listingCount == 1 }
         if denied {
             source.base.setPermission(.missing("Screen Recording"))
         } else {
@@ -243,16 +246,17 @@ extension MeetingAudioInputTests {
     }
 
     @Test func revocationRemainsClosedWhileStartAndStopAreBlocked() async throws {
-        let clock = TestClock(Date())
         let source = BlockedMeetingSource(app: app)
+        let clock = TestClock(Date())
         let input = SystemAudioInput(
             silencedApps: { AudioSilence(bundleIDs: []) },
             source: source,
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
-            deadline: patient,
-            sourceDeadline: patient
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour
         )
         input.meeting.useManual(false)
         input.meeting.renew(app)
@@ -266,12 +270,12 @@ extension MeetingAudioInputTests {
                 Issue.record("Revoked start succeeded")
             } catch is CancellationError {}
         }
-        #expect(await eventually { source.hasStarted })
+        try await waitUntil("the capture to start") { source.hasStarted }
         input.meeting.end()
         #expect(!input.allowsBufferedAudio(generation: generation))
         source.startTimer.setFiresAtOnce(true)
         source.startTimer.releaseAll()
-        #expect(await eventually { source.hasStopped })
+        try await waitUntil("the capture to stop") { source.hasStopped }
         #expect(!input.allowsBufferedAudio(generation: generation))
         source.stopTimer.setFiresAtOnce(true)
         source.stopTimer.releaseAll()
@@ -297,7 +301,9 @@ extension MeetingAudioInputTests {
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
-            sourceDeadline: SurveyDeadline(sleep: { _ in await deadline.wait() })
+            deadline: .anHour,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await deadline.wait() }),
+            filterDeadline: .anHour
         )
         let mic = FakeAudioInput()
         let recorder = AudioRecorder(
@@ -313,8 +319,8 @@ extension MeetingAudioInputTests {
         #expect(source.base.isRunning)
         let generation = input.bufferedGeneration
         let pause = Task { await recorder.apply(RecordingState(paused: true)) }
-        #expect(await eventually(within: 30) { source.hasStopped })
-        #expect(await eventually(within: 30) { !mic.isRunning })
+        try await waitUntil("the capture to stop") { source.hasStopped }
+        try await waitUntil("the microphone to stop") { !mic.isRunning }
         #expect(source.base.isRunning)
         #expect(!input.allowsBufferedAudio(generation: generation))
         source.stopTimer.setFiresAtOnce(true)
@@ -353,7 +359,9 @@ extension MeetingAudioInputTests {
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
-            sourceDeadline: SurveyDeadline(sleep: { _ in await deadline.wait() })
+            deadline: .anHour,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await deadline.wait() }),
+            filterDeadline: .anHour
         )
         let mic = FakeAudioInput()
         let handler = CollectingHandler()
@@ -374,9 +382,9 @@ extension MeetingAudioInputTests {
         source.base.push(tail, startingAt: clock.now)
         clock.set(clock.wall(at: 3))
         await input.refreshFilter()
-        try #require(await eventually(within: 30) { await recorder.isHoldingAudio() })
+        try await waitUntil("the recorder to hold sound") { await recorder.isHoldingAudio() }
         source.base.interrupt()
-        try #require(await eventually(within: 30) { source.hasStopped })
+        try await waitUntil("the capture to stop") { source.hasStopped }
         let applied = OSAllocatedUnfairLock(initialState: false)
         let generation = input.bufferedGeneration
         let isPauseDone = OSAllocatedUnfairLock(initialState: false)
@@ -399,12 +407,10 @@ extension MeetingAudioInputTests {
                     await recorder.apply(RecordingState(paused: true))
                     isPauseDone.withLock { $0 = true }
                 }
-                #expect(
-                    await eventually(within: 30) {
-                        guard !mic.isRunning, input.meeting.approvedApp == nil else { return false }
-                        return await !recorder.isHoldingAudio()
-                    }
-                )
+                await waitUntilOrRecord("both streams to let go of their sound") {
+                    guard !mic.isRunning, input.meeting.approvedApp == nil else { return false }
+                    return await !recorder.isHoldingAudio()
+                }
                 #expect(!input.allowsBufferedAudio(generation: generation))
                 #expect(!isPauseDone.withLock { $0 })
             }
@@ -418,15 +424,13 @@ extension MeetingAudioInputTests {
             if !pause && !restart { await recorder.stop() }
             await pausing?.value
         }
-        #expect(await eventually(within: 60) { applied.withLock { $0 } })
+        try await waitUntil("the new state to be applied") { applied.withLock { $0 } }
         if !pause && !restart {
-            #expect(await eventually(within: 30) { !mic.isRunning })
+            try await waitUntil("the microphone to stop") { !mic.isRunning }
         }
-        #expect(
-            await eventually(within: 30) {
-                await recorder.statusLine().contains("system still closing")
-            }
-        )
+        try await waitUntil("the system sound to be closing") {
+            await recorder.statusLine().contains("system still closing")
+        }
         #expect(!source.base.isRunning)
         #expect(handler.chunks.isEmpty)
         source.stopTimer.setFiresAtOnce(true)
@@ -434,11 +438,9 @@ extension MeetingAudioInputTests {
         await changes.value
         #expect(isPauseDone.withLock { $0 } == pause)
         if restart {
-            #expect(
-                await eventually {
-                    await recorder.statusLine().contains("system recording")
-                }
-            )
+            try await waitUntil("the system sound to record") {
+                await recorder.statusLine().contains("system recording")
+            }
             #expect(source.base.isRunning)
         }
         if restart || pause { await recorder.stop() }
@@ -470,15 +472,13 @@ extension MeetingAudioInputTests {
         await rig.survey(at: 2)
         rig.input.meeting.renew(app)
         await rig.recorder.apply(RecordingState())
-        try #require(
-            await eventually {
-                guard rig.source.filters.last == .only(app) else { return false }
-                return await rig.recorder.statusLine().contains("system recording")
-            }
-        )
+        try await waitUntil("only the call's sound to record") {
+            guard rig.source.filters.last == .only(app) else { return false }
+            return await rig.recorder.statusLine().contains("system recording")
+        }
         rig.source.play([app.processID: 0.3], seconds: 2, from: rig.at(2))
         await rig.survey(at: 4)
-        #expect(await eventually { await rig.recorder.isHoldingAudio() })
+        try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
         rig.recorder.endMeetingAudio()
         let chunks = await rig.finish()
         #expect(chunks.count == 1)
@@ -528,7 +528,7 @@ extension MeetingAudioInputTests {
             }
             await rig.survey(at: Double(second + 2))
         }
-        #expect(await eventually { !rig.handler.chunks.isEmpty })
+        try await waitUntil("a clip to reach the handler") { !rig.handler.chunks.isEmpty }
         let chunks = await rig.finish()
         #expect(chunks.flatMap(\.samples).count == 30 * Int(TestAudio.rate))
     }
@@ -569,7 +569,10 @@ extension MeetingAudioInputTests {
             source: source,
             runningApps: { source.listed },
             now: { clock.instant },
-            refreshInterval: nil
+            refreshInterval: nil,
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour
         )
         let recorder = AudioRecorder(
             context: try makeTestContext(),
@@ -590,11 +593,9 @@ extension MeetingAudioInputTests {
         }
         retries.setFiresAtOnce(true)
         retries.releaseAll()
-        #expect(
-            await eventually {
-                await recorder.statusLine() == "system off, 0 clips saved"
-            }
-        )
+        try await waitUntil("the system sound to be off") {
+            await recorder.statusLine() == "system off, 0 clips saved"
+        }
         #expect(source.listingCount == 1)
         #expect(!source.isRunning)
         await recorder.stop()
@@ -619,11 +620,9 @@ extension MeetingAudioInputTests {
         } else {
             await rig.input.refreshFilter()
         }
-        #expect(
-            await eventually {
-                await rig.recorder.statusLine() == "system off, 0 clips saved"
-            }
-        )
+        try await waitUntil("the system sound to be off") {
+            await rig.recorder.statusLine() == "system off, 0 clips saved"
+        }
         #expect(!rig.source.isRunning)
         await rig.input.refreshFilter()
         #expect(rig.source.listingCount == 1)

@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -58,7 +59,7 @@ extension RetryTiming {
 
     rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
 
-    #expect(await eventually { rig.handler.chunks.count == 1 })
+    try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
     let chunk = try #require(rig.handler.chunks.first)
     let segment = try #require(rig.segments.first)
     #expect(chunk.audioSegmentID == segment.id)
@@ -87,7 +88,7 @@ extension RetryTiming {
     try await rig.recorder.start()
 
     rig.mic.push(TestAudio.syllables(seconds: 65), startingAt: Date())
-    #expect(await eventually { rig.segments.count == 2 })
+    try await waitUntil("two saved clips") { rig.segments.count == 2 }
     #expect(!FileManager.default.fileExists(atPath: rig.workFolder.path))
     await rig.recorder.stop()
 
@@ -152,7 +153,7 @@ extension RetryTiming {
     await rig.recorder.apply(RecordingState(callMode: false))
     #expect(!rig.system.isRunning)
     #expect(rig.mic.isRunning)
-    #expect(await eventually { rig.segments.map(\.stream) == [.system] })
+    try await waitUntil("one saved system clip") { rig.segments.map(\.stream) == [.system] }
     await rig.recorder.stop()
 }
 
@@ -162,7 +163,7 @@ extension RetryTiming {
     await rig.recorder.apply(RecordingState(callMode: true))
     rig.mic.push(TestAudio.syllables(seconds: 10), startingAt: Date())
     rig.system.push(TestAudio.syllables(seconds: 10), startingAt: Date())
-    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
 
     await rig.recorder.apply(RecordingState(paused: true, callMode: true))
 
@@ -179,7 +180,7 @@ extension RetryTiming {
     let rig = try Rig()
     try await rig.recorder.start()
     rig.mic.push(TestAudio.syllables(seconds: 12), startingAt: Date() - 12)
-    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
 
     await rig.recorder.discardBuffered()
 
@@ -208,8 +209,10 @@ extension RetryTiming {
     try await recorder.start()
 
     mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
-    #expect(await eventually { handler.chunks.count == 1 })
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 2 clips saved" })
+    try await waitUntil("one clip in the handler") { handler.chunks.count == 1 }
+    try await waitUntil("the microphone to record with two saved clips") {
+        await recorder.statusLine() == "mic recording, 2 clips saved"
+    }
 
     await recorder.discardBuffered()
     handler.release()
@@ -262,7 +265,7 @@ extension RetryTiming {
     let rig = try Rig()
     try await rig.recorder.start()
     rig.mic.push(TestAudio.syllables(seconds: 4), startingAt: Date())
-    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
 
     await rig.recorder.stop()
 
@@ -276,10 +279,10 @@ extension RetryTiming {
     #expect(rig.system.isRunning)
 
     await rig.recorder.apply(RecordingState(callMode: false))
-    #expect(await eventually { rig.handler.events == ["finish"] })
+    try await waitUntil("one finished stretch") { rig.handler.events == ["finish"] }
 
     await rig.recorder.apply(RecordingState(paused: true))
-    #expect(await eventually { rig.handler.events == ["finish", "finish"] })
+    try await waitUntil("two finished stretches") { rig.handler.events == ["finish", "finish"] }
     await rig.recorder.stop()
     #expect(rig.handler.events == ["finish", "finish"])
 }
@@ -319,13 +322,13 @@ private func state(microphone: Bool, paused: Bool = false, callMode: Bool = fals
     try await rig.recorder.start()
     let began = Date()
     rig.mic.push(TestAudio.syllables(seconds: 5), startingAt: began)
-    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
 
     await rig.recorder.apply(state(microphone: false))
     #expect(!rig.mic.isRunning)
     rig.mic.push(TestAudio.syllables(seconds: 20), startingAt: began.addingTimeInterval(5))
 
-    #expect(await eventually { rig.segments.count == 1 })
+    try await waitUntil("one saved clip") { rig.segments.count == 1 }
     #expect(await !rig.recorder.isHoldingAudio())
     await rig.recorder.stop()
     let saved = try #require(rig.segments.first)
@@ -351,7 +354,7 @@ private func state(microphone: Bool, paused: Bool = false, callMode: Bool = fals
     let rig = try Rig()
     try await rig.recorder.start()
     rig.mic.push(TestAudio.syllables(seconds: 5), startingAt: Date())
-    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
     await rig.recorder.apply(state(microphone: false, paused: true))
     await rig.recorder.stop()
     #expect(rig.segments.isEmpty)
@@ -365,7 +368,7 @@ private func state(microphone: Bool, paused: Bool = false, callMode: Bool = fals
     try await rig.recorder.start()
     let began = Date()
     rig.mic.push(TestAudio.syllables(seconds: 5), startingAt: began)
-    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
 
     isOff.withLock { $0 = true }
     #expect(rig.mic.isRunning)

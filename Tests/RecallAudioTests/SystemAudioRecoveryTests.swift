@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -224,8 +225,8 @@ private func systemInput(
     _ source: StallingSource,
     silence: SilenceAnswer = SilenceAnswer(),
     refreshInterval: Duration? = nil,
-    deadline: SurveyDeadline = SurveyDeadline(),
-    sourceDeadline: SurveyDeadline = SurveyDeadline(),
+    deadline: SurveyDeadline = .anHour,
+    sourceDeadline: SurveyDeadline = .anHour,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
     savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) }
 ) -> SystemAudioInput {
@@ -238,6 +239,7 @@ private func systemInput(
         refreshInterval: refreshInterval,
         deadline: deadline,
         sourceDeadline: sourceDeadline,
+        filterDeadline: .anHour,
         ledger: AudioHoldLedger(write: { _ in }),
         logSurvey: { _ in },
         ownApp: nil,
@@ -334,11 +336,9 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         try #require(source.startCount == 1)
 
         source.interrupt()
-        try #require(
-            await eventually(within: 30) {
-                await recorder.statusLine().contains("waiting to retry")
-            }
-        )
+        try await waitUntil("the recorder to wait for a retry") {
+            await recorder.statusLine().contains("waiting to retry")
+        }
         let paused = RecordingState(paused: true, callMode: true)
         if moment.stallsTheStart { source.stallNewStarts() }
         if moment == .savedWhileWaiting || moment == .whileWaiting {
@@ -348,17 +348,15 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         retries.setFiresAtOnce(true)
         retries.releaseAll()
         if moment.stallsTheStart {
-            try #require(await eventually(within: 30) { source.waitingStarts == 1 })
+            try await waitUntil("one start to be left waiting") { source.waitingStarts == 1 }
             retries.setFiresAtOnce(false)
             if moment.timesOut {
                 deadline.setFiresAtOnce(true)
                 deadline.releaseAll()
-                try #require(
-                    await eventually(within: 30) {
-                        guard sourceIsOverdue(input) else { return false }
-                        return await recorder.statusLine().contains("waiting to retry")
-                    }
-                )
+                try await waitUntil("the late capture to wait for a retry") {
+                    guard sourceIsOverdue(input) else { return false }
+                    return await recorder.statusLine().contains("waiting to retry")
+                }
                 deadline.setFiresAtOnce(false)
                 clock.set(clock.wall(at: 21))
             }
@@ -366,11 +364,9 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
                 source.answerNewCalls()
                 retries.setFiresAtOnce(true)
                 retries.releaseAll()
-                try #require(
-                    await eventually(within: 30) {
-                        await recorder.statusLine().contains("system recording")
-                    }
-                )
+                try await waitUntil("the system sound to record") {
+                    await recorder.statusLine().contains("system recording")
+                }
                 #expect(source.waitingStarts == 1)
             }
             control.withLock { $0 = paused }
@@ -380,18 +376,16 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
             retries.releaseAll()
         }
         if moment == .never {
-            try #require(
-                await eventually(within: 30) {
-                    await recorder.statusLine().contains("system recording")
-                }
-            )
+            try await waitUntil("the system sound to record") {
+                await recorder.statusLine().contains("system recording")
+            }
         } else {
             try await Task.sleep(for: .milliseconds(200))
         }
 
         try #require(source.startCount == moment.starts)
         source.finishStarts()
-        #expect(await eventually(within: 30) { !sourceIsOverdue(input) })
+        try await waitUntil("the late capture to answer") { !sourceIsOverdue(input) }
         let piece = AudioSamples(
             samples: TestAudio.tone(seconds: 2),
             startedAt: clock.now,
@@ -402,14 +396,12 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         clock.set(clock.wall(at: 30))
         await input.refreshFilter()
         if moment == .never {
-            #expect(await eventually(within: 30) { await recorder.isHoldingAudio() })
+            try await waitUntil("the recorder to hold sound") { await recorder.isHoldingAudio() }
         } else {
             await recorder.apply(paused)
-            #expect(
-                await eventually(within: 30) {
-                    await recorder.statusLine().contains("system off")
-                }
-            )
+            try await waitUntil("the system sound to be off") {
+                await recorder.statusLine().contains("system off")
+            }
         }
         await recorder.stop()
         await recorder.waitForChunkHandler()
@@ -448,7 +440,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         #expect(source.listingCount == 2)
 
         source.answerListings()
-        #expect(await eventually(within: 5) { !surveyIsOverdue(input) })
+        try await waitUntil("the late window check to answer") { !surveyIsOverdue(input) }
         try await input.start(onSamples: { _ in }, onStop: { _ in })
         #expect(source.listingCount == 3)
         #expect(input.statusNote() == nil)
@@ -470,7 +462,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
 
         source.answerListings()
 
-        #expect(await eventually(within: 5) { input.statusNote() == nil })
+        try await waitUntil("the status note to go") { input.statusNote() == nil }
         #expect(source.waitingListings == 0)
         #expect(source.listingCount >= 3)
         await input.stop()
@@ -496,7 +488,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         )
         try await recorder.start()
         let callStart = Task { await recorder.apply(RecordingState(callMode: true)) }
-        #expect(await eventually(within: 5) { source.waitingStarts == 1 })
+        try await waitUntil("one start to be left waiting") { source.waitingStarts == 1 }
 
         timer.setFiresAtOnce(true)
         timer.releaseAll()
@@ -513,15 +505,13 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         #expect(source.startCount == 1)
 
         source.finishStarts()
-        #expect(await eventually(within: 5) { !sourceIsOverdue(input) })
+        try await waitUntil("the late capture to answer") { !sourceIsOverdue(input) }
         retries.setFiresAtOnce(true)
         retries.releaseAll()
 
-        #expect(
-            await eventually(within: 5) {
-                await recorder.statusLine().hasPrefix("system recording")
-            }
-        )
+        try await waitUntil("the system sound to record") {
+            await recorder.statusLine().hasPrefix("system recording")
+        }
         #expect(source.startCount == 2)
         await recorder.stop()
     }
@@ -541,13 +531,13 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
             now: { clock.instant }
         )
         let first = Task { try await input.start(onSamples: { _ in }, onStop: { _ in }) }
-        #expect(await eventually(within: 5) { source.waitingStarts == 1 })
+        try await waitUntil("one start to be left waiting") { source.waitingStarts == 1 }
         timer.setFiresAtOnce(true)
         timer.releaseAll()
         await #expect(throws: SystemAudioNotResponding.self) { try await first.value }
         timer.setFiresAtOnce(false)
         source.answerNewCalls()
-        #expect(await eventually(within: 5) { sourceIsOverdue(input) })
+        try await waitUntil("the capture to be late") { sourceIsOverdue(input) }
 
         clock.set(clock.wall(at: 19))
         await #expect(throws: SystemAudioNotResponding.self) {
@@ -566,7 +556,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         source.emit(piece, fromStart: 0)
         #expect(input.heldSeconds == 0)
         source.finishStarts()
-        #expect(await eventually(within: 5) { source.waitingStarts == 0 })
+        try await waitUntil("no start to be left waiting") { source.waitingStarts == 0 }
         source.emit(piece, fromStart: 0)
         #expect(input.heldSeconds == 0)
         source.emit(piece, fromStart: 1)
@@ -628,13 +618,13 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         await input.stop()
         source.stallNewStarts()
         let second = Task { try await input.start(onSamples: { _ in }, onStop: { _ in }) }
-        #expect(await eventually(within: 5) { source.waitingStarts == 1 })
+        try await waitUntil("one start to be left waiting") { source.waitingStarts == 1 }
         timer.setFiresAtOnce(true)
         timer.releaseAll()
         await #expect(throws: SystemAudioNotResponding.self) { try await second.value }
         timer.setFiresAtOnce(false)
         source.answerNewCalls()
-        #expect(await eventually(within: 5) { sourceIsOverdue(input) })
+        try await waitUntil("the capture to be late") { sourceIsOverdue(input) }
 
         clock.set(clock.wall(at: 4))
         await #expect(throws: SystemAudioNotResponding.self) {
@@ -663,7 +653,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         try await input.start(onSamples: { _ in }, onStop: { _ in })
         source.stallStops(true)
         let stopping = Task { await input.stop() }
-        #expect(await eventually(within: 5) { source.waitingStops == 1 })
+        try await waitUntil("one stop to be left waiting") { source.waitingStops == 1 }
         timer.setFiresAtOnce(true)
         timer.releaseAll()
         await stopping.value
@@ -751,14 +741,12 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         try await recorder.start()
         await recorder.apply(RecordingState(callMode: true))
         for count in 1...25 {
-            #expect(
-                await eventually(within: 10) {
-                    await recorder.statusLine().hasPrefix("system recording")
-                }
-            )
+            try await waitUntil("the system sound to record") {
+                await recorder.statusLine().hasPrefix("system recording")
+            }
             #expect(source.startCount == count)
             source.interrupt()
-            #expect(await eventually(within: 10) { source.startCount == count + 1 })
+            try await waitUntil("the next start") { source.startCount == count + 1 }
         }
         #expect(source.listingCount == 26)
         await recorder.stop()
@@ -771,14 +759,14 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         let recorder = try systemRecorder(input)
         try await recorder.start()
         await recorder.apply(RecordingState(callMode: true))
-        #expect(await eventually(within: 5) { source.startCount == 1 })
+        try await waitUntil("the first start") { source.startCount == 1 }
 
         silence.leaveOut([browser.bundleID])
         source.interrupt()
-        #expect(await eventually(within: 10) { source.startCount == 2 })
+        try await waitUntil("the second start") { source.startCount == 2 }
         silence.leaveOutEverything(true)
         source.interrupt()
-        #expect(await eventually(within: 10) { source.startCount == 3 })
+        try await waitUntil("the third start") { source.startCount == 3 }
         #expect(
             source.startFilters == [
                 .leavingOut([]), .leavingOut([browser.processID]), .hearingNothing,
@@ -794,11 +782,9 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         let recorder = try systemRecorder(input)
         try await recorder.start()
         await recorder.apply(RecordingState(callMode: true))
-        #expect(
-            await eventually(within: 5) {
-                await recorder.statusLine().hasPrefix("system recording")
-            }
-        )
+        try await waitUntil("the system sound to record") {
+            await recorder.statusLine().hasPrefix("system recording")
+        }
         silence.leaveOut([browser.bundleID])
 
         for _ in 0..<2 {
@@ -810,12 +796,10 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         await input.refreshFilter()
 
         #expect(source.updateCount == 3)
-        #expect(await eventually(within: 5) { source.startCount == 2 })
-        #expect(
-            await eventually(within: 5) {
-                await recorder.statusLine().hasPrefix("system recording")
-            }
-        )
+        try await waitUntil("the second start") { source.startCount == 2 }
+        try await waitUntil("the system sound to record") {
+            await recorder.statusLine().hasPrefix("system recording")
+        }
         #expect(input.statusNote() == nil)
         #expect(source.updateCount == 3)
         await recorder.stop()

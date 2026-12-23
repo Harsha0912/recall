@@ -35,6 +35,8 @@ private let unreadChrome = AudioSilence(
         runningApps: { source.listed },
         refreshInterval: nil,
         deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+        sourceDeadline: .anHour,
+        filterDeadline: .anHour,
         logSurvey: { log.add($0) }
     )
 

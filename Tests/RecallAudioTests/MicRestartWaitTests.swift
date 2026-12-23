@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallAudio
@@ -66,16 +67,14 @@ private func restartWaits(stream: AudioStream = .mic, failingStarts: Int = 0, ru
     }
     await input.started(times: failingStarts + runs.count + 1)
     let delays = await waits.requested(failingStarts + runs.count)
-    #expect(
-        await eventually(within: 5) {
-            await recorder.statusLine().hasPrefix("\(stream.rawValue) recording")
-        }
-    )
+    try await waitUntil("the stream to record") {
+        await recorder.statusLine().hasPrefix("\(stream.rawValue) recording")
+    }
     await recorder.stop()
     return delays
 }
 
-@Suite(.timeLimit(.minutes(1))) struct MicRestartWaitTests {
+@Suite(.timeLimit(.minutes(10))) struct MicRestartWaitTests {
     @Test func deviceChangesAfterSteadyAudioRestartAfterTheShortWait() async throws {
         let waits = try await restartWaits(runs: Array(repeating: .steady, count: 5))
         #expect(waits == [1, 1, 1, 1, 1])

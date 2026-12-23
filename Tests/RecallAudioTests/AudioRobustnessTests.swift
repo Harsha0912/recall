@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -63,19 +64,33 @@ private func lockDuringAStartAndUnlockDuringItsCleanup(
     away: AwayFlag
 ) async throws {
     let starting = Task { try await recorder.start() }
-    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    try await waitUntil("the microphone's start to be held") { mic.isHoldingStart }
     mic.push(Array(repeating: 0.5, count: Int(TestAudio.rate)), startingAt: Date())
     away.set(true)
     var locked = RecordingState()
     locked.isAway = true
     await recorder.apply(locked)
     mic.releaseStart()
-    try #require(await eventually(within: 5) { mic.isHoldingStop })
+    try await waitUntil("the microphone's stop to be held") { mic.isHoldingStop }
     away.set(false)
     await recorder.apply(RecordingState())
     #expect(mic.startCount == 1)
     mic.releaseStop()
     try await starting.value
+}
+
+private func pauseDuringADeviceChangeStop(
+    mic: FakeAudioInput,
+    recorder: AudioRecorder
+) async throws {
+    mic.interrupt()
+    try await waitUntil("the microphone's stop to be held") { mic.isHoldingStop }
+    let pausing = Task { await recorder.apply(RecordingState(paused: true)) }
+    try await waitUntil("the pause to reach the microphone") {
+        await recorder.statusLine().contains("still closing")
+    }
+    mic.releaseStop()
+    await pausing.value
 }
 
 private final class AwayFlag: @unchecked Sendable {
@@ -106,12 +121,13 @@ private final class ManualClock: @unchecked Sendable {
 
     let started = Date()
     try await recorder.start()
-    #expect(await eventually { mic.permissionChecks >= 3 })
+    try await waitUntil("three permission checks") { mic.permissionChecks >= 3 }
+    let checks = mic.permissionChecks
     let seconds = Date().timeIntervalSince(started)
 
     #expect(await recorder.statusLine() == "mic needs Microphone permission, 0 clips saved")
     #expect(mic.startCount == 0)
-    #expect(Double(mic.permissionChecks) <= seconds / 0.1 + 1)
+    #expect(Double(checks) <= seconds / 0.1 + 1)
     await recorder.stop()
 }
 
@@ -122,7 +138,9 @@ private final class ManualClock: @unchecked Sendable {
     try await recorder.start()
     #expect(await recorder.statusLine().hasPrefix("mic waiting to retry"))
 
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    try await waitUntil("the microphone to record") {
+        await recorder.statusLine() == "mic recording, 0 clips saved"
+    }
     #expect(mic.isRunning)
     #expect(mic.startCount == 4)
     await recorder.stop()
@@ -136,7 +154,9 @@ private final class ManualClock: @unchecked Sendable {
 
     mic.interrupt()
 
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 1 clip saved" })
+    try await waitUntil("the microphone to record with one saved clip") {
+        await recorder.statusLine() == "mic recording, 1 clip saved"
+    }
     #expect(mic.startCount == 2)
     await recorder.stop()
 }
@@ -147,8 +167,10 @@ private final class ManualClock: @unchecked Sendable {
 
     try await recorder.start()
 
-    #expect(await eventually { mic.startCount == 2 })
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    try await waitUntil("the microphone's second start") { mic.startCount == 2 }
+    try await waitUntil("the microphone to record") {
+        await recorder.statusLine() == "mic recording, 0 clips saved"
+    }
     await recorder.stop()
 }
 
@@ -162,53 +184,59 @@ private final class ManualClock: @unchecked Sendable {
 }
 
 @Test func pausingDuringADeviceChangeStopLeavesTheMicOff() async throws {
-    let mic = FakeAudioInput(stopDelay: .milliseconds(300))
-    let recorder = try makeRecorder(mic: mic)
+    let mic = FakeAudioInput(holdingStops: true)
+    defer { mic.releaseStop() }
+    let clock = ManualClock()
+    let recorder = try makeRecorder(mic: mic, now: { clock.now })
     try await recorder.start()
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    try await waitUntil("the microphone to record") {
+        await recorder.statusLine() == "mic recording, 0 clips saved"
+    }
 
-    mic.interrupt()
-    try await Task.sleep(for: .milliseconds(50))
-    await recorder.apply(RecordingState(paused: true))
-    try await Task.sleep(for: .milliseconds(600))
+    try await pauseDuringADeviceChangeStop(mic: mic, recorder: recorder)
 
+    #expect(try await staysFalse { mic.startCount > 1 })
     #expect(await recorder.statusLine() == "mic off, 0 clips saved")
     #expect(mic.startCount == 1)
     await recorder.stop()
 }
 
 @Test func pausingDuringADeviceChangeStopThrowsTheOpenChunkAway() async throws {
-    let mic = FakeAudioInput(stopDelay: .milliseconds(300))
-    let recorder = try makeRecorder(mic: mic)
+    let mic = FakeAudioInput(holdingStops: true)
+    defer { mic.releaseStop() }
+    let clock = ManualClock()
+    let recorder = try makeRecorder(mic: mic, now: { clock.now })
     try await recorder.start()
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    try await waitUntil("the microphone to record") {
+        await recorder.statusLine() == "mic recording, 0 clips saved"
+    }
     mic.push(TestAudio.syllables(seconds: 6), startingAt: Date())
 
-    mic.interrupt()
-    try await Task.sleep(for: .milliseconds(50))
-    await recorder.apply(RecordingState(paused: true))
-    try await Task.sleep(for: .milliseconds(600))
+    try await pauseDuringADeviceChangeStop(mic: mic, recorder: recorder)
 
+    #expect(try await staysFalse { mic.isRunning })
     #expect(await recorder.statusLine() == "mic off, 0 clips saved")
     await recorder.stop()
 }
 
 @Test func aLockAfterPauseAndResumeDuringADeviceChangeStopStillThrowsTheChunkAway() async throws {
-    let mic = FakeAudioInput(stopDelay: .milliseconds(300))
-    let recorder = try makeRecorder(mic: mic)
+    let mic = FakeAudioInput(holdingStops: true)
+    defer { mic.releaseStop() }
+    let clock = ManualClock()
+    let recorder = try makeRecorder(mic: mic, now: { clock.now })
     try await recorder.start()
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    try await waitUntil("the microphone to record") {
+        await recorder.statusLine() == "mic recording, 0 clips saved"
+    }
     mic.push(TestAudio.syllables(seconds: 6), startingAt: Date())
 
-    mic.interrupt()
-    try await Task.sleep(for: .milliseconds(50))
-    await recorder.apply(RecordingState(paused: true))
+    try await pauseDuringADeviceChangeStop(mic: mic, recorder: recorder)
     await recorder.apply(RecordingState(paused: false))
     var away = RecordingState()
     away.isAway = true
     await recorder.apply(away)
-    try await Task.sleep(for: .milliseconds(600))
 
+    #expect(try await staysFalse { mic.isRunning })
     #expect(await recorder.statusLine() == "mic off, 0 clips saved")
     await recorder.stop()
 }
@@ -219,7 +247,7 @@ private final class ManualClock: @unchecked Sendable {
     let recorder = try makeRecorder(mic: mic, handler: handler)
     let starting = Task { try await recorder.start() }
     defer { mic.releaseStart() }
-    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    try await waitUntil("the microphone's start to be held") { mic.isHoldingStart }
     await recorder.apply(RecordingState(paused: true))
     await recorder.apply(RecordingState(paused: false))
     try await Task.sleep(for: .milliseconds(10))
@@ -229,7 +257,7 @@ private final class ManualClock: @unchecked Sendable {
     mic.releaseStart()
     try await starting.value
 
-    #expect(await eventually(within: 5) { handler.chunks.count == 1 })
+    try await waitUntil("one clip in the handler") { handler.chunks.count == 1 }
     let seconds = handler.chunks.map {
         Double($0.samples.count) / Double(AudioChunk.transcriptionSampleRate)
     }
@@ -243,7 +271,7 @@ private final class ManualClock: @unchecked Sendable {
     let recorder = try makeRecorder(mic: mic, handler: handler)
     let starting = Task { try await recorder.start() }
     defer { mic.releaseStart() }
-    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    try await waitUntil("the microphone's start to be held") { mic.isHoldingStart }
     await recorder.apply(RecordingState(paused: true))
     mic.push(TestAudio.syllables(seconds: 3), startingAt: Date())
     #expect(mic.isHoldingStart)
@@ -264,7 +292,7 @@ private final class ManualClock: @unchecked Sendable {
     let recorder = try makeRecorder(mic: mic, handler: handler, now: { clock.now })
     let starting = Task { try await recorder.start() }
     defer { mic.releaseStart() }
-    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    try await waitUntil("the microphone's start to be held") { mic.isHoldingStart }
     let began = Date()
     let origin = clock.now
     let heardBeforeResume = { (from: Double, seconds: Double) in
@@ -294,7 +322,7 @@ private final class ManualClock: @unchecked Sendable {
     mic.releaseStart()
     try await starting.value
 
-    #expect(await eventually(within: 5) { handler.chunks.count == 1 })
+    try await waitUntil("one clip in the handler") { handler.chunks.count == 1 }
     let chunks = handler.chunks
     #expect(chunks.count == 1)
     #expect(chunks.allSatisfy { $0.samples.allSatisfy { abs($0) < 0.4 } })
@@ -325,7 +353,7 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
         await recorder.apply(RecordingState())
     }
     defer { mic.releaseStart() }
-    try #require(await eventually(within: 5) { mic.isHoldingStart })
+    try await waitUntil("the microphone's start to be held") { mic.isHoldingStart }
     if pausedDuringTheStart {
         await recorder.apply(RecordingState(paused: true))
         await recorder.apply(RecordingState())
@@ -357,7 +385,7 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
     mic.releaseStart()
     try await starting.value
 
-    #expect(await eventually(within: 5) { handler.chunks.count == 2 })
+    try await waitUntil("two clips in the handler") { handler.chunks.count == 2 }
     let chunks = handler.chunks
     #expect(chunks.count == 2)
     #expect(chunks.allSatisfy { $0.samples.allSatisfy { abs($0) < 0.4 } })
@@ -378,11 +406,9 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
     }
     try await lockDuringAStartAndUnlockDuringItsCleanup(mic: mic, recorder: recorder, away: away)
 
-    #expect(
-        await eventually(within: 5) {
-            await recorder.statusLine() == "mic recording, 0 clips saved"
-        }
-    )
+    try await waitUntil("the microphone to record") {
+        await recorder.statusLine() == "mic recording, 0 clips saved"
+    }
     #expect(mic.startCount == 2)
     mic.push(TestAudio.syllables(seconds: 3), startingAt: Date())
     await recorder.stop()
@@ -409,12 +435,12 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
         gate.open()
     }
     try await lockDuringAStartAndUnlockDuringItsCleanup(mic: mic, recorder: recorder, away: away)
-    try #require(await eventually(within: 5) { gate.asks == 1 })
+    try await waitUntil("the retry to wait") { gate.asks == 1 }
 
     await recorder.apply(RecordingState(paused: true))
     gate.open()
 
-    #expect(await eventually(within: 0.3) { mic.startCount > 1 } == false)
+    #expect(try await staysFalse { mic.startCount > 1 })
     #expect(await recorder.statusLine() == "mic off, 0 clips saved")
     #expect(!mic.isRunning)
     await recorder.stop()
@@ -454,7 +480,9 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
     #expect(await recorder.statusLine() == "mic not connected, 0 clips saved")
     gate.open()
 
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    try await waitUntil("the microphone to record") {
+        await recorder.statusLine() == "mic recording, 0 clips saved"
+    }
     #expect(waits.withLock { $0 } == [5, 5, 5])
     await recorder.stop()
 }
@@ -468,10 +496,12 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
 
     mic.failStarts(1)
     mic.interrupt()
-    #expect(await eventually { gate.asks == 1 })
+    try await waitUntil("the retry to wait") { gate.asks == 1 }
     gate.open()
 
-    #expect(await eventually { await recorder.statusLine() == "mic recording, 1 clip saved" })
+    try await waitUntil("the microphone to record with one saved clip") {
+        await recorder.statusLine() == "mic recording, 1 clip saved"
+    }
     #expect(mic.startCount == 3)
     await recorder.stop()
 }

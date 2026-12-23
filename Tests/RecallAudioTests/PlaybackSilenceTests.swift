@@ -664,6 +664,8 @@ func formerGuardPlaybackTransitionControl(delay: Double) async throws {
         now: { clock.instant },
         refreshInterval: nil,
         deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+        sourceDeadline: .anHour,
+        filterDeadline: .anHour,
         outputWatch: watch,
         ledger: ledger,
         logSurvey: { _ in }

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -102,7 +103,9 @@ struct PauseDropsWaitingWordsTests {
         )
         try await recorder.start()
         mic.push(TestAudio.syllables(seconds: 30.5), startingAt: began)
-        let isWaiting = await eventually { await listener.isListeningToSavedClip }
+        try await waitUntil("the saved clip to be heard") {
+            await listener.isListeningToSavedClip
+        }
         #expect(try clips().subtracting(before).count == 1)
         #expect(files().count == 1)
 
@@ -126,7 +129,6 @@ struct PauseDropsWaitingWordsTests {
         await recorder.waitForChunkHandler()
         await pipeline.waitUntilIdle()
 
-        #expect(isWaiting)
         #expect(try clips().isSuperset(of: pause == .never ? before : staying))
         #expect(try words().contains(savedWords))
         #expect(try words().contains(earlierWords) == (waiting == .beforeItIsHeard))

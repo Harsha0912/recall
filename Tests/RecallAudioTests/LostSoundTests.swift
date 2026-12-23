@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -156,16 +157,14 @@ struct LostSoundTests {
             let words = TestAudio.syllables(seconds: 65)
             mic.push(words, startingAt: start)
             let audio = context.database.audioSegments
-            #expect(await eventually { await engine.waitingCount == 1 })
-            #expect(
-                await eventually {
-                    (try? audio.segments(from: .distantPast, to: .distantFuture).count) == 2
-                }
-            )
+            try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
+            try await waitUntil("two saved clips") {
+                (try? audio.segments(from: .distantPast, to: .distantFuture).count) == 2
+            }
             let heard = "processed samples \(words.count),"
-            #expect(
-                await eventually { await recorder.statusDetails().contains { $0.contains(heard) } }
-            )
+            try await waitUntil("the heard sound in the status details") {
+                await recorder.statusDetails().contains { $0.contains(heard) }
+            }
         }
 
         func files() -> Int {
@@ -219,10 +218,11 @@ struct LostSoundTests {
         let clips = try await WaitingClips()
         #expect(clips.files() == 2)
         let held = HeldDatabase(clips.context.database)
-        #expect(await eventually { held.isHeld })
+        defer { held.release() }
+        try await waitUntil("the database to be held") { held.isHeld }
         let recorder = clips.recorder
         let pausing = Task { await recorder.apply(RecordingState(paused: true)) }
-        #expect(await eventually { clips.files() == 1 })
+        try await waitUntil("one clip file") { clips.files() == 1 }
         #expect(held.isHeld)
         held.release()
         await pausing.value

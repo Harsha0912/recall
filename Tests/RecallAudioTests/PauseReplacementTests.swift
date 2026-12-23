@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -38,13 +39,13 @@ import Testing
     do {
         await recorder.apply(RecordingState(callMode: true))
         try await recorder.start()
-        try #require(await eventually(within: 5) { input.isRunning })
+        try await waitUntil("the input to run") { input.isRunning }
         input.pushInOnePiece(samples, startingAt: start)
-        try #require(await eventually(within: 5) { await engine.waitingCount == 1 })
+        try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
         input.pushInOnePiece(samples, startingAt: start + 20.01)
-        try #require(await eventually(within: 5) { await pipeline.queuedCount() == 1 })
+        try await waitUntil("one queued clip") { await pipeline.queuedCount() == 1 }
         input.pushInOnePiece(samples, startingAt: start + 40.02)
-        try #require(await eventually(within: 5) { await pipeline.counts().deferred == 1 })
+        try await waitUntil("one clip to be put off") { await pipeline.counts().deferred == 1 }
         let old = try latest()
         await recorder.discardBuffered()
         let deleted = try db.deleteRecords(
@@ -58,7 +59,7 @@ import Testing
         await pipeline.waitUntilIdle()
 
         input.pushInOnePiece(samples, startingAt: start + 120)
-        try #require(await eventually(within: 5) { (try? transcript().count) == 1 })
+        try await waitUntil("one transcript") { (try? transcript().count) == 1 }
         await pipeline.waitUntilIdle()
         let replacement = try latest()
         try #require(replacement.id == old.id && replacement.file != old.file)

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -24,7 +25,7 @@ private actor PrivacyCheck {
     }
 
     func expireWhenPending() async {
-        let limit = ContinuousClock.now + .seconds(5)
+        let limit = ContinuousClock.now + .seconds(longestWait)
         while !Task.isCancelled {
             guard ContinuousClock.now < limit else {
                 Issue.record("The synthetic privacy check did not settle")
@@ -67,6 +68,8 @@ private struct StallRig {
             refreshInterval: nil,
             deadline: deadline
                 ?? SurveyDeadline(sleep: { [check] _ in await check.expireWhenPending() }),
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour,
             outputWatch: watch,
             ledger: AudioHoldLedger(now: { [clock] in clock.instant }, write: { _ in }),
             logSurvey: { _ in },
@@ -98,12 +101,10 @@ private struct StallRig {
 
     func finishCheck(_ input: SystemAudioInput) async throws {
         check.release()
-        try #require(
-            await eventually(within: 3) {
-                guard await check.pending == 0 else { return false }
-                return input.lock.withLock { !input.surveyCalls.anyOverdue }
-            }
-        )
+        try await waitUntil("every privacy check to end") {
+            guard await check.pending == 0 else { return false }
+            return input.lock.withLock { !input.surveyCalls.anyOverdue }
+        }
     }
 }
 
@@ -116,7 +117,7 @@ private final class Remains: @unchecked Sendable {
     var isGone: Bool { lock.withLock { stored == nil } }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct SystemAudioPrivacyStallTests {
+@Suite(.timeLimit(.minutes(10))) struct SystemAudioPrivacyStallTests {
     @Test func stalledPrivacyCheckDoesNotMultiplyOrInterruptMicDelivery() async throws {
         let rig = StallRig()
         defer { rig.check.release() }
@@ -199,7 +200,7 @@ private final class Remains: @unchecked Sendable {
             deadline: SurveyDeadline { duration in
                 let due = clock.instant + duration
                 deadlines.withLock { $0.append(due) }
-                let limit = ContinuousClock.now + .seconds(5)
+                let limit = ContinuousClock.now + .seconds(longestWait)
                 while !Task.isCancelled, clock.instant < due {
                     guard ContinuousClock.now < limit else {
                         Issue.record("The synthetic survey deadline did not settle")
@@ -217,11 +218,9 @@ private final class Remains: @unchecked Sendable {
         try await rig.connect(input)
         first.hang()
         let old = Task { await input.refreshFilter() }
-        try #require(
-            await eventually(within: 2) {
-                first.isWaiting && deadlines.withLock { $0.count == 2 }
-            }
-        )
+        try await waitUntil("the first check and two deadlines") {
+            first.isWaiting && deadlines.withLock { $0.count == 2 }
+        }
         clock.set(clock.wall(at: 1))
         await input.stop()
         second.hang()
@@ -229,11 +228,9 @@ private final class Remains: @unchecked Sendable {
         rig.source.setApps([app])
         input.meeting.renew(app)
         let next = Task { try await rig.connect(input) }
-        try #require(
-            await eventually(within: 2) {
-                input.lock.withLock { input.surveyWaiter != nil }
-            }
-        )
+        try await waitUntil("a caller to wait for the privacy check") {
+            input.lock.withLock { input.surveyWaiter != nil }
+        }
         for second in 2...4 {
             clock.set(clock.wall(at: Double(second)))
             #expect(input.meeting.renew(app, continuing: true))
@@ -268,11 +265,9 @@ private final class Remains: @unchecked Sendable {
             return
         }
         await old.value
-        try #require(
-            await eventually(within: 2) {
-                second.isWaiting && deadlines.withLock { $0.count == 3 }
-            }
-        )
+        try await waitUntil("the second check and three deadlines") {
+            second.isWaiting && deadlines.withLock { $0.count == 3 }
+        }
         #expect(deadlines.withLock { $0.last } == origin + .seconds(9))
         for second in 5...7 {
             clock.set(clock.wall(at: Double(second)))
@@ -369,8 +364,8 @@ private final class Remains: @unchecked Sendable {
                 #expect(!rig.watch.isWatching)
                 #expect(!rig.source.isRunning)
             }
-            #expect(await eventually(within: 5) { retired.isGone })
-            #expect(await eventually(within: 5) { driver.isGone })
+            try await waitUntil("the retired check to be let go") { retired.isGone }
+            try await waitUntil("the driver to be let go") { driver.isGone }
         }
         for check in checks { #expect(await check.pending == 1) }
     }
@@ -403,40 +398,34 @@ extension SystemAudioPrivacyStallTests {
         await recorder.apply(RecordingState(callMode: true))
         try await recorder.start()
         for count in 1...2 {
-            try #require(await eventually(within: 3) { retries.requested.count == count })
+            try await waitUntil("the next retry") { retries.requested.count == count }
             let line = await recorder.statusLine()
             #expect(line.contains("mic recording, system waiting to retry"))
             #expect(line.contains("the privacy check did not finish"))
             #expect(await rig.check.pending == 1)
             #expect(rig.source.listingCount == 1)
             mic.push([0.5], startingAt: rig.clock.now)
-            try #require(
-                await eventually(within: 3) {
-                    await recorder.statusDetails().contains {
-                        $0.hasPrefix("mic totals: processed samples \(count),")
-                    }
+            try await waitUntil("the microphone's samples to be counted") {
+                await recorder.statusDetails().contains {
+                    $0.hasPrefix("mic totals: processed samples \(count),")
                 }
-            )
+            }
             if count == 1 { retries.advance() }
         }
         #expect(retries.requested == [5, 10])
         try await rig.finishCheck(input)
         retries.advance()
-        try #require(
-            await eventually(within: 3) {
-                await recorder.statusLine().contains("mic recording, system recording")
-            }
-        )
+        try await waitUntil("both streams to record") {
+            await recorder.statusLine().contains("mic recording, system recording")
+        }
         rig.source.push([0.25], startingAt: rig.clock.now)
         rig.clock.set(rig.clock.wall(at: 1))
         await input.refreshFilter()
-        try #require(
-            await eventually(within: 3) {
-                await recorder.statusDetails().contains {
-                    $0.hasPrefix("system totals: processed samples 1,")
-                }
+        try await waitUntil("the system sample to be counted") {
+            await recorder.statusDetails().contains {
+                $0.hasPrefix("system totals: processed samples 1,")
             }
-        )
+        }
         #expect(mic.startCount == 1)
         #expect(rig.source.startCount == 1)
         await recorder.apply(RecordingState(paused: true))

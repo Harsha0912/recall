@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -271,7 +272,7 @@ struct ClipStartTests {
             pipeline = rig.pipeline(engine, capacity: 1)
             let holding = engine
             try await say(cue, at: 10)
-            try #require(await eventually { await holding.isHolding(cue) })
+            try await waitUntil("the transcriber to hold the cue") { await holding.isHolding(cue) }
             try await say(other, at: 9)
             try await say(answer, at: 11)
             #expect(await pipeline.counts().deferred == 1)
@@ -296,7 +297,9 @@ struct ClipStartTests {
             pipeline = rig.pipeline(engine)
             let holding = engine
             try await say(other, at: 9)
-            try #require(await eventually { await holding.isHolding(other) })
+            try await waitUntil("the transcriber to hold the other clip") {
+                await holding.isHolding(other)
+            }
             try await say(cue, at: 10)
             for dropped in await pipeline.discardWaiting(rig.lastMinute) {
                 let id = try #require(dropped.id)
@@ -463,26 +466,24 @@ struct ClipStartTests {
         let engine = Words(holding: [cue])
         let pipeline = rig.pipeline(engine)
         try await pipeline.handle(try rig.clip(cue, at: 10, stream: .system))
-        try #require(await eventually { await engine.isHolding(cue) })
+        try await waitUntil("the transcriber to hold the cue") { await engine.isHolding(cue) }
         rig.pauses.onWait { [pauses = rig.pauses, writer = rig.writer] in
             guard pauses.total == letGoAt else { return }
             await engine.letGo(cue)
-            _ = await eventually {
+            await waitUntilOrRecord("the cue's transcript") {
                 (try? writer.transcripts.search("password").count) == 1
             }
         }
         let live = try rig.clip(plain, at: 12)
         try await pipeline.handle(live)
         let id = try #require(live.audioSegmentID)
-        #expect(
-            await eventually {
-                (try? rig.writer.transcripts.hasTranscript(
-                    audioSegmentID: id,
-                    from: live.startedAt,
-                    to: live.endedAt
-                )) == true
-            }
-        )
+        try await waitUntil("the live clip's transcript") {
+            (try? rig.writer.transcripts.hasTranscript(
+                audioSegmentID: id,
+                from: live.startedAt,
+                to: live.endedAt
+            )) == true
+        }
         #expect(rig.pauses.total == min(letGoAt, StreamWorker.mostWaits))
         await engine.letGo(cue)
         await pipeline.waitUntilIdle()
@@ -573,7 +574,7 @@ struct ClipStartTests {
         #expect(try rig.texts().isEmpty)
         isDown.withLock { $0 = false }
         try await pipeline.handle(try rig.clip(other, at: 300, stream: stream))
-        #expect(await eventually(within: 300) { (try? rig.texts().count) == 3 })
+        try await waitUntil("three transcripts") { (try? rig.texts().count) == 3 }
     }
 
     @Test(.timeLimit(.minutes(20)), arguments: LateClip.allCases, [AudioStream.mic, .system])
@@ -646,17 +647,19 @@ struct ClipStartTests {
 
         if keepsOtherSideBusy {
             try await pipeline.handle(try rig.clip(other, at: 200, stream: otherSide))
-            try #require(await eventually(within: 300) { await engine.isHolding(other) })
+            try await waitUntil("the transcriber to hold the other clip") {
+                await engine.isHolding(other)
+            }
         }
         isDown.withLock { $0 = false }
         let hidden = "[REDACTED:password] then coffee"
         if keepsOtherSideBusy {
-            #expect(await eventually(within: 300) { (try? rig.texts().isEmpty) == false })
+            try await waitUntil("a first transcript") { (try? rig.texts().isEmpty) == false }
             #expect(try rig.texts() == [hidden])
             await engine.letGo(other)
         }
         let all = savedEarlier + waiting.count + (keepsOtherSideBusy ? 1 : 0)
-        #expect(await eventually(within: 300) { (try? rig.texts().count) == all })
+        try await waitUntil("every transcript") { (try? rig.texts().count) == all }
         await pipeline.waitUntilIdle()
         #expect(try rig.texts().filter { $0 == hidden }.count == 1)
         #expect(try rig.writer.transcripts.search("orchard").isEmpty)
@@ -687,11 +690,9 @@ struct ClipStartTests {
 
         isDown.withLock { $0 = false }
         let earlier = clock.withLock { $0.reads }
-        #expect(
-            await eventually(within: 300) {
-                clock.withLock { $0.reads } >= earlier + 3 || (try? rig.texts().isEmpty) == false
-            }
-        )
+        try await waitUntil("three clock reads or a transcript") {
+            clock.withLock { $0.reads } >= earlier + 3 || (try? rig.texts().isEmpty) == false
+        }
         #expect(try rig.texts().isEmpty)
 
         let otherSide: AudioStream = stream == .mic ? .system : .mic
@@ -700,7 +701,7 @@ struct ClipStartTests {
         #expect(try rig.texts() == ["my password is"])
 
         clock.withLock { $0.time = base + 73 }
-        #expect(await eventually(within: 300) { (try? rig.texts().count) == 2 })
+        try await waitUntil("two transcripts") { (try? rig.texts().count) == 2 }
         #expect(try rig.texts() == ["my password is", "[REDACTED:password] then coffee"])
         #expect(try rig.writer.transcripts.search("orchard").isEmpty)
     }
@@ -797,7 +798,9 @@ struct ClipStartTests {
         } else {
             try await pipeline.handle(clip)
         }
-        try #require(await eventually { await engine.isHolding(plain) })
+        try await waitUntil("the transcriber to hold the plain clip") {
+            await engine.isHolding(plain)
+        }
         await pipeline.discardBuffered()
         await engine.letGo(plain)
         await pipeline.waitUntilIdle()
@@ -813,7 +816,9 @@ struct ClipStartTests {
         try await pipeline.handle(try rig.clip(other, at: 9))
         await pipeline.waitUntilIdle()
         try await pipeline.handle(try rig.clip(quiet, at: 9, stream: .system))
-        try #require(await eventually { await engine.isHolding(quiet) })
+        try await waitUntil("the transcriber to hold the quiet clip") {
+            await engine.isHolding(quiet)
+        }
         rig.pauses.onWait { [writer = rig.writer, lastMinute = rig.lastMinute] in
             for clip in await pipeline.discardWaiting(lastMinute) {
                 guard let id = clip.id else { continue }
@@ -851,7 +856,9 @@ struct ClipStartTests {
         let engine = Words(holding: [quiet])
         let pipeline = rig.pipeline(engine)
         try await pipeline.handle(try rig.clip(quiet, at: 9, stream: .system))
-        try #require(await eventually { await engine.isHolding(quiet) })
+        try await waitUntil("the transcriber to hold the quiet clip") {
+            await engine.isHolding(quiet)
+        }
         rig.pauses.onWait { [writer = rig.writer, lastMinute = rig.lastMinute] in
             for clip in await pipeline.discardWaiting(lastMinute) {
                 guard let id = clip.id else { continue }
@@ -873,13 +880,17 @@ struct ClipStartTests {
         let engine = Words(holding: [other, quiet])
         let pipeline = rig.pipeline(engine, capacity: 1)
         try await pipeline.handle(try rig.clip(other, at: 40))
-        try #require(await eventually { await engine.isHolding(other) })
+        try await waitUntil("the transcriber to hold the other clip") {
+            await engine.isHolding(other)
+        }
         try await pipeline.handle(try rig.clip(other, at: 41))
         let overflow = try rig.clip(plain, at: 12)
         try await pipeline.handle(overflow)
         #expect(await pipeline.counts().deferred == 1)
         try await pipeline.handle(try rig.clip(quiet, at: 9, stream: .system))
-        try #require(await eventually { await engine.isHolding(quiet) })
+        try await waitUntil("the transcriber to hold the quiet clip") {
+            await engine.isHolding(quiet)
+        }
         let dropped = OSAllocatedUnfairLock<Set<AudioSegment.Identity>>(initialState: [])
         rig.pauses.onWait { [lastMinute = rig.lastMinute] in
             let clips = await pipeline.discardWaiting(lastMinute)
@@ -1018,7 +1029,7 @@ struct ClipStartTests {
         _ = try rig.clip(cue, at: 10)
         let live = try rig.clip(plain, at: 12)
         try await pipeline.handle(live)
-        try #require(await eventually { await engine.isHolding(cue) })
+        try await waitUntil("the transcriber to hold the cue") { await engine.isHolding(cue) }
         let dropped = await pipeline.discardWaiting(rig.lastMinute)
         await engine.letGo(cue)
         await pipeline.waitUntilIdle()

@@ -97,6 +97,9 @@ private struct SystemRig {
             runningApps: { fake.listed },
             now: { clock.instant },
             refreshInterval: nil,
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour,
             ledger: AudioHoldLedger(now: { clock.instant }, write: { _ in }),
             ownApp: ownApp,
             previews: gate

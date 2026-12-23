@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallAudio
@@ -32,6 +33,6 @@ import Testing
     #expect(mic.isRunning)
     #expect(await recorder.statusLine() == "mic recording, 0 clips saved")
     mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
-    #expect(await eventually { handler.chunks.count == 1 })
+    try await waitUntil("one clip in the handler") { handler.chunks.count == 1 }
     await recorder.stop()
 }

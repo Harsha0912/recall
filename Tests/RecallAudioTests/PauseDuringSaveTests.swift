@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -72,6 +73,8 @@ private struct SaveRig {
             now: { clock.instant },
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { [surveyTimer] _ in await surveyTimer.wait() }),
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour,
             ledger: AudioHoldLedger(write: { _ in })
         )
         recorder = AudioRecorder(
@@ -149,10 +152,9 @@ private final class StopTask: Sendable {
         task.withLock { $0 = $0 ?? Task { await work() } }
     }
 
-    func finish() async -> Bool {
-        guard await eventually({ self.task.withLock { $0 } != nil }) else { return false }
+    func finish() async throws {
+        try await waitUntil("the stop to begin") { task.withLock { $0 } != nil }
         await task.withLock { $0 }?.value
-        return true
     }
 }
 
@@ -177,7 +179,7 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 31)
-        #expect(await pause.finish())
+        try await pause.finish()
         #expect(lost.withLock { $0.isEmpty } == (stream == .system))
         if !databaseFreesUp { try rig.unlock() }
 
@@ -201,7 +203,7 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 31)
-        #expect(await eventually { rig.busySaves.withLock { $0 } == 1 })
+        try await waitUntil("one busy save") { rig.busySaves.withLock { $0 } == 1 }
         await rig.recorder.apply(rig.state(paused: true))
         try rig.unlock()
         #expect(rig.files() == 0)
@@ -209,7 +211,7 @@ struct PauseDuringSaveTests {
 
         await rig.recorder.apply(rig.state())
         await rig.speak(seconds: 31)
-        #expect(await eventually { rig.handler.chunks.count == 1 })
+        try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
         #expect(try rig.rows().count == 1)
         await rig.recorder.stop()
     }
@@ -231,7 +233,7 @@ struct PauseDuringSaveTests {
         await rig.recorder.discardBuffered()
         #expect(saves.discardRequests == 2)
         rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
-        #expect(await eventually { rig.handler.chunks.count == 1 })
+        try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
         await rig.recorder.stop()
     }
 
@@ -252,7 +254,7 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 61)
-        #expect(await eventually { rig.busySaves.withLock { $0 } == 1 })
+        try await waitUntil("one busy save") { rig.busySaves.withLock { $0 } == 1 }
         await rig.recorder.stop()
         if !databaseFreesUp { try rig.unlock() }
 
@@ -263,7 +265,7 @@ struct PauseDuringSaveTests {
 
         try await rig.begin()
         await rig.speak(seconds: 31)
-        #expect(await eventually { rig.handler.chunks.count == 1 })
+        try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
         await rig.recorder.stop()
     }
 
@@ -275,14 +277,14 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 31)
-        #expect(await eventually { rig.busySaves.withLock { $0 } == 1 })
+        try await waitUntil("one busy save") { rig.busySaves.withLock { $0 } == 1 }
         await rig.recorder.discardBuffered()
         try rig.unlock()
         #expect(rig.files() == 0)
         #expect(try rig.restart().recovered == 0)
 
         await rig.speak(seconds: 31)
-        #expect(await eventually { rig.handler.chunks.count == 1 })
+        try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
         await rig.recorder.stop()
     }
 
@@ -301,7 +303,7 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 31)
-        #expect(await stopping.finish())
+        try await stopping.finish()
         await recorder.stop()
         if !databaseFreesUp { try rig.unlock() }
         #expect(try rig.restart().errors == [])
@@ -324,7 +326,7 @@ struct PauseDuringSaveTests {
         }
         try await rig.begin()
         await rig.speak(seconds: 5)
-        try #require(await eventually { await rig.recorder.isHoldingAudio() })
+        try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
         try rig.lock()
         var away = rig.state()
         away.isAway = true
@@ -352,7 +354,7 @@ struct PauseDuringSaveTests {
         await rig.recorder.apply(rig.state())
         #expect(rig.system.heldSeconds == 0)
         await rig.speak(seconds: 31)
-        #expect(await eventually { rig.handler.chunks.count == 1 })
+        try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
         #expect(rig.handler.chunks.allSatisfy { $0.startedAt >= missed })
         await rig.recorder.stop()
     }
@@ -387,7 +389,7 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 31)
-        #expect(await stopping.finish())
+        try await stopping.finish()
         if !databaseFreesUp { try rig.unlock() }
         #expect(try rig.restart().errors == [])
 
@@ -414,7 +416,7 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 61)
-        #expect(await pause.finish())
+        try await pause.finish()
         try rig.unlock()
 
         #expect(rig.files() == 2)
@@ -445,7 +447,7 @@ struct PauseDuringSaveTests {
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 31)
-        #expect(await eventually { noted.withLock { $0 } })
+        try await waitUntil("the note") { noted.withLock { $0 } }
         await rig.recorder.apply(rig.state(paused: true))
         try rig.unlock()
 
@@ -479,7 +481,7 @@ struct PauseDuringSaveTests {
         }
         try await rig.begin()
         await rig.speak(seconds: 31)
-        #expect(await eventually { landed.withLock { $0 } })
+        try await waitUntil("the save to land") { landed.withLock { $0 } }
         await rig.recorder.apply(rig.state(paused: true))
 
         #expect(rig.files() == 0)

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -43,20 +44,20 @@ private func totals(_ stream: AudioStream, samples: Int = 0, rejected: Int = 0, 
     let start = Date()
     let quiet = TestAudio.silence(seconds: 1)
     mic.push(quiet, startingAt: start)
-    #expect(
-        await eventually {
-            let details = await recorder.statusDetails()
-            return details.count == 3 && details[0] == totals(.mic, samples: quiet.count)
-                && details[1].hasPrefix(
-                    "mic gates: frames 33, above quiet threshold 0, detected 0, "
-                )
-                && details[2] == totals(.system)
-        }
-    )
+    try await waitUntil("the quiet sound in the status details") {
+        let details = await recorder.statusDetails()
+        return details.count == 3 && details[0] == totals(.mic, samples: quiet.count)
+            && details[1].hasPrefix(
+                "mic gates: frames 33, above quiet threshold 0, detected 0, "
+            )
+            && details[2] == totals(.system)
+    }
     let speech = TestAudio.syllables(seconds: 2) + TestAudio.silence(seconds: 4)
     mic.push(speech, startingAt: start.addingTimeInterval(1))
     let rejected = totals(.mic, samples: quiet.count + speech.count, rejected: 1)
-    #expect(await eventually { await recorder.statusDetails().first == rejected })
+    try await waitUntil("the rejected sound in the status details") {
+        await recorder.statusDetails().first == rejected
+    }
     let details = await recorder.statusDetails()
     let gates = try #require(details.first { $0.hasPrefix("mic gates:") })
     #expect(details == [rejected, gates, totals(.system)])
@@ -64,7 +65,9 @@ private func totals(_ stream: AudioStream, samples: Int = 0, rejected: Int = 0, 
 
     system.push(speech, startingAt: start)
     let saved = totals(.system, samples: speech.count, saved: 1)
-    #expect(await eventually { await recorder.statusDetails() == [rejected, gates, saved] })
+    try await waitUntil("all three status details") {
+        await recorder.statusDetails() == [rejected, gates, saved]
+    }
     #expect(recorder.lastSavedMicrophoneEnd == nil)
     #expect(
         await recorder.statusLine()
@@ -112,7 +115,7 @@ private func totals(_ stream: AudioStream, samples: Int = 0, rejected: Int = 0, 
     let summary = await recorder.statusLine()
     #expect(await recorder.statusDetails().isEmpty)
     mic.push(TestAudio.syllables(seconds: 2), startingAt: Date())
-    #expect(await eventually { await recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await recorder.isHoldingAudio() }
     #expect(await recorder.statusLine() == summary)
     #expect(await recorder.statusDetails().isEmpty)
     await recorder.apply(RecordingState(paused: true))

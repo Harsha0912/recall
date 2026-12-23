@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallAudio
@@ -50,6 +51,8 @@ struct SystemAudioRig {
             now: { clock.instant },
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour,
             outputWatch: outputWatch,
             ledger: ledger
         )
@@ -298,11 +301,9 @@ private let perSecond = AudioChunk.transcriptionSampleRate
     #expect(await rig.recorder.statusLine().contains("the privacy check did not finish"))
 
     rig.survey.stopHanging()
-    try #require(
-        await eventually(within: 3) {
-            rig.input.lock.withLock { !rig.input.surveyCalls.anyOverdue }
-        }
-    )
+    try await waitUntil("the late privacy check to end") {
+        rig.input.lock.withLock { !rig.input.surveyCalls.anyOverdue }
+    }
     rig.timer.setFiresAtOnce(false)
     rig.source.setListingFails(true)
     rig.source.play([callApp.processID: callLevel], seconds: 2, from: rig.at(2))
