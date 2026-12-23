@@ -380,7 +380,17 @@ private final class Clock: @unchecked Sendable {
     clock.advance(26)
     #expect(
         await frames.statusLine()
-            == "no frames from macOS for 45 s, 0 frames kept, 0 segments saved"
+            == "no frames from macOS for 40 s, 0 frames kept, 0 segments saved"
+    )
+    var lines: Set<String> = []
+    for _ in 0..<3_600 {
+        clock.advance(1)
+        lines.insert(await frames.statusLine())
+    }
+    #expect(lines.count == 61)
+    #expect(
+        await frames.statusLine()
+            == "no frames from macOS for 60 min, 0 frames kept, 0 segments saved"
     )
     ledger.received()
     clock.advance(5)

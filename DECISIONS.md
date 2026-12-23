@@ -1760,7 +1760,7 @@ The bundle inspection cache key now includes the modification time of the bundle
 
 ### Visual status says when no frames arrive
 
-`FrameLedger` keeps when the last frame arrived and when the stream started. When a display is awake (`CGDisplayIsAsleep` on the online displays) and 20 seconds pass with no frame, the visual record line starts with "no frames from macOS for N s" instead of "recording". A still screen can send few frames, so the wording states the fact, and nothing restarts the stream because of it.
+`FrameLedger` keeps when the last frame arrived and when the stream started. When a display is awake (`CGDisplayIsAsleep` on the online displays) and 20 seconds pass with no frame, the visual record line starts with "no frames from macOS for N s" instead of "recording". The number moves in steps, 20 s, 40 s and then whole minutes, so a still screen does not make Recall rewrite its status file every few seconds. A still screen can send few frames, so the wording states the fact, and nothing restarts the stream because of it.
 
 ### Left for later
 

@@ -189,7 +189,11 @@ public actor FrameRecorder: CaptureSource {
         guard let quiet = ledger.quiet(), quiet >= Self.quietLimit, displaysAwake() else {
             return "recording"
         }
-        return "no frames from macOS for \(quiet.components.seconds) s"
+        return "no frames from macOS for \(Self.steps(quiet.components.seconds))"
+    }
+
+    private static func steps(_ seconds: Int64) -> String {
+        seconds < 60 ? "\(seconds / 20 * 20) s" : "\(seconds / 60) min"
     }
 
     public func start() async throws {
