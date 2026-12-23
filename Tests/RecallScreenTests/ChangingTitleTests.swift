@@ -1,0 +1,156 @@
+import CoreGraphics
+import Foundation
+import RecallCore
+import Testing
+
+@testable import RecallScreen
+
+private let display = CGRect(x: 0, y: 0, width: 1_000, height: 800)
+private let place = CGRect(x: 100, y: 100, width: 600, height: 500)
+private let terminal: Int32 = 10
+private let frames = Array("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+
+private final class Terminal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var title = "codex"
+    private var instant = ContinuousClock.now
+
+    var now: ContinuousClock.Instant { lock.withLock { instant } }
+    var windows: [OnScreenWindow] {
+        lock.withLock {
+            [OnScreenWindow(windowID: 400, processID: terminal, title: title, frame: place)]
+        }
+    }
+
+    func show(_ title: String) { lock.withLock { self.title = title } }
+    func pass(_ duration: Duration) { lock.withLock { instant += duration } }
+}
+
+private func plan(clearing title: String?) -> CaptureFilterPlan {
+    var plan = CaptureFilterPlan(
+        includedProcessIDs: [terminal],
+        exceptedWindowIDs: title == nil ? [400] : []
+    )
+    plan.titleCheckedProcessIDs = [terminal]
+    plan.clearedWindows = title.map { [400: $0] } ?? [:]
+    return plan
+}
+
+private func makeFlow(_ screen: Terminal) -> FrameFlow {
+    FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(now: { screen.now }, write: { _ in }),
+        listWindows: { screen.windows },
+        now: { screen.now }
+    )
+}
+
+private func arrive(on flow: FrameFlow, _ screen: Terminal) {
+    var frame = squareFrame(x: 10, at: 0)
+    frame.heldAt = screen.now
+    _ = flow.arrived(frame, onDisplayAt: display)
+}
+
+private func isKept(_ frame: ScreenFrame, _ screen: Terminal) -> Bool {
+    FrontWindowJudge.verdict(
+        windows: screen.windows,
+        ownProcessID: 1,
+        filter: frame.filter,
+        exclusions: .defaults,
+        unreadAddress: .leaveOut,
+        app: {
+            FrontApp(
+                processID: $0,
+                bundleID: "com.example.terminal",
+                name: "Terminal",
+                isBrowser: false
+            )
+        },
+        read: { _, window in FrontWindowRead(title: window.title, page: nil) },
+        arrived: frame.arrivedFront
+    ) == .eligible
+}
+
+private func picturesKept(titles: (Int) -> String) async -> Int {
+    let screen = Terminal()
+    screen.show(titles(0))
+    let flow = makeFlow(screen)
+    await flow.started(plan: plan(clearing: titles(0)), displays: [1])
+    var kept = 0
+    for step in 1...300 {
+        screen.pass(.milliseconds(100))
+        screen.show(titles(step))
+        if step % 10 == 5 { arrive(on: flow, screen) }
+        guard step % 20 == 0 else { continue }
+        let began = screen.now
+        let checked = plan(clearing: titles(step))
+        screen.pass(.milliseconds(50))
+        screen.show(titles(step + 1))
+        let released = await flow.surveyed(startedAt: began, plan: checked, displays: [1]) { _ in
+            true
+        }
+        .released
+        kept += released.filter { isKept($0, screen) }.count
+    }
+    return kept
+}
+
+@Test func onlySpinnersAndDigitsMayChange() {
+    let same = [
+        ("⠋ codex", "⠙ codex"), ("codex", "⠙ codex"), ("✳ Fix it", "⠂ Fix it"),
+        ("9% done", "10% done"), ("Timer 1:00", "Timer 0:59"),
+        ("~ — ⠋ x — 80×24", "~ — ⠼ x — 80×24"),
+    ]
+    let different = [
+        ("bash", "zsh"), ("notes 1", "Private 1"), ("⠋", "⠙"), ("", "⠙"), ("⠋ a", "⠋ A"),
+        ("1 a", "a"), ("a - b", "a b"),
+    ]
+    for (title, checked) in same {
+        #expect(ChangingTitle.onlySpinsOrCounts(title, since: checked))
+        #expect(ChangingTitle.onlySpinsOrCounts(checked, since: title))
+    }
+    for (title, checked) in different {
+        #expect(!ChangingTitle.onlySpinsOrCounts(title, since: checked))
+        #expect(!ChangingTitle.onlySpinsOrCounts(checked, since: title))
+    }
+    #expect(ChangingTitle.onlySpinsOrCounts("⠋", since: "⠋"))
+}
+
+@Test func aFastSpinnerOrACountdownCostsNoPictures() async {
+    #expect(await picturesKept { "\(frames[$0 % frames.count]) codex" } == 30)
+    #expect(await picturesKept { "Tea in \((1_000 - $0) / 10)" } == 30)
+}
+
+@Test func aTitleWithNewWordsEveryTimeStillCostsPictures() async {
+    #expect(await picturesKept { "codex " + String(repeating: "x", count: $0 % 7 + 1) } == 0)
+}
+
+@Test func aWindowThatTurnsPrivateBetweenTwoSpinsNeverGetsIn() async {
+    let screen = Terminal()
+    screen.show("⠋ codex")
+    let flow = makeFlow(screen)
+    await flow.started(plan: plan(clearing: "⠋ codex"), displays: [1])
+    screen.pass(.milliseconds(100))
+    screen.show("⠙ codex")
+    arrive(on: flow, screen)
+    #expect(flow.held.count == 1)
+
+    screen.pass(.milliseconds(100))
+    screen.show("⠹ Private Browsing")
+    arrive(on: flow, screen)
+    #expect(flow.held.count == 1)
+    #expect(flow.ledger.snapshot.drops[.unjudgedWindow] == 1)
+
+    screen.pass(.milliseconds(100))
+    screen.show("⠸ codex")
+    let released = await flow.surveyed(
+        startedAt: screen.now,
+        plan: plan(clearing: nil),
+        displays: [1]
+    ) { _ in true }
+    .released
+    #expect(released.isEmpty)
+    #expect(flow.held.count == 0)
+}

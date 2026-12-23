@@ -26,8 +26,19 @@ public struct FillTicket: Equatable, Sendable {
         guard issuer == self.issuer, change == self.change, displayID == self.displayID,
             admitted.filter == filter, now - requestedAt <= Self.lifetime
         else { return .filterChanging }
-        guard admitted.windows == windows else { return .unjudgedWindow }
-        guard front == self.front else { return .frontChanged }
+        guard showsSameWindows(as: admitted) else { return .unjudgedWindow }
+        guard self.front.isStill(front) else { return .frontChanged }
         return nil
+    }
+
+    private func showsSameWindows(as admitted: CaptureGate.Admitted) -> Bool {
+        guard admitted.windows.count == windows.count else { return false }
+        return zip(windows, admitted.windows).allSatisfy { before, now in
+            if before == now { return true }
+            var renamed = before
+            renamed.title = now.title
+            return renamed == now && admitted.ordinaryProcessIDs.contains(now.processID)
+                && ChangingTitle.onlySpinsOrCounts(now.title, since: before.title)
+        }
     }
 }
