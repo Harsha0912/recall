@@ -343,7 +343,7 @@ struct ZoomNotesTests {
             try fixture.see(signal)
             #expect(controller.status.active == zoom)
             #expect(controller.status.episode == episode)
-            #expect(controller.status.caption == "Zoom · Others won't be recorded")
+            #expect(controller.status.caption == "Zoom · Others won’t be recorded")
         }
         try fixture.see(.none)
         #expect(fixture.events == ["zoom start", "zoom keep", "discard"])
