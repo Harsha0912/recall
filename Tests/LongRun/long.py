@@ -240,8 +240,25 @@ class Watch(threading.Thread):
                 say("  LINE", line)
         self.lines = lines
         if self.count % 6 == 0:
-            text = subprocess.run(["/usr/bin/vmmap", "-summary", str(pid)], capture_output=True, text=True).stdout
-            say("  REGIONS", " | ".join(re.sub(r"\s+", " ", line)[:90] for line in text.splitlines() if re.match(r"(MALLOC|IOSurface|VM_ALLOCATE|Stack |CoreMedia|CG |IOAccel|TOTAL)", line))[:1500])
+            kinds(pid)
+
+
+def kinds(pid):
+    try:
+        text = subprocess.run(["/usr/bin/footprint", str(pid)], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return say("  KINDS failed", str(error)[:100])
+    lines = [re.sub(r"\s+", " ", line).strip()[:90] for line in text.splitlines() if re.match(r"\s*[\d.]+ [KMG]?B\s", line)]
+    say("  KINDS", time.strftime("%H:%M:%S"), " | ".join(lines[:16])[:1500])
+
+
+def live_heap(when):
+    began = time.strftime("%H:%M:%S")
+    try:
+        text = subprocess.run(["/usr/bin/vmmap", "-summary", str(watch.recall.pid)], capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return say("  HEAP failed", str(error)[:100])
+    say("  HEAP", when, "app stopped by this look from", began, "to", time.strftime("%H:%M:%S"), "|", " | ".join(re.sub(r"\s+", " ", line)[:90] for line in text.splitlines() if re.match(r"(MALLOC|DefaultMalloc|IOSurface|VM_ALLOCATE|TOTAL|Physical)", line))[:1500])
 
 
 def command(*parts, limit=60):
@@ -516,7 +533,7 @@ def block(kind, length, cycle):
         drive(kind, length)
     done = watch.fresh_block()
     name = BREAKS[cycle % 4] if kind == "break" else kind
-    say("BLOCK" if watch.recall else "BASE", json.dumps({"kind": kind, "name": name, "cycle": cycle, "s": round(time.time() - done.began), "cpu": done.rates(), "off_s": round(done.off)}, separators=(",", ":")))
+    say("BLOCK" if watch.recall else "BASE", json.dumps({"at": time.strftime("%H:%M:%S"), "kind": kind, "name": name, "cycle": cycle, "s": round(time.time() - done.began), "cpu": done.rates(), "off_s": round(done.off)}, separators=(",", ":")))
     (rows if watch.recall else bases).append((kind, time.time() - done.began, done.rates()))
 
 
@@ -743,6 +760,8 @@ try:
                     raise SystemExit("RECALL KEEPS ENDING")
                 watch.recall = start_recall(False)
             block(kind, minutes * 60 * scale, cycle)
+            if kind == "still" and cycle in (0, cycles - 1):
+                live_heap("quiet, first hour" if cycle == 0 else "quiet, last hour")
             asked = question()
             if asked:
                 break
