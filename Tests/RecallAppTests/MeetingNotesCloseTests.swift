@@ -101,7 +101,7 @@ struct MeetingNotesCloseTests {
         defer { stage.clean() }
         try stage.fixture.audio(2)
         let (window, model) = try stage.open()
-        try await stage.wait("the transcript to load") { !model.draft.notes.isEmpty }
+        try await stage.wait("the transcript to load") { !model.draft.sections.isEmpty }
         #expect(!model.hasUncopiedEdits)
         window.performClose(nil)
         #expect(window.attachedSheet == nil)
@@ -144,6 +144,48 @@ struct MeetingNotesCloseTests {
         model.draft.title = ""
         #expect(try stage.key("w", .command, in: window))
         #expect(!window.isVisible)
+    }
+
+    @Test func movingToALineNeverSelectsItsText() async throws {
+        func field(_ view: NSView, _ text: String) -> NSTextField? {
+            if let field = view as? NSTextField, field.stringValue == text { return field }
+            return view.subviews.lazy.compactMap { field($0, text) }.first
+        }
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        model.draft.title = "Lantern review"
+        let page = try #require(window.contentView)
+        try await stage.wait("the title to show") { field(page, "Lantern review") != nil }
+        #expect(window.makeFirstResponder(field(page, "Lantern review")))
+        let editor = try #require(window.firstResponder as? NSTextView)
+        #expect(editor.selectedRange() == NSRange(location: 14, length: 0))
+    }
+
+    @Test func editingKeysWorkWithoutAnEditMenu() async throws {
+        func notes(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView, text.isEditable, !text.isFieldEditor { return text }
+            return view.subviews.lazy.compactMap { notes($0) }.first
+        }
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        let page = try #require(window.contentView)
+        try await stage.wait("the notes to show") { notes(page) != nil }
+        let text = try #require(notes(page))
+        #expect(window.makeFirstResponder(text))
+        text.insertText("Order the ninety", replacementRange: text.selectedRange())
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.draft.notes == "Order the ninety")
+        for (key, flags, left) in [
+            ("a", NSEvent.ModifierFlags.command, "Order the ninety"), ("x", .command, ""),
+            ("z", .command, "Order the ninety"), ("z", [.command, .shift], ""),
+            ("v", .command, "Order the ninety"),
+        ] {
+            #expect(try stage.key(key, flags, in: window))
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(model.draft.notes == left)
+        }
     }
 
     @Test func copyNotesKeepsTheTextThenCloses() async throws {
