@@ -1,0 +1,44 @@
+name: Browser reading
+
+on:
+  push:
+    branches: [test/browser-reading]
+
+concurrency:
+  group: browser-reading
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Build
+        timeout-minutes: 25
+        run: swift build --disable-keychain --product ReadHunt
+
+      - name: Try
+        timeout-minutes: 15
+        run: scripts/try-browser-reading.sh "$PWD/.build/debug/ReadHunt" "$PWD/results"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results
+          path: results
+          retention-days: 3

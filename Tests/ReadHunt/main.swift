@@ -3,7 +3,7 @@ import ApplicationServices
 import Foundation
 import RecallCore
 import RecallKit
-import RecallScreen
+@testable import RecallScreen
 import RecallStorage
 import Vision
 
@@ -134,8 +134,97 @@ func findLater(_ name: String, app: String) async throws {
     }
 }
 
+func askBrowser(_ name: String, _ way: String) throws {
+    guard let app = NSWorkspace.shared.frontmostApplication else { return say("\(name): no app") }
+    let front = app.bundleIdentifier ?? "none"
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(element, 1)
+    func ask(_ node: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(node, attribute as CFString, &value)
+        return result == .success ? value : nil
+    }
+    if way == "manual" || way == "enhanced" || way == "off" {
+        let attribute = way == "manual" ? "AXManualAccessibility" : "AXEnhancedUserInterface"
+        let on: CFBoolean = way == "off" ? kCFBooleanFalse : kCFBooleanTrue
+        let result = AXUIElementSetAttributeValue(element, attribute as CFString, on)
+        return say(
+            "\(name): asked \(front) \(attribute) \(way != "off"), answer \(result.rawValue)"
+        )
+    }
+    if way == "recall" {
+        let start = ContinuousClock.now
+        let reader = AccessibilityReader(textReuse: IdleTextReuse(secondsSinceInput: { 0 }))
+        guard let read = try reader.snapshot() else { return say("\(name): Recall got no window") }
+        let time = Int((ContinuousClock.now - start) / .milliseconds(1))
+        let reason = ScreenPrivacy.reason(
+            bundleID: read.bundleID,
+            windowTitle: read.windowTitle,
+            url: read.url,
+            exclusions: .defaults,
+            isBrowser: read.isBrowser
+        )
+        let left = reason.map { "\($0)" } ?? "none"
+        let check = AccessibilityFrontWindowCheck(exclusions: .defaults)
+        let windows = OnScreenWindow.all()
+        let own = ProcessInfo.processInfo.processIdentifier
+        let listed = FrontWindowJudge.frontWindow(in: windows, ownProcessID: own)
+        let video = FrontWindowJudge.verdict(
+            windows: windows,
+            ownProcessID: own,
+            filter: nil,
+            exclusions: .defaults,
+            unreadAddress: .leaveOut,
+            app: { AccessibilityFrontWindowCheck.app(processID: $0) },
+            read: check.read(_:window:)
+        )
+        say("\(name): window list title [\(listed?.title ?? "none")], video \(video)")
+        return say(
+            "\(name): Recall in \(front): marks \(marks(in: read.text).count), browser"
+                + " \(read.isBrowser.map { "\($0)" } ?? "unknown"), address \(read.url ?? "none"),"
+                + " title [\(read.windowTitle)], left out because \(left), \(time) ms"
+        )
+    }
+    guard let window = ask(element, kAXFocusedWindowAttribute),
+        CFGetTypeID(window) == AXUIElementGetTypeID()
+    else { return say("\(name): \(front) shares no window") }
+    let root = unsafeDowncast(window, to: AXUIElement.self)
+    let title = ask(root, kAXTitleAttribute) as? String ?? "none"
+    let document = ask(root, kAXDocumentAttribute) as? String ?? "none"
+    var waiting = [root]
+    var count = 0
+    var found: Set<Int> = []
+    var areas: [String] = []
+    var fields: [String] = []
+    while let node = waiting.popLast(), count < 5_000 {
+        count += 1
+        let role = ask(node, kAXRoleAttribute) as? String ?? "none"
+        let value = ask(node, kAXValueAttribute) as? String ?? ""
+        found.formUnion(marks(in: value))
+        if role == "AXWebArea" {
+            let url = ask(node, kAXURLAttribute)
+            areas.append((url as? URL)?.absoluteString ?? url as? String ?? "no address")
+        }
+        if role == "AXTextField" || role == "AXComboBox" {
+            let label = ask(node, kAXDescriptionAttribute) as? String ?? ""
+            let named = ask(node, kAXTitleAttribute) as? String ?? ""
+            fields.append("\(role) label [\(label)] title [\(named)] value [\(value.prefix(80))]")
+        }
+        waiting += (ask(node, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed()
+    }
+    say(
+        "\(name): \(front) shares \(count) parts, marks \(found.count), title [\(title)],"
+            + " document \(document),"
+            + " pages \(areas), fields \(fields)"
+    )
+}
+
 _ = NSApplication.shared
 if words[0] == "chat" { ChatWindow.run() }
+if words[0].hasPrefix("web:") {
+    try askBrowser(String(words[0].dropFirst(4)), words[1])
+    exit(0)
+}
 if words[0].hasPrefix("picture:") {
     try readPicture(words[1], String(words[0].dropFirst(8)))
     exit(0)
