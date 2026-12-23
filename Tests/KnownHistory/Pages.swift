@@ -27,6 +27,15 @@ text.font = .systemFont(ofSize: 15)
 text.layoutManager?.allowsNonContiguousLayout = false
 let panel = NSView(frame: .zero)
 panel.wantsLayer = true
+let bar = CALayer()
+bar.backgroundColor = NSColor.white.cgColor
+bar.frame = NSRect(x: 20, y: 20, width: 30, height: 60)
+panel.layer?.addSublayer(bar)
+var steps = 0
+Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
+    steps += 1
+    bar.frame.origin.x = CGFloat(20 + steps % 10 * 35)
+}
 let stack = NSStackView(views: [scroll, panel])
 stack.orientation = .horizontal
 stack.distribution = .fillEqually

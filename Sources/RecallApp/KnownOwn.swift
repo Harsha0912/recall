@@ -191,7 +191,7 @@ enum KnownOwn {
         let reader = FrameReader(database: database, files: files)
         var magenta = 0
         var unread = 0
-        for frame in frames.prefix(most) {
+        for frame in frames.suffix(most) {
             guard let image = try? await reader.image(of: frame) else {
                 unread += 1
                 continue
@@ -233,7 +233,7 @@ enum KnownOwn {
         let old = try await Task.detached {
             try await magentaFrames(database, files, since: expectedStart, most: 8)
         }.value
-        if old.magenta > 0 { sawMagenta = true }
+        sawMagenta = old.magenta > 0
         let lines = delegate.controller.state.sourceLines.map { String($0.prefix(120)) }
         KnownHistory.say("OWN before \(minutes): \(before.rows.count) moments, \(before.films.count) saved videos")
         KnownHistory.say("OWN recorder: " + lines.filter { $0.contains("rame") }.joined(separator: " / "))
@@ -244,7 +244,7 @@ enum KnownOwn {
         KnownHistory.say(
             "OWN video being recorded at the click: "
                 + (unsaved.map { "\(Int($0)) s not saved yet" } ?? "nothing saved yet")
-                + ", saved pictures from the period \(old.all), \(old.magenta) of the first 8 magenta, unread \(old.unread)"
+                + ", saved pictures from the period \(old.all), \(old.magenta) of the last 8 magenta, unread \(old.unread)"
         )
         let after = try records(database)
         let now = Dictionary(after.rows.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
@@ -387,9 +387,13 @@ enum KnownOwn {
         else { return }
         try await pages(until: clicked.addingTimeInterval(400), every: 20)
         try await checkFilm(clicked, 15, context)
+        paint = .magenta
         let secondDelete = first.addingTimeInterval(330 + 60 * 60)
         try await pages(until: secondDelete.addingTimeInterval(-10), every: 20)
-        _ = try await delete(60, long: "one", fewest: 20, delegate, context)
+        guard let last = try await delete(60, long: "one", fewest: 20, delegate, context)
+        else { return }
+        try await pages(until: last.addingTimeInterval(400), every: 20)
+        try await checkFilm(last, 60, context)
     }
 
     static func checkSame(_ context: CaptureContext) async throws {

@@ -57,7 +57,7 @@ config 300 300 300 1000 false
 turn "full, after a restart" "same,textsame,files"
 echo "PART full-text COMPLETE" >> "$p/night.log"
 pkill -f "$d/work.app"
-home="$two/data"; stage="$d/pages.app"; most=4800
+home="$two/data"; stage="$d/pages.app"; most=5700
 export RECALL_DATA_DIR="$home" RECALL_KEYCHAIN_SERVICE=invalid.recall.known-history-own KNOWN_HISTORY="$two"
 echo '{"skipped":["accessibility","screenRecording","microphone"]}' > "$home/onboarding.json"
 echo '{"paused":false,"callMode":false,"visualRecordEnabled":true}' > "$home/control.json"
