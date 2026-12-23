@@ -104,9 +104,13 @@ Depends on RecallCore and RecallStorage. Reading the screen, and the visual reco
 
 To see the reader work on your own Mac, run `RECALL_LIVE_AX=1 swift test --filter LiveAccessibility`. It prints what it read from the front app and every open browser. Your terminal app needs the Accessibility permission (System Settings, Privacy & Security, Accessibility).
 
+### RecallAudioEngine
+
+A small Objective-C target that only RecallAudio uses. It starts and stops the microphone's `AVAudioEngine` and turns an exception from macOS into an error, because Swift can't catch one.
+
 ### RecallAudio
 
-Depends on RecallCore, RecallStorage and FluidAudio (only its `Diarizer` trait). Audio capture and speech to text. `AudioRecorder` records the microphone and system audio, and `TranscriptionPipeline` turns each saved chunk into transcript rows. Only the files in `RecallAudio/Engines` import FluidAudio. "Audio capture" and "Transcription and speaker labels" below describe them.
+Depends on RecallAudioEngine, RecallCore, RecallStorage and FluidAudio (only its `Diarizer` trait). Audio capture and speech to text. `AudioRecorder` records the microphone and system audio, and `TranscriptionPipeline` turns each saved chunk into transcript rows. Only the files in `RecallAudio/Engines` import FluidAudio. "Audio capture" and "Transcription and speaker labels" below describe them.
 
 ### RecallEmbeddings
 
@@ -276,7 +280,7 @@ MicrophoneInput (AVAudioEngine tap)        SystemAudioInput (ScreenCaptureKit)
                        ChunkQueue (one task) -> AudioChunkHandler (transcription)
 ```
 
-- **Inputs.** `AudioInput` is the protocol between a device and a `StreamRecorder`. `MicrophoneInput` and `SystemAudioInput` are the real ones. Tests use `FakeAudioInput`, which hands over generated samples, so CI needs no microphone and no permission. Both real inputs check their permission without a dialog (`AVCaptureDevice.authorizationStatus`, `CGPreflightScreenCaptureAccess`) before every start.
+- **Inputs.** `AudioInput` is the protocol between a device and a `StreamRecorder`. `MicrophoneInput` and `SystemAudioInput` are the real ones. Tests use `FakeAudioInput`, which hands over generated samples, so CI needs no microphone and no permission. Both real inputs check their permission without a dialog (`AVCaptureDevice.authorizationStatus`, `CGPreflightScreenCaptureAccess`) before every start. On a Mac without a microphone, `StreamRecorder` looks for one again every 5 s.
 - **Chunking.** `AudioChunker` is a plain value with no threads or files. It judges every 30 ms frame with a `VoiceActivityDetector` (`EnergyVoiceDetector`, which tracks the room's noise floor) only to find a pause to cut at. Every sample lands in exactly one chunk. The numbers live in `ChunkingRules`.
 - **Saving.** `AudioSegmentSaver` encodes each chunk with `AACFile` in memory. It writes the encrypted clip into `media/audio/` and inserts the `AudioSegment`. At startup it removes any leftover clips from the temporary folder used by older releases.
 - **Handing over.** `ChunkQueue` passes saved chunks, with their `audioSegmentID`, to the `AudioChunkHandler` on its own task, so a slow model never holds up recording. It holds at most 40 chunks. Past that, chunks are still saved but not handed over.
@@ -538,7 +542,7 @@ The code has no comments. These are the facts the comments held that names and t
 - If the `audio_segments` row cannot be saved after the encrypted file is written, the saver deletes that file at once. Pause deletes files first, then their rows in one transaction, so a busy database cannot keep the audio. A failure is logged and tried again on the next change of state, and the catch-up skips those segments for the rest of the session.
 - `MicrophoneInput` puts every `AVAudioEngine` change under one recursive lock: the engine is not thread-safe, and macOS can post a configuration change from inside `start()`. The tap takes 4,096-frame buffers, about one every 85 ms.
 - When the default input is a Bluetooth headset and the Mac has a built-in microphone, `MicrophoneInput` records the built-in one (`MicrophoneDevice.builtInInsteadOfBluetooth`), so the headset stays in its music mode and its buttons keep controlling playback. It then watches the default input and starts again when that changes (`docs/decisions/2026-12-15-record-the-built-in-microphone-when-the-default-input-is-bluetooth.md`).
-- `AudioResampler` feeds `AVAudioConverter` one buffer at a time and answers "no data now", not "end of stream", so the converter keeps its filter state and the joins are clean. That needs one converter per input format, used by one thread at a time, in order. It mixes every channel to mono by averaging. The converter holds back a few milliseconds, so output is a little short until the next buffer.
+- `AudioResampler` feeds `AVAudioConverter` one buffer at a time and answers "no data now", not "end of stream", so the converter keeps its filter state and the joins are clean. That needs one converter per input format, used by one thread at a time, in order. The converter mixes channels with names, such as left and right. `AudioResampler` adds up numbered channels itself, because the converter turns those into silence (`docs/decisions/2026-12-23-add-up-numbered-microphone-inputs.md`). The converter holds back a few milliseconds, so output is a little short until the next buffer.
 - A stream that stops and keeps its chunk first waits for the audio already received to reach the chunker, then saves. A discard cancels that wait. A session counter ignores late audio from an older start, and `discardedUntil` drops device buffers that started before a delete. A busy flag keeps a start and a stop from overlapping; a stream switched back on while stopping restarts.
 - On quit the recorder gives the transcription queue at most 5 s (`quitWait`). What is not transcribed by then stays saved for the catch-up. The CLI and tests wait for everything.
 - Pause drops queued chunks, and on-disk ones from the last minute, but keeps open stretches, so audio already transcribed still gets its offline speaker pass. A delete drops the stretches too. A failed offline relabel keeps the live names.

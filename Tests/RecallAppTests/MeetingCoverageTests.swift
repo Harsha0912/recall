@@ -326,13 +326,13 @@ struct MeetingCoverageTests {
         model.refresh()
         try await settled()
         #expect(model.incomplete)
-        #expect(model.draft.notes.contains("Only part of the transcript was available."))
+        #expect(model.draft.export.contains("Only part of the transcript was available."))
         #expect(model.contextText.hasSuffix(MeetingNotesModel.incompleteNote))
         missing = false
         model.checkCoverage()
         try await settled()
         #expect(!model.incomplete)
-        #expect(!model.draft.notes.contains("Only part of the transcript was available."))
+        #expect(!model.draft.export.contains("Only part of the transcript was available."))
         #expect(!model.contextText.contains(MeetingNotesModel.incompleteNote))
         model.clear()
     }

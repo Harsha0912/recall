@@ -4,6 +4,7 @@ import Foundation
 import RecallCore
 import RecallScreen
 import RecallStorage
+import Testing
 
 struct VisualTestFolder {
     let folder: URL
@@ -128,10 +129,24 @@ final class FakeFrontWindow: FrontWindowCheck, @unchecked Sendable {
     }
 }
 
-func waitUntil(within seconds: Double = 60, _ condition: () async -> Bool) async throws {
+func ledgerWhereNoTimePasses() -> FrameLedger {
+    let start = ContinuousClock.now
+    return FrameLedger(now: { start }, write: { _ in })
+}
+
+struct WaitRanOut: Error {}
+
+func waitUntil(
+    within seconds: Double = 180,
+    sourceLocation: SourceLocation = #_sourceLocation,
+    _ condition: () async -> Bool
+) async throws {
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
         if await condition() { return }
         try await Task.sleep(for: .milliseconds(10))
     }
+    if await condition() { return }
+    Issue.record("Still waiting after \(seconds) seconds", sourceLocation: sourceLocation)
+    throw WaitRanOut()
 }

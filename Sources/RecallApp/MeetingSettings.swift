@@ -7,6 +7,8 @@ struct MeetingSettings: View {
     let caption: String?
     var mark: SettingsMark?
     let review: (MeetingReview) -> Void
+    static let soundNote =
+        "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time. If your settings leave out private windows, its notes use only your microphone, because Recall can’t always tell if a hidden browser window is private. Then there is no offer while the microphone is off. If your settings include private windows, Recall records sound from every tab in that browser, private windows too, until the call ends. Another call in that browser can keep it going."
 
     var body: some View {
         Section("Meeting notes") {
@@ -31,10 +33,8 @@ struct MeetingSettings: View {
                         }
                     }
                 }
-                Text(
-                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time, and records sound from every tab in that browser until the call ends. Another call in that browser can keep it going."
-                )
-                .foregroundStyle(.secondary)
+                Text(Self.soundNote)
+                    .foregroundStyle(.secondary)
                 Text(
                     "Detection can miss a call or mistake an audio check for a meeting. If confirmation is lost, automatic audio stops. Normal Recall recording continues."
                 )

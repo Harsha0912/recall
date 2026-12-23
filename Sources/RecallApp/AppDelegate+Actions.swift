@@ -72,6 +72,8 @@ extension AppDelegate {
                 return
             }
             showSettings(.general)
+        case .explainOtherCopy:
+            explainOtherCopy()
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
@@ -96,6 +98,8 @@ extension AppDelegate {
             pinFrontWindow()
         case .setAppHide(let app, let duration):
             setAppHide(app, duration: duration)
+        case .setNeverRecorded(let entry, let on):
+            setNeverRecorded(entry, on: on)
         case .toggleLocalServer:
             toggleLocalServer()
         case .toggleScreenImages:
@@ -121,10 +125,14 @@ extension AppDelegate {
         case .retry:
             controller.retryStartup { start() }
         case .quit:
-            NSApp.terminate(nil)
+            reopenMeetingNotes(atOnce: true)
+            meetingNotes.askBeforeDiscarding(.quitting) { NSApp.terminate(nil) }
         case .quitClosingConnections:
-            closesConnectionsOnQuit = true
-            NSApp.terminate(nil)
+            reopenMeetingNotes(atOnce: true)
+            meetingNotes.askBeforeDiscarding(.quitting) { [weak self] in
+                self?.closesConnectionsOnQuit = true
+                NSApp.terminate(nil)
+            }
         }
     }
 
@@ -154,6 +162,7 @@ extension AppDelegate {
                 try await Task.detached(priority: .utility) { try job.oldRecordings() }.value
             }
         }
+        settings.exclusionsInUse = { [weak self] in self?.context?.exclusions.current }
         if section == .first || section == .general { checkLocalUpdate() }
         if page == nil || settings.page != page {
             settings.present(section, state: controller.state)
@@ -273,6 +282,7 @@ extension AppDelegate {
         func isCurrent() -> Bool {
             canAccess(context) && watch.isStillThere()
         }
+        let asked = AskedWindow.Place.current
         let hasRecallWindows = WindowCopyRules.mayHaveRecordings(in: context.dataDirectory)
         guard
             DeleteDialogs.confirm(
@@ -298,13 +308,14 @@ extension AppDelegate {
             guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
             var isRetry = false
+            var place = asked
             while true {
                 searchPanel.dismiss()
                 let result = await delete(period, with: deleter, watch, isRetry: isRetry)
                 switch result {
                 case .success(let report):
                     guard let report else {
-                        if isRetry { DeleteDialogs.showMissedRetry(period) }
+                        if isRetry { await DeleteDialogs.showMissedRetry(period) }
                         return
                     }
                     controller.update {
@@ -315,18 +326,29 @@ extension AppDelegate {
                     guard isCurrent() else { return }
                     searchPanel.dismiss()
                     logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
-                    return DeleteDialogs.showResult(report)
+                    return await DeleteDialogs.showResult(report, askedFrom: place)
                 case .failure(let error):
                     logger.error("delete failed: \(String(describing: error), privacy: .private)")
                     guard isCurrent() else {
-                        if isRetry { DeleteDialogs.showUnfinishedRetry(period, error) }
+                        if isRetry { await DeleteDialogs.showUnfinishedRetry(period, error) }
                         return
                     }
+                    place = place.updated()
                     if let error = error as? ClockSetBack {
-                        return DeleteDialogs.showClockProblem(period, error)
+                        return await DeleteDialogs.showClockProblem(
+                            period,
+                            error,
+                            askedFrom: place
+                        )
                     }
-                    guard DeleteDialogs.wantsRetry(of: period, after: error) else { return }
-                    guard isCurrent() else { return DeleteDialogs.showMissedRetry(period) }
+                    guard
+                        await DeleteDialogs.wantsRetry(
+                            of: period,
+                            after: error,
+                            askedFrom: place
+                        )
+                    else { return }
+                    guard isCurrent() else { return await DeleteDialogs.showMissedRetry(period) }
                     isRetry = true
                 }
             }

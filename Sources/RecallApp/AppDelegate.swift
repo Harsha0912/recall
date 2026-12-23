@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if localUpdates != nil {
             writer.updateReady = { [unowned self] in
                 updateWorkIdle() && !controller.state.backupRemovalPending
+                    && !meetingNotes.blocksUpdates
             }
             writer.databaseSchema = { [unowned self] in try? context?.database.schemaVersion() }
         }
@@ -125,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         start()
         wireAppUpdater()
         followAppUpdater()
+        watchForOtherCopy()
     }
 
     private func showOnboardingIfNeeded(previous: AppStatus?) {
@@ -137,13 +139,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        reopenMeetingNotes(atOnce: true)
+        if meetingNotes.refusesToQuit() { return .terminateCancel }
         isQuitting = true
         PermissionGuide.shared.close()
         appUpdater.isQuitting = true
         let closing = remoteAccess.shutdown()
         meetings.shutdown()
         meetingPrompt.dismiss()
-        meetingNotes.close()
+        meetingNotes.forget()
         contextRange.shutdown()
         housekeeping?.invalidate()
         updateRequestPoll?.invalidate()
@@ -197,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard !isQuitting else { return }
                 context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
+                try ConfigFile.useSavedExclusions(in: &context)
                 let live = try makeSources(context: context)
                 self.context = context
                 todayReadAt = nil
@@ -341,8 +346,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let lastSourceRefresh, lastSourceRefresh > now { return }
             lastSourceRefresh = now
             lifecycleCoordinator.sourceLinesRead(lines, from: sources)
-            if lines != controller.state.sourceLines {
-                controller.update { $0.sourceLines = lines }
+            let isHeld = context?.exclusions.isChanging == true
+            if lines != controller.state.sourceLines || isHeld != controller.state.screenIsHeld {
+                controller.update {
+                    $0.sourceLines = lines
+                    $0.screenIsHeld = isHeld
+                }
             }
         }
     }
@@ -377,6 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.logger.log(
                     "control.json changed: paused \(state.paused), call mode \(state.callMode)"
                 )
+                self?.meetingNotes.forgetDeleted()
                 self?.controller.controlChanged(state)
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
@@ -399,7 +409,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch request.kind {
         case .serverOn: setLocalServer(enabled: true)
         case .serverOff: setLocalServer(enabled: false)
-        case .quit: RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        case .quit:
+            reopenMeetingNotes(atOnce: true)
+            if meetingNotes.refusesToQuit() {
+                statusWriter.quitRefusedAt = request.requestedAt
+                statusWriter.write(controller.state)
+            } else {
+                RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+            }
         }
     }
 

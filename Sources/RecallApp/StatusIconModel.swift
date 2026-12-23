@@ -85,7 +85,7 @@ struct StatusIconModel: Equatable {
         case .upgrading(let progress):
             (.starting, "Recall is upgrading its database, \(progress.percent)% done.")
         case .error(let message):
-            (.error, "Recall stopped: \(message)")
+            (.error, "Recall stopped: \(state.plainError(message))")
         }
     }
 }

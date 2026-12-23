@@ -144,7 +144,8 @@ extension FrontApp {
 
     static func choice(
         _ result: Result<URL, any Error>,
-        own: String? = Bundle.main.bundleIdentifier
+        own: String? = Bundle.main.bundleIdentifier,
+        action: String = "hide"
     ) -> (app: FrontApp?, problem: String?) {
         switch result {
         case .failure:
@@ -154,7 +155,7 @@ extension FrontApp {
                 return (nil, "Recall couldn’t identify that app, so nothing changed.")
             }
             guard app.bundleID.lowercased() != own?.lowercased() else {
-                return (nil, "Recall can’t hide itself here, so nothing changed.")
+                return (nil, "Recall can’t \(action) itself here, so nothing changed.")
             }
             return (app, nil)
         }

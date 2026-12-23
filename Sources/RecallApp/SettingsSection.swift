@@ -5,6 +5,7 @@ import RecallKit
 enum SettingsSection: String, CaseIterable, Identifiable {
     case recording = "Recording"
     case sound = "Calls & Sound"
+    case neverRecorded = "Never Recorded"
     case aiApps = "AI Apps on This Mac"
     case cloudApps = "Cloud AI Apps"
     case hiddenApps = "Hidden from AI"
@@ -18,19 +19,23 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let first = SettingsSection.recording
 
     static let sidebar: [[SettingsSection]] = [
-        [.recording, .sound],
+        [.recording, .sound, .neverRecorded],
         [.aiApps, .cloudApps, .hiddenApps],
         [.shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
     ]
 
     static let screenImagesSetup =
-        "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
+        ScreenImagesNotice.person + " "
+        + "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
         + "image access without prompts. Otherwise you review each request. For new "
         + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
         + "in Recording. Screens recorded without them can’t be shared."
 
     static let microphoneNote =
         "Saves speech your microphone hears, and its transcript. When off, nothing new is saved from the microphone, and meeting notes can’t use it. Earlier recordings stay."
+
+    static let noMicrophoneNote =
+        "No microphone is connected. Recall starts using one by itself when you connect it."
 
     static let callModeNote =
         "Records sound from other apps, including people on calls. Get their consent first."
@@ -47,6 +52,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "arrow.triangle.2.circlepath"
         case .recording: "record.circle"
         case .sound: "waveform"
+        case .neverRecorded: "nosign"
         case .aiApps: "sparkles"
         case .cloudApps: "cloud"
         case .hiddenApps: "eye.slash"
@@ -62,6 +68,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .recording: "What Recall saves from your screen."
         case .sound: "Your microphone, sound from other apps, and notes from your calls."
+        case .neverRecorded: "Apps and websites Recall leaves out from now on."
         case .aiApps: "Let Claude, Codex and other AI apps on this Mac search your history."
         case .cloudApps:
             "For AI apps that run online instead of on this Mac. Also called Remote MCP."
@@ -104,6 +111,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 checked: state.control.microphoneEnabled
             )
             entries.append(.info(Self.microphoneNote))
+            if state.lacksMicrophone { entries.append(.info(Self.noMicrophoneNote)) }
             if state.control.microphoneIsUnknown {
                 button("Keep Microphone Off", .control(.keepMicrophoneOff))
             }
@@ -171,7 +179,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 entries.append(.info(Self.screenImagesSetup))
             }
-        case .cloudApps: break
+        case .cloudApps, .neverRecorded: break
         case .hiddenApps:
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:
@@ -210,7 +218,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 if issue == .limited {
                     entries.append(
                         .info(
-                            "A privacy check can mute all system audio, including calls. If a browser is involved, save your work and quit the browser completely before reopening it."
+                            "A privacy check can mute all system audio, including calls. If a browser is involved, save your work, quit the browser completely and keep it closed while you need the sound."
                         )
                     )
                 }
@@ -227,6 +235,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             if let earlier = state.earlierRecordings {
                 entries.append(.info(earlier.text))
                 entries.append(.info(earlier.advice))
+            }
+            if !state.videoNote.isEmpty {
+                entries.append(.info(state.videoNote.joined(separator: " ")))
             }
             entries += state.sourceLines.map(MenuEntry.info)
         }

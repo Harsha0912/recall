@@ -246,16 +246,18 @@ enum FrontWindowJudge {
 }
 
 public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
-    public var exclusions: ExclusionList
+    private let list: LiveExclusions
+    public var exclusions: ExclusionList { list.current }
     public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
 
     public init(
         exclusions: ExclusionList,
+        live: LiveExclusions? = nil,
         urlReader: BrowserURLReader = BrowserURLReader(),
         detection: BrowserDetection = .shared
     ) {
-        self.exclusions = exclusions
+        list = live ?? LiveExclusions(exclusions)
         self.urlReader = urlReader
         self.detection = detection
     }

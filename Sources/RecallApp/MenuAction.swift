@@ -30,6 +30,7 @@ enum MenuAction: Equatable {
     case openSettings
     case settings(SettingsSection)
     case chooseUpdates
+    case explainOtherCopy
     case openDataFolder
     case openSearchPage
     case openRecentReplay
@@ -42,6 +43,7 @@ enum MenuAction: Equatable {
     case cancelContextRange
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
+    case setNeverRecorded(ExclusionEntry, Bool)
     case toggleLocalServer
     case toggleScreenImages
     case toggleGoogleDrive

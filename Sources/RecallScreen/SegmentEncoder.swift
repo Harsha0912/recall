@@ -73,7 +73,7 @@ final class SegmentEncoder {
         for _ in 0..<200 where !input.isReadyForMoreMediaData {
             try await Task.sleep(for: .milliseconds(5))
         }
-        guard input.isReadyForMoreMediaData else { return false }
+        guard input.isReadyForMoreMediaData else { throw EncoderTrouble.notReady }
         guard adaptor.append(pixelBuffer, withPresentationTime: time) else {
             throw writer.error ?? SegmentEncoderError.appendFailed
         }

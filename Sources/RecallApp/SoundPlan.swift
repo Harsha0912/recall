@@ -29,7 +29,9 @@ struct AudioCapture: Equatable, Sendable {
                 ? state.control.recordsMicrophone : state.control.recordsSystemAudio
             if status.hasPrefix("recording") {
                 recording.insert(stream)
-            } else if !(status.hasPrefix("off") && !wanted || status.hasPrefix("needs ")) {
+            } else if !(status.hasPrefix("off") && !wanted || status.hasPrefix("needs ")
+                || stream == .mic && status.hasPrefix("not connected"))
+            {
                 unknown.insert(stream)
             }
         }

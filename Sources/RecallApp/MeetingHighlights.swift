@@ -1,7 +1,7 @@
 import Foundation
 
 enum MeetingHighlights {
-    private enum Cue: String {
+    enum Cue: String {
         case decision = "Possible decision"
         case action = "Possible action"
         case question = "Possible question"
@@ -26,11 +26,32 @@ enum MeetingHighlights {
         }
     }
 
+    struct Pick {
+        let cue: Cue
+        let line: MeetingNotesLine
+        let quote: String
+    }
+
+    static func warning(partial: Bool) -> String {
+        "Unverified excerpts for review. English cues may miss other languages."
+            + (partial ? " Only part of the transcript was available." : "")
+    }
+
     static func draft(lines: [MeetingNotesLine], partial: Bool) -> String {
+        let picks = picks(lines: lines)
+        guard !picks.isEmpty else { return "" }
+        let excerpts = picks.map { pick in
+            let stamp = MeetingNotesRange.stamp(pick.line.time)
+            return "- \(pick.cue.rawValue) [\(stamp) · \(pick.line.stream)] “\(pick.quote)”"
+        }
+        return ([warning(partial: partial)] + excerpts).joined(separator: "\n")
+    }
+
+    static func picks(lines: [MeetingNotesLine]) -> [Pick] {
         var seen = Set<String>()
         var counts = [Cue: Int]()
-        var highlights = [String]()
-        var context = [String]()
+        var highlights = [Pick]()
+        var context = [Pick]()
         for line in lines {
             let quote = line.quote.trimmingCharacters(in: .whitespacesAndNewlines)
             guard quote.utf8.count <= 960, quote.count <= 240,
@@ -46,19 +67,15 @@ enum MeetingHighlights {
             let cue = Cue(quote)
             guard counts[cue, default: 0] < (cue == .context ? 3 : 2) else { continue }
             counts[cue, default: 0] += 1
-            let stamp = MeetingNotesRange.stamp(line.time)
-            let excerpt = "- \(cue.rawValue) [\(stamp) · \(line.stream)] “\(quote)”"
+            let pick = Pick(cue: cue, line: line, quote: quote)
             if cue == .context {
-                context.append(excerpt)
+                context.append(pick)
             } else {
-                highlights.append(excerpt)
+                highlights.append(pick)
             }
         }
 
         highlights.append(contentsOf: context.prefix(max(0, 3 - highlights.count)))
-        guard !highlights.isEmpty else { return "" }
-        var heading = "Unverified excerpts for review. English cues may miss other languages."
-        if partial { heading += " Only part of the transcript was available." }
-        return ([heading] + highlights).joined(separator: "\n")
+        return highlights
     }
 }

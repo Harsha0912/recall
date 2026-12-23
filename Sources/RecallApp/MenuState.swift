@@ -47,6 +47,7 @@ struct MenuState: Equatable {
     var lastMicEnd: Date?
     var today: TodaySummary?
     var sourceLines: [String] = []
+    var screenIsHeld = false
     var stillClosing: [String] = []
     var isPausing = false
     var showsVideoRemoval: Bool {
@@ -72,6 +73,7 @@ struct MenuState: Equatable {
     var updates: UpdateMenuState?
     var localUpdate: LocalUpdateMonitor.Progress?
     var appUpdate: AppUpdateMenuState?
+    var otherCopy: OtherCopy?
 
     var systemStatus: String {
         guard let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") }) else { return "" }
@@ -97,6 +99,11 @@ struct MenuState: Equatable {
         case limited = "System audio may be limited."
     }
 
+    var lacksMicrophone: Bool {
+        control.recordsMicrophone && phase == .recording
+            && sourceLines.contains { $0.hasPrefix("Audio: mic not connected") }
+    }
+
     var systemAudioWarning: String? {
         audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }
@@ -108,20 +115,65 @@ struct MenuState: Equatable {
             let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") })
         else { return nil }
         let system = systemStatus
+        let mutedByCheck =
+            system.hasPrefix("saving nothing (") && system.contains("; silenced: ")
         if audio.hasPrefix("Audio: failed to start") || audio.hasPrefix("Audio: stop still running")
             || audio.hasPrefix("Audio: not answering") || system.hasPrefix("not answering")
             || system.hasPrefix("off") || system.hasPrefix("needs ")
-            || system.hasPrefix("waiting to retry") || system.hasPrefix("saving nothing")
+            || system.hasPrefix("waiting to retry")
+            || system.hasPrefix("saving nothing") && !mutedByCheck
             || system.contains(", last save failed:")
         {
             return .unavailable
         }
-        if system.hasPrefix("recording (silenced:")
+        if mutedByCheck || system.hasPrefix("recording (silenced:")
             || sourceLines.contains(where: { $0.hasPrefix("  Recent window privacy check.") })
         {
             return .limited
         }
         return nil
+    }
+
+    var mutedSoundLines: [String] {
+        guard phase == .recording, permissionProblem == nil, audioIssue == .limited,
+            let start = systemStatus.range(of: "silenced: ")?.upperBound,
+            let end = systemStatus.range(of: ")", options: .backwards)?.lowerBound, start < end
+        else { return [] }
+        return ["App sound isn’t recorded"]
+            + [Self.muteHelp(String(systemStatus[start..<end]))].compactMap { $0 }
+            .filter { $0.count <= Self.longestMenuHelp }
+    }
+
+    private static let longestMenuHelp = 40
+
+    private static func muteHelp(_ reason: String) -> String? {
+        let unread = " window that could not be read"
+        let privateWindow = "a private window"
+        let blockedSite = "a blocked site"
+        var hidden: String?
+        for app in reason.components(separatedBy: "; ") {
+            let owner = app.range(of: " has a ")
+            let player = owner.map {
+                String(app[..<$0.lowerBound]).replacingOccurrences(of: " is playing and", with: "")
+            }
+            let facts = owner.map { "a " + app[$0.upperBound...] } ?? app
+            for fact in facts.replacingOccurrences(of: ", and ", with: ", ")
+                .replacingOccurrences(of: " and ", with: ", ").components(separatedBy: ", ")
+            {
+                if fact.hasPrefix("a "), fact.hasSuffix(unread) {
+                    let name = player ?? String(fact.dropFirst(2).dropLast(unread.count))
+                    return "Quit \(name) to record it"
+                }
+                for (words, situation) in [
+                    (privateWindow, "has a private window"),
+                    (blockedSite, "has a blocked site open"),
+                ] where fact.hasPrefix(words) && hidden == nil {
+                    let name = player ?? String(fact.dropFirst(words.count + " in ".count))
+                    hidden = "\(name) \(situation)"
+                }
+            }
+        }
+        return hidden
     }
 
     var phase: Phase {
@@ -162,7 +214,7 @@ struct MenuState: Equatable {
         case .away: "Paused while the screen is locked"
         case .needsPermission: "Needs Accessibility permission"
         case .upgrading(let progress): progress.line
-        case .error(let message): "Error: \(message)"
+        case .error(let message): "Error: \(detailedError(message))"
         }
     }
 
@@ -201,6 +253,7 @@ struct MenuState: Equatable {
                 "Recall couldn’t confirm the first pause. Finish setup or choose Pause Recording "
                 + "in the Recall menu. Then choose Retry."
         }
+        if let keyDeniedAdvice { return keyDeniedAdvice }
         return Self.preserveHistory
     }
 

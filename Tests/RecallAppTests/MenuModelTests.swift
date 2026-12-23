@@ -527,6 +527,85 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(state.menuWarning == nil)
 }
 
+@Test(arguments: [
+    ("recording (silenced: a synthetic window)", true),
+    ("saving nothing (no system audio arrived; silenced: a synthetic window)", true),
+    ("saving nothing (mostly silenced by a rule; silenced: a synthetic window)", true),
+    ("saving nothing (no system audio arrived)", false),
+    (
+        "saving nothing (no system audio arrived; silenced: a synthetic window), last save failed: synthetic",
+        false
+    ),
+])
+func mutedSystemAudioKeepsTheBrowserAdvice(system: String, advises: Bool) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.control.callMode = true
+    state.sourceLines = ["Audio: mic recording, system \(system)"]
+    #expect(state.menuWarning?.title == "System Audio Limited…")
+    let entries = SettingsSection.diagnostics.entries(for: state)
+    let advice = infoLines(entries).contains {
+        $0.contains("browser completely and keep it closed")
+    }
+    #expect(advice == advises)
+    let sendsToPermissions = buttons(entries).contains { $0.action == .settings(.permissions) }
+    #expect(sendsToPermissions == !advises)
+}
+
+@Test(arguments: [
+    ("a Safari window that could not be read", "Quit Safari to record it"),
+    (
+        "a private window in Safari and a Safari window that could not be read",
+        "Quit Safari to record it"
+    ),
+    ("a private window in Firefox", "Firefox has a private window"),
+    ("a blocked site in Safari", "Safari has a blocked site open"),
+    (
+        "Google Chrome is playing and has a window that could not be read",
+        "Quit Google Chrome to record it"
+    ),
+    (
+        "Google Chrome is playing and has a private window and a blocked site open",
+        "Google Chrome has a private window"
+    ),
+    (
+        "Google Chrome has a window that could not be read, and its sound process has not been seen",
+        "Quit Google Chrome to record it"
+    ),
+    (
+        "Google Chrome has a private window and a blocked site open, and its sound process has not been seen",
+        "Google Chrome has a private window"
+    ),
+    (
+        "Microsoft Edge has a blocked site open, and sound processes cannot be read",
+        "Microsoft Edge has a blocked site open"
+    ),
+    ("a private window in Safari Technology Preview Nightly", nil),
+    ("com.example.vault is excluded and has no window, and its sound has not been seen", nil),
+    ("the window list could not be read", nil),
+    ("the privacy check did not finish", nil),
+])
+func theMenuSaysWhenAppSoundIsMutedAndWhatHelps(reason: String, help: String?) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.control.callMode = true
+    for status in [
+        "recording (silenced: \(reason))",
+        "saving nothing (no system audio arrived; silenced: \(reason))",
+    ] {
+        state.sourceLines = ["Audio: mic recording, system \(status), 2 clips saved"]
+        let lines = infoLines(MenuModel.entries(for: state))
+        #expect(lines == ["Recording", "App sound isn’t recorded"] + [help].compactMap { $0 })
+    }
+    state.control.callMode = false
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording"])
+    state.control.callMode = true
+    state.sourceLines = [
+        "Audio: mic recording, system recording (Google Chrome has a window that could not be read; system audio is silenced while Google Chrome plays)"
+    ]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording"])
+}
+
 @Test func manualAndTimedPauseShowOnlyTheActualResumeTime() {
     var state = MenuState()
     state.control.paused = true
@@ -628,6 +707,65 @@ func partialFailuresPointToRecovery(_ line: String, _ status: String, _ section:
 }
 
 @Test(arguments: [
+    "Visual record: stopped (low disk space, video resumes at 6 GB free)",
+    "Visual record: failed to start: synthetic",
+    "Screen text: not answering after 10 s",
+])
+func aSkippedMicrophoneNeverHidesThatTheScreenIsNotSaved(_ failure: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.sourceLines = [failure, "Audio: mic needs Microphone permission, system off"]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording Limited"])
+    #expect(
+        state.menuWarning
+            == MenuButton(title: "Review Status…", action: .settings(.diagnostics))
+    )
+    let details = SettingsSection.diagnostics.entries(for: state)
+    #expect(details.contains(.info("Microphone Access Needed")))
+    #expect(buttons(details).contains { $0.action == .settings(.permissions) })
+    state.sourceLines[0] = "Visual record: recording"
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Microphone Access Needed"])
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}
+
+@Test(arguments: [
+    "mic waiting to retry (synthetic failure)",
+    "mic recording, last save failed: synthetic",
+])
+func aDeclinedScreenNeverHidesThatSpeechIsNotSaved(_ microphone: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    let declined = "Visual record: stopped (needs Screen Recording permission)"
+    state.sourceLines = [declined, "Audio: \(microphone), system off"]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording Limited"])
+    #expect(
+        state.menuWarning
+            == MenuButton(title: "Review Status…", action: .settings(.diagnostics))
+    )
+    state.sourceLines = [declined, "Audio: mic recording, system off"]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Screen Access Needed"])
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}
+
+@Test func aSkippedMicrophoneNeverHidesThatACallIsSilenced() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.control.callMode = true
+    let silenced = "system recording (silenced: a Safari window that could not be read)"
+    state.sourceLines = ["Audio: mic needs Microphone permission, " + silenced]
+    #expect(state.menuStatus == "Microphone Access Needed")
+    #expect(
+        state.menuWarning
+            == MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
+    )
+    state.sourceLines = ["Audio: mic needs Microphone permission, system recording"]
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}
+
+@Test(arguments: [
     (
         "Audio: mic recording, last save failed: synthetic, system off, 0 clips saved",
         "Audio: mic recording, system off, 1 clip saved"
@@ -670,6 +808,56 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(state.menuStatus == "Recording")
     #expect(state.menuWarning == nil)
     #expect(!SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
+}
+
+private let videoOff = ["Video isn’t being saved.", "Text in pictures isn’t read either."]
+private let someVideoLost = "Some video wasn’t saved."
+private let tryingAgain = "Recall is trying again by itself."
+private let ifThisStays = "If this stays, reopen Recall."
+private let reopenRecall = "Reopen Recall to fix it."
+
+@Test(arguments: [
+    (
+        "stopped (the video encoder stopped answering, text in pictures isn't read either), trying again in 40 s",
+        videoOff + [tryingAgain, ifThisStays]
+    ),
+    (
+        "stopped (the video encoder took no more pictures, text in pictures isn't read either)",
+        videoOff + [tryingAgain, ifThisStays]
+    ),
+    (
+        "stopped (the video encoder stopped answering too often, reopen Recall, text in pictures isn't read either)",
+        videoOff + [reopenRecall]
+    ),
+    ("not answering after 10 s", ["Video may not be saved right now.", ifThisStays]),
+    (
+        "recording, 4 frames kept, 0 segments saved, last failure: could not save video: the video encoder stopped answering",
+        [someVideoLost, tryingAgain, ifThisStays]
+    ),
+    (
+        "recording, 4 frames kept, 0 segments saved, last failure: could not encode a frame: the video encoder stopped answering too often, reopen Recall",
+        [someVideoLost, reopenRecall]
+    ),
+    (
+        "recording, 4 frames kept, 0 segments saved, last failure: could not save video: the video encoder stopped answering, recording again",
+        [someVideoLost, "Recall is recording again."]
+    ),
+])
+func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {
+    let line = "Visual record: " + video
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.sourceLines = [line]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording Limited"] + note)
+    let details = SettingsSection.diagnostics.entries(for: state)
+    #expect(details.contains(.info(note.joined(separator: " "))))
+    #expect(details.contains(.info(line)))
+    state.control.paused = true
+    #expect(state.videoNote.isEmpty)
+    state.control.paused = false
+    state.control.visualRecordEnabled = false
+    #expect(state.videoNote.isEmpty)
 }
 
 @Test func systemSaveFailuresStayScopedToCallMode() {
@@ -776,4 +964,24 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.earlierRecordings = EarlierRecordingsNote(count: 12, since: Date() - 8 * 86_400)
     #expect(state.menuWarning == nil)
     #expect(details().contains { $0.hasPrefix("12 recordings from before ") })
+}
+
+@Test func theMenuSaysThatAStuckListChangeStopsTheWholeScreen() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.sourceLines = ["Screen text: paused", "Visual record: not answering after 10 s"]
+    #expect(state.videoNote == ["Video may not be saved right now.", ifThisStays])
+    state.screenIsHeld = true
+    #expect(state.videoNote == ["Your screen isn’t being recorded right now.", ifThisStays])
+    #expect(state.menuStatus == "Recording Limited")
+    state.control.visualRecordEnabled = false
+    #expect(state.videoNote == ["Your screen isn’t being recorded right now.", ifThisStays])
+    #expect(state.menuStatus == "Recording Limited")
+    state.control.visualRecordEnabled = true
+    state.sourceLines = ["Screen text: stop still running", "Visual record: recording"]
+    #expect(state.videoNote == ["Your screen isn’t being recorded right now.", ifThisStays])
+    state.sourceLines = ["Screen text: recording", "Visual record: recording, 4 frames kept"]
+    #expect(state.videoNote.isEmpty)
+    #expect(state.menuStatus == "Recording")
 }

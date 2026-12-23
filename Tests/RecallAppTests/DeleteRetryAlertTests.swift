@@ -1,5 +1,6 @@
 import AppKit
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -29,4 +30,33 @@ import Testing
     #expect(pasteboard.string(forType: .string) == nil)
     #expect(answer([.alertSecondButtonReturn, .alertThirdButtonReturn]) == (true, 2))
     #expect(pasteboard.string(forType: .string)?.contains(DeleteDialogs.problemTitle) == true)
+}
+
+@MainActor private final class Answers {
+    var takes: [Bool] = []
+}
+
+@MainActor @Test func aDeletionToTryAgainOrWithAKeptPageLeavesTheKeyboardAlone() async {
+    let place = AskedWindow.Place(app: .current, windows: [])
+    for answer in [true, false] {
+        let answers = Answers()
+        let retries = await DeleteDialogs.wantsRetry(
+            of: DeletionPeriod(minutes: 15),
+            after: CocoaError(.fileWriteOutOfSpace),
+            askedFrom: place
+        ) { _, takesKeyboard, _ in
+            answers.takes.append(takesKeyboard)
+            return answer
+        }
+        #expect(retries == answer)
+        #expect(answers.takes == [false])
+    }
+    var records = DeletedRecords(moments: 3, purged: true)
+    records.mayHaveKeptOpenPage = true
+    let answers = Answers()
+    let report = DeletionReport(records: records)
+    await DeleteDialogs.showResult(report, askedFrom: place) { _, takesKeyboard, _ in
+        answers.takes.append(takesKeyboard)
+    }
+    #expect(answers.takes == [false])
 }

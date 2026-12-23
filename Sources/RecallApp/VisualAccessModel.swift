@@ -383,7 +383,8 @@ final class VisualAccessModel {
         case .issued:
             "Test card sent when the app asked. It contains no recording. Not confirmed yet."
         case .confirmed:
-            "Test card confirmed. The app read a generated card. Whether it gets a real image still depends on what was recorded."
+            "Test card confirmed. The app read a generated card. Whether it gets a real image still depends on what was recorded. "
+                + ScreenImagesNotice.brief
         case .mismatched:
             "Test card not confirmed. The app’s answer didn’t match. It can ask for a new card."
         case .expired:
@@ -418,16 +419,12 @@ final class VisualAccessModel {
 
     nonisolated private static func hint(_ issue: VisualLookupIssue) -> String {
         switch issue {
-        case .noMatch:
-            "No eligible image. If you just finished marking, wait a few seconds and try the same interval."
-        case .unverified:
-            "Unverified recording. Recall couldn’t verify these saved frames for sharing. Check Hidden from AI. For new recordings, turn on Save Screen Video and Steady Video Sampling."
+        case .noMatch, .unverified, .withheld:
+            ScreenImagesNotice.brief
         case .foreground:
             "Unverified recording. Recall couldn’t confirm which app was in front. Try an interval when you stayed in one app."
         case .otherDisplay:
             "Multiple displays. Another display was recorded within an hour of this time, so Recall can’t verify the active display."
-        case .withheld:
-            "No eligible image. No image passed all the recording and privacy checks. Try a different time."
         }
     }
 

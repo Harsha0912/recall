@@ -42,8 +42,14 @@ let package = Package(
         .target(name: "RecallScreen", dependencies: ["RecallCore", "RecallStorage"]),
 
         .target(
+            name: "RecallAudioEngine",
+            linkerSettings: [.linkedFramework("AVFAudio")]
+        ),
+
+        .target(
             name: "RecallAudio",
             dependencies: [
+                "RecallAudioEngine",
                 "RecallCore",
                 "RecallStorage",
                 .product(name: "FluidAudio", package: "FluidAudio"),
@@ -149,7 +155,7 @@ let package = Package(
         .testTarget(
             name: "RecallAudioTests",
             dependencies: [
-                "RecallAudio", "RecallCore", "RecallStorage",
+                "RecallAudio", "RecallAudioEngine", "RecallCore", "RecallStorage",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
         ),

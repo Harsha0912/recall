@@ -34,7 +34,10 @@ struct CaptureCommand: ParsableCommand {
             throw ExitCode.failure
         }
         let config = try ConfigFile.load(dataDirectory: data.directory)
-        let pipeline = try CapturePipeline.live(config: config)
+        let pipeline = try CapturePipeline.live(
+            config: config,
+            exclusions: LiveExclusions(config.exclusions)
+        )
 
         guard let interval else {
             print(try pipeline.captureOnce().logLine)

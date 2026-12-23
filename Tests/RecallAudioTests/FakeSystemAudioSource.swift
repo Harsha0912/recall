@@ -154,6 +154,8 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     var filters: [SystemAudioFilter] { lock.withLock { appliedFilters } }
     private var listingFails = false
     private var listings = 0
+    private var nextListings: [[ListedApp]] = []
+    private var onListing: (@Sendable (Int) -> Void)?
     private var failNextStart = false
     private var granted = AudioPermission.granted
     private var beforePermission: (@Sendable () -> Void)?
@@ -200,6 +202,14 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         lock.withLock { failNextStart = true }
     }
 
+    func answerNext(_ lists: [[ListedApp]]) {
+        lock.withLock { nextListings = lists }
+    }
+
+    func onEachListing(_ action: @escaping @Sendable (Int) -> Void) {
+        lock.withLock { onListing = action }
+    }
+
     func setPermission(_ permission: AudioPermission) {
         lock.withLock { granted = permission }
     }
@@ -244,11 +254,14 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     }
 
     func listedApps(session: Int) async throws -> [ListedApp] {
-        try lock.withLock {
+        let (listed, count, action) = try lock.withLock {
             listings += 1
             if listingFails { throw CocoaError(.featureUnsupported) }
-            return apps
+            let listed = nextListings.isEmpty ? apps : nextListings.removeFirst()
+            return (listed, listings, onListing)
         }
+        action?(count)
+        return listed
     }
 
     func start(

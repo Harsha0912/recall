@@ -143,6 +143,16 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
         )
     }
 
+    func encoderSilent(for wait: Duration) {
+        write("video not saved, the video encoder hasn't answered for \(wait.components.seconds) s")
+    }
+
+    func videoGivenUp(seconds: TimeInterval) {
+        write(
+            "video given up, the video encoder didn't answer, about \(Int(seconds.rounded())) s lost"
+        )
+    }
+
     public var snapshot: FrameTally {
         var found = lock.withLock { tally }
         found.surveys = surveys.snapshot

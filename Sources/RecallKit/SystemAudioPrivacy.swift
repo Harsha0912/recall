@@ -41,13 +41,23 @@ public enum SystemAudioPrivacy {
                 )
             )
         }
+        let unhandledApps = Set(
+            unhandled.compactMap { doubt -> String? in
+                guard case .unreadWindow(let app) = doubt else { return nil }
+                return app
+            }
+        )
+        let coveredApps = Set(whilePlaying.map(\.name)).subtracting(unhandledApps)
         let kept = Set(privacy.doubts).subtracting(covered).union(unhandled).sorted()
         return AudioSilence(
             bundleIDs: privacy.excludedBundleIDs,
             everything: !kept.isEmpty,
             reason: AudioPrivacy(excludedBundleIDs: [], doubts: kept).reason,
-            details: privacy.unreadWindows.map(\.line),
-            whilePlaying: whilePlaying
+            details: privacy.unreadWindows.map {
+                $0.line(silencesEverything: !coveredApps.contains($0.app))
+            },
+            whilePlaying: whilePlaying,
+            findings: privacy.findings
         )
     }
 }
