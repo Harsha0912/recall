@@ -707,6 +707,65 @@ func partialFailuresPointToRecovery(_ line: String, _ status: String, _ section:
 }
 
 @Test(arguments: [
+    "Visual record: stopped (low disk space, video resumes at 6 GB free)",
+    "Visual record: failed to start: synthetic",
+    "Screen text: not answering after 10 s",
+])
+func aSkippedMicrophoneNeverHidesThatTheScreenIsNotSaved(_ failure: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.sourceLines = [failure, "Audio: mic needs Microphone permission, system off"]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording Limited"])
+    #expect(
+        state.menuWarning
+            == MenuButton(title: "Review Status…", action: .settings(.diagnostics))
+    )
+    let details = SettingsSection.diagnostics.entries(for: state)
+    #expect(details.contains(.info("Microphone Access Needed")))
+    #expect(buttons(details).contains { $0.action == .settings(.permissions) })
+    state.sourceLines[0] = "Visual record: recording"
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Microphone Access Needed"])
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}
+
+@Test(arguments: [
+    "mic waiting to retry (synthetic failure)",
+    "mic recording, last save failed: synthetic",
+])
+func aDeclinedScreenNeverHidesThatSpeechIsNotSaved(_ microphone: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    let declined = "Visual record: stopped (needs Screen Recording permission)"
+    state.sourceLines = [declined, "Audio: \(microphone), system off"]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Recording Limited"])
+    #expect(
+        state.menuWarning
+            == MenuButton(title: "Review Status…", action: .settings(.diagnostics))
+    )
+    state.sourceLines = [declined, "Audio: mic recording, system off"]
+    #expect(infoLines(MenuModel.entries(for: state)) == ["Screen Access Needed"])
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}
+
+@Test func aSkippedMicrophoneNeverHidesThatACallIsSilenced() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.control.callMode = true
+    let silenced = "system recording (silenced: a Safari window that could not be read)"
+    state.sourceLines = ["Audio: mic needs Microphone permission, " + silenced]
+    #expect(state.menuStatus == "Microphone Access Needed")
+    #expect(
+        state.menuWarning
+            == MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
+    )
+    state.sourceLines = ["Audio: mic needs Microphone permission, system recording"]
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}
+
+@Test(arguments: [
     (
         "Audio: mic recording, last save failed: synthetic, system off, 0 clips saved",
         "Audio: mic recording, system off, 1 clip saved"
