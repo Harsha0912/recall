@@ -134,10 +134,12 @@ extension AppDelegate {
     }
 
     private func readTodayIfDue(now: Date = Date()) {
-        guard let moments = context?.database.moments else { return }
+        guard !isReadingToday, let moments = context?.database.moments else { return }
         if let last = todayReadAt, now.timeIntervalSince(last) < 60 { return }
         todayReadAt = now
+        isReadingToday = true
         Task {
+            defer { isReadingToday = false }
             let read = Task.detached(priority: .utility) {
                 try TodaySummary.read(from: moments)
             }

@@ -46,6 +46,22 @@ public struct RecentDeleter: Sendable {
         return report
     }
 
+    package func onOwnThread(
+        _ period: DeletionPeriod,
+        isRetry: Bool,
+        ifStillThere isStillThere: @escaping @Sendable () -> Bool
+    ) async -> Result<DeletionReport?, any Error> {
+        do {
+            let report = try await OwnThread.run { _ -> DeletionReport? in
+                guard isStillThere() else { return nil }
+                return try isRetry ? retry(period) : delete(period)
+            }
+            return .success(report)
+        } catch {
+            return .failure(error)
+        }
+    }
+
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
         var report = DeletionReport(records: DeletedRecords())
