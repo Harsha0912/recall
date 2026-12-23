@@ -139,6 +139,26 @@ func aSwitchBeforeEngineOwnershipRequestsARestart(initial: MicrophoneDevice) thr
     #expect(connected([1, 2], [1: 0]))
 }
 
+@Test func theLevelFollowsTheMicrophoneThatWasOpened() throws {
+    let route = try #require(
+        MicrophoneDevice.startup(
+            defaultInput: { airPods.id },
+            availableInputs: { [airPods, builtIn] },
+            watch: { true }
+        )
+    )
+    #expect(route.opened(pinned: true) == builtIn.id)
+    #expect(route.opened(pinned: false) == airPods.id)
+}
+
+@Test func onlyTheBuiltInMicrophoneDuringACallIsMadeLouder() {
+    #expect(MicrophoneDevice.gain(transport: builtIn.transport, channels: 3) == 5)
+    #expect(MicrophoneDevice.gain(transport: builtIn.transport, channels: 1) == 1)
+    #expect(MicrophoneDevice.gain(transport: builtIn.transport, channels: 2) == 1)
+    #expect(MicrophoneDevice.gain(transport: usb.transport, channels: 14) == 1)
+    #expect(MicrophoneDevice.gain(transport: nil, channels: 3) == 1)
+}
+
 @Test(arguments: [(0.0, UInt32(0)), (0, 1), (48000, 0)])
 func aDeviceWithoutARateOrChannelsHasNoSound(rate: Double, channels: UInt32) {
     #expect(!MicrophoneDevice.hasSound(rate: rate, channels: channels))

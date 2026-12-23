@@ -80,7 +80,12 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                     "\(format.sampleRate) Hz from a \(deviceRate) Hz microphone"
                 )
             }
-            let resampler = try AudioResampler(from: format)
+            let gain = MicrophoneDevice.gain(
+                transport: startup?.opened(pinned: usesBuiltIn)
+                    .flatMap(MicrophoneDevice.transport),
+                channels: format.channelCount
+            )
+            let resampler = try AudioResampler(from: format, gain: gain)
             let batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
             let firstBuffer = OSAllocatedUnfairLock(initialState: true)
             try SafeAudioEngine.installTap(on: input, bufferSize: 4096, format: format) {
@@ -94,8 +99,10 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 if isFirst {
                     let frames = buffer.frameLength
                     let rate = format.sampleRate
+                    let channels = format.channelCount
+                    let gain = resampler.gain
                     AudioLog.logger.info(
-                        "mic tap \(frames, privacy: .public) frames, \(rate, privacy: .public) Hz"
+                        "mic tap \(frames, privacy: .public) frames, \(rate, privacy: .public) Hz, \(channels, privacy: .public) channels, gain \(gain, privacy: .public)"
                     )
                 }
                 let samples = resampler.convert(buffer)
