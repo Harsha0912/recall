@@ -239,7 +239,11 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     )
                 }
             }
-            if state.soundRecorderIsStuck { entries.append(.info("If this stays, reopen Recall.")) }
+            if state.soundRecorderIsStuck, state.shownQuietStop == nil,
+                !state.videoNote.contains(where: { $0.contains("eopen") })
+            {
+                entries.append(.info(state.reopenAdvice))
+            }
             if state.permissionProblem != nil
                 || state.audioIssue == .unavailable && !state.soundRecorderIsStuck
                     && !state.onlySavingSoundFailed
