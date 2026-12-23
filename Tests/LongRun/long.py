@@ -744,10 +744,19 @@ def rounds():
     question()
     if None in lows:
         problems["NOT TESTED, a quiet stretch has no low"] += 1
+        say("ROUNDS VERDICT NOT MEASURED, see PROBLEMS")
     else:
         least = max(5, lows[1] * 0.03)
         up = [b - a > least for a, b in zip(lows[1:], lows[2:])]
-        say("ROUNDS VERDICT", "NOT A FULL TEST, see PROBLEMS |" if problems else "", "GROWS EVERY ROUND" if all(up) else "grew in one of two repeats, look at the numbers" if any(up) else f"no growth above {round(least, 1)} MB per round after the first", "| the first step also holds what is loaded once, such as the speech model")
+        if all(up):
+            verdict = "GROWS EVERY ROUND" + (", but see PROBLEMS" if problems else "")
+        elif problems:
+            verdict = "NOT MEASURED, see PROBLEMS"
+        elif any(up):
+            verdict = "GREW IN ONE OF TWO REPEATS, look at the numbers"
+        else:
+            verdict = f"no growth above {round(least, 1)} MB per round after the first"
+        say("ROUNDS VERDICT", verdict, "| rule: growth is when the lows after rounds 2 and 3 are each more than", round(least, 1), "MB above the one before")
 
 
 def score_tries():
