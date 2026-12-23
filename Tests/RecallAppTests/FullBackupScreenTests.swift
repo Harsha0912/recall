@@ -302,6 +302,18 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
         #expect(window.restore == nil)
     }
 
+    @MainActor @Test func finishingSetupLaterDoesNotOfferARestoreThatCannotRun() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-offer-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = OnboardingWindow(dataDirectory: folder)
+        window.restore = {}
+        window.isSetupUnfinished = { true }
+        #expect(window.makeModel(returning: false, moved: false).offersRestore)
+        #expect(window.makeModel(returning: true, moved: false).offersRestore)
+        #expect(!window.makeModel(returning: false, moved: false, asked: true).offersRestore)
+    }
+
     @Test func theCopiedCodeIsHiddenFromClipboardHistoryAndCleared() async throws {
         let board = NSPasteboard(name: .init("recall-test-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
@@ -697,6 +709,7 @@ private struct DriveErrorStandIn: Error {}
         controller.onChange = { resume.stateChanged($0) }
         let welcome = OnboardingWindow(dataDirectory: folder)
         resume.start = { welcome.startAfterResuming() }
+        welcome.isSetupUnfinished = { controller.state.isSetupUnfinished }
         try controller.perform(.pause)
         let window = welcome.makeWindow(model: welcome.makeModel(returning: false, moved: false))
         defer { window.close() }

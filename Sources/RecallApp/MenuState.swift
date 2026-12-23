@@ -45,6 +45,7 @@ struct MenuState: Equatable {
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var hasEverSaved: Bool?
+    private(set) var hasEarlierHistory: Bool?
     var hasReopenedSetup = false
     var lastScreenText: Date?
     var lastMicEnd: Date?
@@ -275,8 +276,14 @@ struct MenuState: Equatable {
             || openFailure.contains("Keychain password prompt")
     }
 
+    mutating func learnEarlierHistory(_ found: Bool?) {
+        guard hasEarlierHistory != true else { return }
+        hasEarlierHistory = found
+    }
+
     var isSetupUnfinished: Bool {
-        guard hasEverSaved == false, isDatabaseOpen, !isAway, stillClosing.isEmpty, !isPausing
+        guard hasEverSaved == false, hasEarlierHistory == false, isDatabaseOpen, !isAway,
+            stillClosing.isEmpty, !isPausing
         else { return false }
         return phase == .paused(until: nil)
     }

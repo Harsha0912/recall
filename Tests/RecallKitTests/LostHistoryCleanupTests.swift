@@ -237,6 +237,199 @@ func onlyTheNewHistorysOwnLeftoversGo(loss: HistoryLoss) throws {
     )
 }
 
+@Test func aNewHistoryKnowsWhetherFilesFromBeforeItAreThere() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    func isThere(_ database: RecallDatabase) throws -> Bool {
+        try EarlierHistory(database: database, folder: history.mediaFolder).hasUnlistedHistory()
+    }
+    let new = try history.open()
+    #expect(try !isThere(new))
+    _ = try history.loose("media/audio/notes.txt", age: -60)
+    #expect(try !isThere(new))
+    let page = try history.loose(
+        "coverage/media/page/2020-05-05/\(UUID().uuidString).cov.enc",
+        age: 5 * day
+    )
+    #expect(EarlierRecordingsNote.find(in: new, dataDirectory: history.folder) == nil)
+    #expect(try isThere(new))
+
+    let folder = page.deletingLastPathComponent().path
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+    }
+    #expect(throws: (any Error).self) { try isThere(new) }
+}
+
+@Test(arguments: ["there", "missing"])
+func aLinkedFolderLeavesOpenWhetherFilesFromBeforeAreThere(_ disk: String) throws {
+    for path in ["media/audio", "coverage/media/local"] + (disk == "missing" ? ["coverage"] : []) {
+        let history = SavedHistory()
+        defer { history.clean() }
+        let database = try history.open()
+        let link = history.folder.appendingPathComponent(path)
+        try? FileManager.default.removeItem(at: link)
+        try FileManager.default.createDirectory(
+            at: link.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        if disk == "there" { _ = try history.loose("disk/2020-05-05/a.m4a.enc", age: 5 * day) }
+        try FileManager.default.createSymbolicLink(
+            at: link,
+            withDestinationURL: history.folder.appendingPathComponent("disk")
+        )
+        #expect(throws: (any Error).self) {
+            try EarlierHistory(database: database, folder: history.mediaFolder).hasUnlistedHistory()
+        }
+    }
+}
+
+@Test func soundThatStillWaitsForTheHistoryIsNotNew() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let database = try history.open()
+    try history.record(-60, in: nil)
+    #expect(
+        try EarlierHistory(database: database, folder: history.mediaFolder).hasUnlistedHistory()
+    )
+}
+
+@Test func aDayThatGoesAwayDuringTheSearchLeavesTheAnswerOpen() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let database = try history.open()
+    let day = try history.loose("media/audio/2020-05-05/a.m4a.enc", age: 5 * day)
+        .deletingLastPathComponent()
+    #expect(throws: (any Error).self) {
+        try EarlierHistory(database: database, folder: history.mediaFolder).hasUnlistedHistory {
+            if $0.path == day.path { try FileManager.default.removeItem(at: day) }
+        }
+    }
+}
+
+@Test(arguments: [
+    "google-drive-on", "google-drive-forget", "media-lost.log", "discarded-video", "recall.db.old",
+    "recall copy.db", "recall.db-purge-pending", "google-drive-kept", "full-backup.json",
+    "full-backup-left", "full-backup-source.json", "restore-unfinished.json",
+])
+func whatOnlyAnOlderHistoryLeavesMakesTheAnswerOpen(_ name: String) throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let database = try history.open()
+    #expect(
+        try !OlderHistorySearch.finds(besides: database, in: history.folder, otherFolder: nil)
+    )
+    try Data().write(to: history.folder.appendingPathComponent(name))
+    #expect(throws: (any Error).self) {
+        try OlderHistorySearch.finds(besides: database, in: history.folder, otherFolder: nil)
+    }
+}
+
+@Test(arguments: [
+    "recall.db", "recall.db-backup-20200505-120000", "recall.db-wal",
+    "media/audio/2020-05-05/a.m4a.enc", "coverage/media/local/2020-05-05/a.mp4.enc",
+])
+func aHistoryLeftInTheOtherFolderCounts(_ path: String) throws {
+    let history = SavedHistory()
+    let old = SavedHistory()
+    defer {
+        history.clean()
+        old.clean()
+    }
+    let database = try history.open()
+    func finds() throws -> Bool {
+        try OlderHistorySearch.finds(besides: database, in: history.folder, otherFolder: old.folder)
+    }
+    #expect(try !finds())
+    _ = try old.loose("media/my song.mp3", age: day)
+    _ = try old.loose("recall.db-keys.lock", age: day)
+    #expect(try !finds())
+    let file = try old.loose(path, age: day)
+    #expect(try finds())
+    try FileManager.default.removeItem(at: file)
+    #expect(try !finds())
+    let linked = old.folder.appendingPathComponent("media/linked")
+    try FileManager.default.createSymbolicLink(
+        at: linked,
+        withDestinationURL: history.folder
+    )
+    #expect(throws: (any Error).self) { try finds() }
+}
+
+@Test func aLinkBetweenBothFoldersIsOneFolder() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let database = try history.open()
+    let link = history.folder.appendingPathExtension("link")
+    defer { try? FileManager.default.removeItem(at: link) }
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: history.folder)
+    #expect(try !OlderHistorySearch.finds(besides: database, in: history.folder, otherFolder: link))
+    try FileManager.default.removeItem(at: link)
+    try FileManager.default.createSymbolicLink(
+        at: link,
+        withDestinationURL: history.folder.appendingPathExtension("missing")
+    )
+    #expect(throws: (any Error).self) {
+        try OlderHistorySearch.finds(besides: database, in: history.folder, otherFolder: link)
+    }
+}
+
+@Test func aCopyFromBeforeAnUpgradeCountsWhenItIsOlderThanTheHistory() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    func isThere(_ database: RecallDatabase) throws -> Bool {
+        try EarlierHistory(database: database, folder: history.mediaFolder).hasUnlistedHistory()
+    }
+    let files = FileManager.default
+    let copy = history.folder.appendingPathComponent("recall.db-backup-20200505-120000")
+    let first = try history.open()
+    #expect(try !isThere(first))
+    try files.copyItem(at: history.file, to: copy)
+    try history.loseDatabase(.missing)
+    let next = try history.open()
+    #expect(try isThere(next))
+
+    let newer = history.folder.appendingPathComponent("recall.db-backup-20900505-120000")
+    try files.moveItem(at: copy, to: newer)
+    #expect(try !isThere(next))
+
+    for suffix in ["-wal", "-shm"] { try Data().write(to: URL(filePath: newer.path + suffix)) }
+    #expect(try !isThere(next))
+    try files.removeItem(at: newer)
+    #expect(throws: (any Error).self) { try isThere(next) }
+}
+
+@Test(arguments: ["google-drive-on", "recall copy.db", "link", "media", "coverage"])
+func whatCannotBeToldInTheOtherFolderLeavesTheAnswerOpen(_ name: String) throws {
+    let history = SavedHistory()
+    let old = SavedHistory()
+    let link = history.folder.appendingPathExtension("link")
+    defer {
+        history.clean()
+        old.clean()
+        try? FileManager.default.removeItem(at: link)
+    }
+    let database = try history.open()
+    try FileManager.default.createDirectory(at: old.folder, withIntermediateDirectories: true)
+    var other = old.folder
+    if name == "link" {
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: old.folder)
+        other = link
+    } else if ["media", "coverage"].contains(name) {
+        try FileManager.default.createDirectory(at: link, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: old.folder.appendingPathComponent(name),
+            withDestinationURL: link
+        )
+    } else {
+        try Data().write(to: old.folder.appendingPathComponent(name))
+    }
+    #expect(throws: (any Error).self) {
+        try OlderHistorySearch.finds(besides: database, in: history.folder, otherFolder: other)
+    }
+}
+
 @Test func deleteRecentAlsoRemovesUnlistedRecordingsFromThatTime() throws {
     let history = SavedHistory()
     defer { history.clean() }

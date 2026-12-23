@@ -90,6 +90,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     state.isDatabaseOpen = true
     state.control.paused = true
     state.hasEverSaved = false
+    state.learnEarlierHistory(false)
     let entries = MenuModel.entries(for: state)
     #expect(entries.first == .info("Paused • Setup Not Finished"))
     #expect(
@@ -107,15 +108,29 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(later.contains(.openSettings))
 }
 
+@Test func finishingSetupAndTwoCopiesBothStayInTheMenu() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    state.hasEverSaved = false
+    state.learnEarlierHistory(false)
+    state.otherCopy = OtherCopy(mine: URL(filePath: "/a"), other: URL(filePath: "/b"))
+    let actions = buttons(MenuModel.entries(for: state)).map(\.action)
+    #expect(actions.filter { $0 == .finishSetup }.count == 1)
+    #expect(actions.filter { $0 == .explainOtherCopy }.count == 1)
+}
+
 @Test(arguments: [
     "saved", "unknown", "timed", "recording", "closed", "upgrading", "locked", "asleep", "pausing",
-    "failed", "lost",
+    "failed", "lost", "older recordings", "older recordings removed", "search failed",
 ])
 func otherwiseSetupIsNotMentioned(_ reason: String) {
     var state = MenuState()
     state.isDatabaseOpen = true
     state.control.paused = true
     state.hasEverSaved = false
+    #expect(!state.isSetupUnfinished)
+    state.learnEarlierHistory(false)
     #expect(state.isSetupUnfinished)
     switch reason {
     case "saved": state.hasEverSaved = true
@@ -132,6 +147,11 @@ func otherwiseSetupIsNotMentioned(_ reason: String) {
     case "asleep": state.isAsleep = true
     case "pausing": state.isPausing = true
     case "lost": state.markDatabaseLost()
+    case "older recordings": state.learnEarlierHistory(true)
+    case "older recordings removed":
+        state.learnEarlierHistory(true)
+        state.learnEarlierHistory(false)
+    case "search failed": state.learnEarlierHistory(nil)
     default: state.openFailure = "synthetic failure"
     }
     #expect(!state.isSetupUnfinished)

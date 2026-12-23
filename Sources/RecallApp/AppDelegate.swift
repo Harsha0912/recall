@@ -280,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.initialPauseUnconfirmed = false
                     $0.backupRemovalPending = pending
                     $0.hasEverSaved = hasEverSaved
+                    $0.learnEarlierHistory(nil)
                 }
                 startupRecovery = nil
                 signOutAfterAnUnfinishedSetup()

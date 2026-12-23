@@ -436,12 +436,17 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
         loginItem: LoginItem(service: FakeLoginItemService()),
         check: { report(.granted, .granted, .denied) }
     )
+    var time = ContinuousClock.now
+    model.now = { time }
     #expect(model.keepsRecording && model.pauseNote != nil)
     state.isDatabaseOpen = true
     state.hasEverSaved = true
     model.refresh()
     #expect(model.keepsRecording && model.pauseNote != nil)
     state.hasEverSaved = false
+    model.refresh()
+    #expect(model.keepsRecording && model.pauseNote != nil)
+    state.learnEarlierHistory(false)
     model.refresh()
     #expect(!model.keepsRecording && model.pauseNote == nil)
     let window = owner.makeWindow(model: model)
@@ -452,6 +457,11 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
     #expect(window.contentViewController === setup)
     #expect(try control.read().paused)
     model.refresh()
+    #expect(model.hasJustChanged)
+    setup.rootView.onFinish()
+    #expect(try control.read().paused)
+    time += .seconds(1)
+    model.refresh()
     #expect(!model.hasJustChanged)
 
     state.pausedUntil = Date(timeIntervalSince1970: 2_000_000_000)
@@ -460,6 +470,7 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
     #expect(try control.read().paused)
     #expect(model.keepsRecording)
 
+    time += .seconds(1)
     model.refresh()
     state.pausedUntil = nil
     setup.rootView.onFinish()
@@ -467,11 +478,43 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
     #expect(window.contentViewController === setup)
     #expect(try control.read().paused)
 
-    model.refresh()
+    time += .seconds(1)
     setup.rootView.onFinish()
     #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
     #expect(try !control.read().paused)
     #expect(!window.isVisible)
+}
+
+@MainActor
+@Test func finishingSetupLaterNeverEndsAPauseChosenSince() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    try control.write(RecordingState(paused: true))
+    var isUnfinished = true
+    let owner = OnboardingWindow(dataDirectory: directory)
+    owner.isSetupUnfinished = { isUnfinished }
+    let model = owner.makeModel(
+        returning: false,
+        moved: false,
+        asked: true,
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) }
+    )
+    let window = owner.makeWindow(model: model)
+    defer { withExtendedLifetime(owner) { window.close() } }
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    #expect(!model.keepsRecording && model.pauseNote == nil)
+
+    isUnfinished = false
+    let end = Date(timeIntervalSince1970: 2_000_000_000)
+    try control.write(RecordingState(paused: true, pausedUntil: end))
+    setup.rootView.onFinish()
+
+    #expect(model.keepsRecording && model.pauseNote != nil)
+    #expect(window.contentViewController === setup)
+    #expect(try control.read().pausedUntil == end)
 }
 
 @MainActor
@@ -556,6 +599,42 @@ func finishingSetupReplacesTheReopenedWindowThatCannotStart(moved: Bool) throws 
     #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
     owner.closeLastPage()
     #expect(owner.window == nil)
+}
+
+@MainActor
+@Test func finishingSetupLaterComesForwardAsAnAskedForWindow() throws {
+    _ = NSApplication.shared
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    try RecordingControl(dataDirectory: directory).write(RecordingState(paused: true))
+    let owner = OnboardingWindow(dataDirectory: directory)
+    var presented: [NSWindow] = []
+    owner.present = { presented.append($0) }
+    var isUnfinished = true
+    let end = Date(timeIntervalSince1970: 2_000_000_000)
+    owner.isSetupUnfinished = { isUnfinished }
+    let model = owner.makeModel(
+        returning: false,
+        moved: false,
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) }
+    )
+    let window = owner.makeWindow(model: model)
+    defer { withExtendedLifetime(owner) { window.close() } }
+    owner.showSetup()
+    #expect(presented == [window])
+    owner.show()
+    #expect(presented == [window])
+
+    isUnfinished = false
+    let control = RecordingControl(dataDirectory: directory)
+    try control.write(RecordingState(paused: true, pausedUntil: end))
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    setup.rootView.onFinish()
+    #expect(window.contentViewController === setup)
+    #expect(model.keepsRecording)
+    #expect(try control.read().pausedUntil == end)
 }
 
 @MainActor

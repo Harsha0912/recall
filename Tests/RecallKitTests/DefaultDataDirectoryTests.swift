@@ -73,6 +73,28 @@ private func support(_ home: URL) -> String {
     #expect(RecallConfig.defaultDataDirectory(home: home).path == support(home))
 }
 
+@Test func eachDefaultFolderKnowsTheOther() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let current = URL(fileURLWithPath: support(home), isDirectory: true)
+    let old = home.appendingPathComponent("Recall", isDirectory: true)
+    func other(_ folder: URL) -> String? {
+        RecallConfig.otherDefaultDirectory(for: folder, home: home)?.path
+    }
+
+    #expect(other(current) == old.path)
+    #expect(other(old) == current.path)
+    #expect(other(home.appendingPathComponent("elsewhere")) == nil)
+
+    try touch(old.appendingPathComponent(".git/HEAD"))
+    #expect(other(current) == nil)
+
+    let moved = home.appendingPathComponent("moved")
+    try FileManager.default.moveItem(at: old, to: moved)
+    try FileManager.default.createSymbolicLink(at: old, withDestinationURL: moved)
+    #expect(other(current) == old.path)
+}
+
 @Test func theOldFolderCheckLooksForTheRealDatabaseName() {
     #expect(RecallConfig.legacyDatabaseFileName == RecallDatabase.fileName)
 }
