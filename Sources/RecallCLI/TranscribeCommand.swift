@@ -152,7 +152,7 @@ struct TranscribeCommand: AsyncParsableCommand {
         makeDiarizer: @escaping @Sendable () -> (any Diarizer)?
     ) async throws {
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print("No recordings yet.")
+            print(MissingDatabase.line(in: data.directory))
             return
         }
         let pipeline = TranscriptionPipeline(

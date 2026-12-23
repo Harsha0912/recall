@@ -791,3 +791,18 @@ private func toolText(_ reply: [String: Any]) -> String {
         #expect(description.hasSuffix(MCPTools.savedInPart))
     }
 }
+
+@Test func aMissingDatabaseBesideItsCopyDoesNotSuggestOpeningRecallAtOnce() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(
+        path: "recall-missing-\(UUID().uuidString)"
+    )
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    #expect(MCPTools.nothingRecorded(in: folder.path).contains("had not recorded anything"))
+    try Data("copy".utf8).write(
+        to: folder.appending(path: "recall.db-backup-20261201-120000")
+    )
+    let text = MCPTools.nothingRecorded(in: folder.path)
+    #expect(text.contains("make a copy of the whole folder"))
+    #expect(!text.contains("let it record"))
+}
