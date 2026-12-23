@@ -35,9 +35,18 @@ nonisolated enum MeetingSignalHardware {
         -> MeetingSignalSnapshot?
     {
         guard #available(macOS 14.2, *) else { return nil }
+        return sample(enabled: enabled, access: access, users: soundUsers, held: heldAssertions)
+    }
+
+    static func sample(
+        enabled: Set<MeetingApp>,
+        access: () -> MeetingAccess?,
+        users: () -> [SoundUser]?,
+        held: () -> [NSNumber: [[String: Any]]]?
+    ) -> MeetingSignalSnapshot? {
         let meet = enabled.contains(.meet)
-        guard let users = soundUsers(), let activity = activity(of: users, meet: meet),
-            let held = heldAssertions(),
+        guard let users = users() ?? users(), let activity = activity(of: users, meet: meet),
+            let held = held(),
             let assertions = assertions(in: held)
         else { return nil }
         var snapshot = MeetingSignalSnapshot(
@@ -89,10 +98,12 @@ nonisolated enum MeetingSignalHardware {
             guard let rawPID = number(object, kAudioProcessPropertyPID),
                 rawPID > 0, rawPID <= UInt32(Int32.max)
             else { return nil }
+            let bundle = bundle(object)
+            if bundle == nil, number(object, kAudioProcessPropertyPID) == nil { return nil }
             users.append(
                 SoundUser(
                     pid: Int32(rawPID),
-                    bundle: bundle(object),
+                    bundle: bundle,
                     input: input > 0,
                     output: output > 0
                 )
