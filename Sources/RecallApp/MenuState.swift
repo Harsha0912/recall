@@ -157,7 +157,8 @@ struct MenuState: Equatable {
     }
 
     var mutedSoundLines: [String] {
-        guard phase == .recording, permissionProblem == nil, audioIssue == .limited,
+        guard phase == .recording, audioIssue == .limited,
+            permissionProblem == nil || permissionProblem == Self.microphoneAccessNeeded,
             let start = systemStatus.range(of: "silenced: ")?.upperBound,
             let end = systemStatus.range(of: ")", options: .backwards)?.lowerBound, start < end
         else { return [] }
