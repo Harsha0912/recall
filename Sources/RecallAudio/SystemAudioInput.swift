@@ -369,9 +369,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             self?.captureStopped($0, capture: 0, session: current)
         }
         let authorized: @Sendable () -> Bool = { [weak self] in
-            guard let self, self.inspectionGeneration(session: current) == generation else {
-                return false
-            }
+            guard let self, !self.endsForSavedPause(generation: generation),
+                self.inspectionGeneration(session: current) == generation
+            else { return false }
             return self.lock.withLock { self.session == current && self.filter != nil }
         }
         let started = await withinSourceDeadline { [source] in
@@ -420,6 +420,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         Self.log(effective)
         windowEvents?.start { [weak self] in self?.windowChanged(session: current) }
         startRefreshing(session: current)
+    }
+
+    private func endsForSavedPause(generation: Int) -> Bool {
+        guard !meeting.isManual, savedControl().paused else { return false }
+        meeting.end(generation: generation)
+        return true
     }
 
     func stop() async {
