@@ -413,12 +413,7 @@ extension AppDelegate {
     ) async -> Result<DeletionReport?, any Error> {
         controller.update { $0.deletionsRunning += 1 }
         defer { controller.update { $0.deletionsRunning -= 1 } }
-        return await Task.detached {
-            Result {
-                guard watch.isStillThere() else { return nil }
-                return try isRetry ? deleter.retry(period) : deleter.delete(period)
-            }
-        }.value
+        return await deleter.onOwnThread(period, isRetry: isRetry) { watch.isStillThere() }
     }
 
     func retentionJob(

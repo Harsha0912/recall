@@ -110,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let fullBackupWindow = FullBackupWindow()
     let secretClipboard = SecretClipboard()
     var todayReadAt: Date?
+    var isReadingToday = false
     var backupCheckDue = Date.distantPast
     let backupRemovalCheck = BackupRemovalCheck()
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
