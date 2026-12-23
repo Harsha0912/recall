@@ -110,6 +110,7 @@ struct MeetingNotesPage: View {
             )
             .textFieldStyle(.plain)
             .font(.largeTitle.bold())
+            .accessibilityLabel("Meeting title")
             Text("\(model.app.displayName)  ·  \(model.range.shown())")
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
@@ -121,6 +122,7 @@ struct MeetingNotesPage: View {
                     axis: .vertical
                 )
                 .textFieldStyle(.plain)
+                .accessibilityLabel("Names or tags")
                 if !model.draft.participants.isEmpty, !model.draft.usedInvite {
                     Text("Not confirmed as present").font(.callout).foregroundStyle(.secondary)
                         .fixedSize()
@@ -141,6 +143,9 @@ struct MeetingNotesPage: View {
                             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                         }
                         .font(.callout)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Warning: \(notice)")
+                        .accessibilityAddTraits(.isStaticText)
                     }
                 }
                 .padding(.top, 8)
@@ -204,7 +209,7 @@ struct MeetingNotesPage: View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             if section == .todos {
                 Toggle(
-                    item.isBlank ? "To-do" : item.text,
+                    item.isBlank ? section.line : item.text,
                     isOn: Binding(
                         get: { item.done },
                         set: { _ in model.toggle(item.id, in: section) }
@@ -227,6 +232,7 @@ struct MeetingNotesPage: View {
             )
             .textFieldStyle(.plain)
             .labelsHidden()
+            .accessibilityLabel(section.line)
             .strikethrough(item.done)
             .foregroundStyle(item.done ? .secondary : .primary)
             .focused($focus, equals: item.id)

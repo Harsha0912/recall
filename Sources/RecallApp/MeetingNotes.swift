@@ -82,6 +82,15 @@ enum MeetingNotesSection: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    var line: String {
+        switch self {
+        case .todos: "To-do"
+        case .decisions: "Decision"
+        case .questions: "Question"
+        case .quotes: "Quote"
+        }
+    }
+
     init(_ cue: MeetingHighlights.Cue) {
         self =
             switch cue {
