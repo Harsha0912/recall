@@ -134,7 +134,79 @@ func findLater(_ name: String, app: String) async throws {
     }
 }
 
+func value(_ node: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    var found: CFTypeRef?
+    let result = AXUIElementCopyAttributeValue(node, attribute as CFString, &found)
+    return result == .success ? found : nil
+}
+
+func text(_ node: AXUIElement, _ attribute: String) -> String {
+    let found = value(node, attribute)
+    let read = found as? String ?? (found as? URL)?.absoluteString ?? ""
+    return String(read.prefix(70))
+}
+
+func browserParts(_ name: String) {
+    guard let app = NSWorkspace.shared.frontmostApplication else { return }
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(element, 1)
+    let windows = value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    say("\(name): \(windows.count) windows")
+    for (index, window) in windows.enumerated() {
+        var waiting = [(window, 0)]
+        var count = 0
+        while let (node, depth) = waiting.popLast(), count < 400 {
+            count += 1
+            let role = text(node, kAXRoleAttribute)
+            let classes = value(node, "AXDOMClassList") as? [String] ?? []
+            let names = [
+                kAXSubroleAttribute, "AXDOMIdentifier", kAXTitleAttribute,
+                kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXValueAttribute,
+                kAXURLAttribute, "AXLanguage",
+            ]
+            let facts = names.compactMap { attribute in
+                let found = text(node, attribute)
+                return found.isEmpty ? nil : "\(attribute.dropFirst(2))=[\(found)]"
+            }
+            let line = facts.joined(separator: " ")
+            say("PART \(index) \(depth) \(role) \(line) classes \(classes)")
+            guard role != "AXWebArea" else { continue }
+            let children = value(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            waiting += children.reversed().map { ($0, depth + 1) }
+        }
+    }
+}
+
+func watchBrowser(_ name: String) {
+    let start = ContinuousClock.now
+    var last: [String] = []
+    while ContinuousClock.now - start < .seconds(12) {
+        let apps = NSRunningApplication.runningApplications(
+            withBundleIdentifier: "org.mozilla.firefox"
+        )
+        var seen: [String] = []
+        for app in apps {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.25)
+            for window in value(element, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+                let title = value(window, kAXTitleAttribute) as? String
+                let page = BrowserURLReader().page(in: AXElementNode(element: window))
+                let parts = (value(window, kAXChildrenAttribute) as? [AXUIElement])?.count ?? -1
+                seen.append("[\(title ?? "no title")] \(parts) parts, \(page)")
+            }
+        }
+        if seen != last {
+            let time = Int((ContinuousClock.now - start) / .milliseconds(1))
+            say("\(name): \(time) ms \(seen)")
+            last = seen
+        }
+        usleep(15_000)
+    }
+}
+
 func askBrowser(_ name: String, _ way: String) throws {
+    if way == "parts" { return browserParts(name) }
+    if way == "watch" { return watchBrowser(name) }
     guard let app = NSWorkspace.shared.frontmostApplication else { return say("\(name): no app") }
     let front = app.bundleIdentifier ?? "none"
     let element = AXUIElementCreateApplication(app.processIdentifier)
