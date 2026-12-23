@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RecallAudio
+import os
 
 struct MeetingOffer: Equatable {
     let id: UUID
@@ -87,6 +88,11 @@ final class MeetingController {
         var gaveUp: Bool { self == .refused || self == .lost }
     }
 
+    private enum SoundEnd: String {
+        case over, unclear, late, paused, stopped, settings, refused
+    }
+
+    private static let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "audio")
     static let longestEnding: Duration = .seconds(5)
     static let longestSoundWait: TimeInterval = 3
 
@@ -140,7 +146,13 @@ final class MeetingController {
     private var waitingSince: ContinuousClock.Instant?
     private var start: Date?
     private var lastSeen: Date?
-    private var sound = Sound.off
+    private var soundEnd = SoundEnd.refused
+    private var sound = Sound.off {
+        didSet {
+            guard oldValue == .on, sound != .on else { return }
+            Self.logger.log("call sound ended: \(self.soundEnd.rawValue, privacy: .public)")
+        }
+    }
     private var hiddenCall: MeetingEndpoint?
     private var endedSound: (id: UUID, at: ContinuousClock.Instant, lastSeen: Date?, saved: Bool)?
     private var soundCameLate = false
@@ -209,6 +221,7 @@ final class MeetingController {
                 if let pending = consent.prompt { consent.accept(pending) }
                 reconcile(fresh: false)
             } else {
+                soundEnd = .settings
                 interrupt()
             }
         }
@@ -274,6 +287,7 @@ final class MeetingController {
         }
         let instant = clock()
         if let lastSignal, instant - lastSignal >= .milliseconds(2400) {
+            soundEnd = .late
             interrupt(lapsing: true)
         }
         if let offered = status.offer, let offerSince, instant - offerSince >= .seconds(25) {
@@ -303,6 +317,7 @@ final class MeetingController {
         if instant - check.started >= .seconds(1)
             || lastSignal.map({ instant - $0 >= .milliseconds(2400) }) == true
         {
+            soundEnd = .late
             interrupt(lapsing: true)
             return
         }
@@ -318,6 +333,14 @@ final class MeetingController {
         {
             signal = .uncertain
         }
+        soundEnd =
+            switch signal {
+            case .none: .over
+            case .confirmed(let endpoint) where endpoint == consent.active: .refused
+            case .possible(let endpoint)
+            where endpoint.app == .meet && endpoint == consent.active: .refused
+            default: .unclear
+            }
         if case .possible(let endpoint) = signal, endpoint.app == .meet, sound == .off {
             sound = .refused
             hiddenCall = endpoint
@@ -437,6 +460,7 @@ final class MeetingController {
             refuse(closedCard: episode)
             return
         }
+        soundEnd = .stopped
         interrupt()
     }
 
@@ -451,6 +475,7 @@ final class MeetingController {
         monitoring = false
         loop?.cancel()
         loop = nil
+        soundEnd = .paused
         interrupt(forget: forget)
     }
 
