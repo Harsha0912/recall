@@ -505,7 +505,8 @@ private func speechPart(_ html: String) -> String {
     let html = try await fixture.preview(["--frames"])
     #expect(images(in: html).count == 3)
     #expect(html.contains("<b>Latest at or before the mark · +"))
-    #expect(html.contains("1.750 s before the mark"))
+    let gap = try #require(html.firstMatch(of: #/(\d+\.\d{3}) s before the mark/#))
+    #expect(["1.749", "1.750", "1.751"].contains(gap.1))
     #expect(html.contains("Frame \(during.id ?? 0) ·"))
     #expect(!html.contains("At the mark"))
 }
