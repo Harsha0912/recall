@@ -32,7 +32,11 @@ If the installer warns about an ad hoc signature, read [Why the signing step mat
 
 ## 2. Grant permissions
 
-Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel: drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
+Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel. On macOS 27.2 or earlier, drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
+
+**On macOS 27.3 or later,** Recall can't be dragged into these lists. Click **+** there and choose Recall. For Accessibility, macOS then asks how much Recall may read: click the gray **Override System Protections**, not the blue **Choose Apps**. Otherwise Recall says "Allowed", but saves only the apps you picked. Confirm the five warnings and enter your password.
+
+**Clicked Choose Apps already?** Select Recall in that list, click **−** and enter your password. Then add it again with **+** and click **Override System Protections**. If you gave Recall access before updating macOS, it stays.
 
 The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and **Settings → Recording → Save Screen Video**.
 

@@ -198,6 +198,8 @@ If Recall ever has to start a new history on this Mac, the backup of the lost on
 | Microphone | Records your voice | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Fill From Calendar…** | Enter a title and names yourself |
 
+**On macOS 27.3 or later,** when macOS asks how much Recall may read, click the gray **Override System Protections**, not the blue **Choose Apps**. Otherwise Recall says "Allowed", but saves only the apps you picked. [The exact steps, and how to change it](docs/first-run.md#2-grant-permissions).
+
 Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** adds a user-level `recall` entry in Claude Code. If you already have a different one, Recall leaves it alone unless you choose **Replace Entry**. You can [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
 
 On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. **Access needed** names what Recall can’t use yet, and **Review Permissions…** opens the right page. **Recall can’t record yet** means it has none of them. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
@@ -714,7 +716,7 @@ Afterwards, delete the throwaway Keychain items in Keychain Access: search for t
 
 ## Personal remote MCP
 
-In a build with Remote MCP, open **Settings → Cloud AI Apps** and choose **Set Up…**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake, unlocked and running Recall with recording resumed. The local server setting is independent.
+In a build with Remote MCP, open **Settings → Cloud AI Apps** and choose **Set Up…**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake and unlocked, with its screen on, and Recall must be recording. Otherwise online apps get no answer. The app must accept an address with port 8443 and an Authorization header. Claude online and ChatGPT can't do that today. The local server setting is independent.
 
 1. Set up Tailscale on this Mac with Funnel available. Leave port 8443 free for Recall. Choose whether to include saved images. They aren’t sent yet: that comes with a later update, and what you include takes effect then. For images, first turn on **Screen Images for AI Apps**. Leave full image access off to review each request on the Mac.
 2. Choose **Check Tailscale** and review the proposed address. Choose **Start Personal Funnel** to open the public HTTPS endpoint. When the route is ready, choose **Copy URL** or press **⌘C** on the Remote MCP page. Paste the full HTTPS address, including `:8443/mcp`, into the server URL field of a client that supports Streamable HTTP and custom headers. You can also copy the proposed address before starting or reopen Remote MCP to copy a verified address later.
