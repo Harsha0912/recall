@@ -1,11 +1,11 @@
-name: Stress run 2
+name: Stress run 4
 
 on:
   push:
-    branches: [test/stress-run-2]
+    branches: [test/stress-run-4]
 
 concurrency:
-  group: stress-run-2
+  group: stress-run-4
   cancel-in-progress: false
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 170
     env:
-      APP: c937c08780d66260ce9f98bca40b288e018e85b9
+      APP: COMMIT_ON_MAIN
       RECALL_CLOUD_JOB: "1"
       WORK: /private/tmp/recallcrash
       CRASH_SEED: ${{ matrix.seed }}
