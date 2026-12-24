@@ -1,13 +1,11 @@
 {
-  "label": "pause tests",
-  "commit": "384cbbbca8ca0339a439aecbcf2d01a6da932a57",
-  "groups": [],
-  "names": [
-    "PauseDeletesTheLastMinuteTests",
-    "PauseDropsWaitingWordsTests",
-    "pauseDropsTheChunksWaitingForTranscription",
-    "pauseDoesNotWaitForAStretchThatIsStillFinishing",
-    "aChunkPauseDropsWhileItIsHandedOverIsNeverTranscribed"
+  "label": "lighter window reading",
+  "commit": "32898511e6e96889852010626cedac94a4c29ca6",
+  "groups": [
+    "main",
+    "serial",
+    "legacy"
   ],
+  "names": [],
   "times": 1
 }
