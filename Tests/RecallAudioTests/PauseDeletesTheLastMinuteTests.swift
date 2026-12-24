@@ -220,7 +220,74 @@ final class HeldDatabase: Sendable {
     func release() { letGo.signal() }
 }
 
+private func breakTheConnection(of database: RecallDatabase, at url: URL) throws {
+    let raw = database.database
+    try raw.execute(
+        """
+        CREATE TABLE only_for_this_test (x BLOB);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+        INSERT INTO only_for_this_test SELECT randomblob(3000) FROM n;
+        """
+    )
+    let find = try raw.prepare(
+        """
+        SELECT pageno, pgsize FROM dbstat
+        WHERE name = 'only_for_this_test' AND pagetype = 'leaf' LIMIT 1 OFFSET 20
+        """
+    )
+    try #require(try find.step())
+    let offset = (find.int64(at: 0) - 1) * find.int64(at: 1) + 100
+    try find.reset()
+    try raw.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    let file = try FileHandle(forWritingTo: url)
+    try file.seek(toOffset: UInt64(offset))
+    try file.write(contentsOf: Data(repeating: 0xA5, count: 64))
+    try file.close()
+    try raw.execute("PRAGMA shrink_memory")
+    #expect(throws: StorageError.self) {
+        try raw.execute("SELECT sum(length(hex(x))) FROM only_for_this_test")
+    }
+}
+
 struct PauseDeletesTheLastMinuteTests {
+    @Test(arguments: [false, true])
+    func aPauseDropsSoundThatWasKeptBecauseNothingCouldBeSaved(stopped: Bool) async throws {
+        let rig = try Rig(.missing)
+        try await rig.start()
+        try breakTheConnection(
+            of: rig.context.database,
+            at: rig.context.dataDirectory.appendingPathComponent("minute.db")
+        )
+        let saver = AudioSegmentSaver(
+            database: rig.context.database,
+            mediaFiles: rig.context.mediaFiles,
+            workFolder: rig.context.dataDirectory.appendingPathComponent("work"),
+            recentClips: rig.recent
+        )
+        for second in [-100.0, -30] {
+            let chunk = AudioChunk(
+                stream: .mic,
+                startedAt: rig.now + second,
+                samples: TestAudio.tone(seconds: 5, level: 0.3)
+            )
+            #expect(throws: StorageError.self) { try saver.save(chunk) }
+        }
+        #expect(rig.files().count == 4)
+        if stopped { await rig.recorder.stop() }
+
+        await rig.pause()
+
+        let store = try rig.context.mediaFiles.store()
+        let kept = PendingMediaRows.audio(
+            startedFrom: rig.now - 200,
+            to: rig.now,
+            in: store
+        )
+        #expect(kept.map { $0.startedAt.timeIntervalSince(rig.now).rounded() } == [-100])
+        #expect(rig.files().count == 2)
+        await rig.close()
+    }
+
     @Test func aPauseAfterRecordingHasStoppedStillDeletesTheLastMinute() async throws {
         let rig = try Rig(.missing)
         try await rig.start()
