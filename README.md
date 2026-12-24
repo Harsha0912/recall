@@ -1,5 +1,7 @@
 # Recall
 
+**Website and download: [recall-memory.com](https://recall-memory.com)**
+
 Recall is a free, open-source menu bar app for Apple Silicon Macs. Search your screen history and transcripts, then replay the moment you remember. Recording and search run on your Mac. You can choose to keep a full encrypted backup in your own Google Drive, or connect an AI app. An AI app can send the results it retrieves to its provider.
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
