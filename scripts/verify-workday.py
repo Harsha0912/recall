@@ -92,7 +92,7 @@ def run(asr_input=None):
         ) as result:
             try:
                 output, _ = result.communicate(timeout=1800)
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
                 if result.returncode is None:
                     try:
                         os.killpg(result.pid, signal.SIGKILL)

@@ -74,6 +74,19 @@ class UpdateTrialTest(unittest.TestCase):
                     expected.append(call(child.pid, signal.SIGKILL))
                 self.assertEqual(stop.call_args_list, expected)
 
+    def test_control_c_stops_the_spawned_group(self):
+        for cleanup in [(None, None), subprocess.TimeoutExpired("swift", 10), KeyboardInterrupt]:
+            with patch("subprocess.Popen") as launch, patch("os.killpg") as stop:
+                launch.return_value.__exit__.return_value = False
+                child = launch.return_value.__enter__.return_value
+                child.communicate.side_effect = [KeyboardInterrupt, cleanup]
+                with self.assertRaises(KeyboardInterrupt):
+                    RUN()
+                expected = [call(child.pid, signal.SIGTERM)]
+                if cleanup != (None, None):
+                    expected.append(call(child.pid, signal.SIGKILL))
+                self.assertEqual(stop.call_args_list, expected)
+
     def test_rejects_bad_evidence(self):
         for rows in [
             [], ROWS[:-1], ROWS + ROWS[:1], ROWS + ["UPDATE_TRIAL_V1 {"],

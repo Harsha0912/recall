@@ -81,17 +81,19 @@ def run():
         ) as result:
             try:
                 output, _ = result.communicate(timeout=1800)
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as reason:
                 try:
                     os.killpg(result.pid, signal.SIGTERM)
                     result.communicate(timeout=10)
-                except subprocess.TimeoutExpired:
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
                     try:
                         os.killpg(result.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
                 except ProcessLookupError:
                     pass
+                if isinstance(reason, KeyboardInterrupt):
+                    raise
                 report["failure"] = "timeout"
                 return report
         if result.returncode:
