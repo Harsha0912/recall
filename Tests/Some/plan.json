@@ -1,11 +1,10 @@
 {
-  "label": "lighter window reading",
-  "commit": "32898511e6e96889852010626cedac94a4c29ca6",
-  "groups": [
-    "main",
-    "serial",
-    "legacy"
+  "label": "two windows at once five times",
+  "commit": "589a86fe0bf7df0e7217944590ef88f7246c164a",
+  "groups": [],
+  "names": [
+    "aCoveredPageIsNotInThePictureOfThePageOverIt",
+    "timelineZoomButtonsTakeEdgeClicksAndLeaveRoomToCancel"
   ],
-  "names": [],
-  "times": 1
+  "times": 5
 }
