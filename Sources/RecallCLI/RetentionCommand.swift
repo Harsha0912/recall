@@ -7,7 +7,7 @@ import RecallStorage
 struct RetentionCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "retention",
-        abstract: "Delete audio and video older than the retention settings.",
+        abstract: "Delete video, audio and text past your time and storage limits.",
         subcommands: [RetentionRunCommand.self]
     )
 }
