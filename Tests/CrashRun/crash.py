@@ -852,6 +852,12 @@ class MicrophoneLog:
         return False
 
 
+def tell_late(recall, late, what):
+    counts[f"microphone {what} late"] += 1
+    if late <= 5:
+        problem("MICROPHONE LATE", f"no {what} within 20 s: " + " | ".join(line for line in recall.state().get("sources") or [] if "Audio" in line)[:200])
+
+
 def microphone_stops(recall, length):
     resumed(recall)
     log, live, silent, late, crashes, rounds = MicrophoneLog(recall), 0, 0, 0, 0, 0
@@ -868,12 +874,14 @@ def microphone_stops(recall, length):
         log.read()
         ended, started = log.ended, log.started
         recall.cli(*off)
-        if not log.wait("ended", ended + 1, recall):
+        if not log.wait("ended", ended + 1, recall) and recall.alive():
             late += 1
+            tell_late(recall, late, "stop")
         history.append(f"{on[-1]}@{time.time() - started_at:.0f}")
         recall.cli(*on)
         if recall.alive() and not log.wait("started", started + 1, recall):
             late += 1
+            tell_late(recall, late, "start")
             resumed(recall)
         if not recall.alive():
             crashes += 1
@@ -889,12 +897,14 @@ def microphone_stops(recall, length):
             resumed(recall)
             log = MicrophoneLog(recall)
             log.wait("started", 1, recall, 60)
-        if rounds == 5 and not log.live:
+        if rounds == 5 and not live + log.live:
             problem("NO SOUND PIECES", "the microphone starts, but nothing arrives")
             return
         if rounds % 100 == 0:
             say(f"  STOPS at {time.time() - started_at:.0f} s: {live + log.live} with sound, {silent + log.silent} without, {late} late, crashes {crashes}, memory {recall.footprint():.0f} MB")
             read_reports()
+    if late >= 100:
+        problem("TOO MANY LATE ANSWERS", "this ended the run early")
     log.read()
     say(f"MICROPHONE STOPS {live + log.live} with sound, {silent + log.silent} without, {late} late, rounds {rounds}, crashes {crashes}")
     recall.quit()

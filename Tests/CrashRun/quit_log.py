@@ -50,15 +50,17 @@ put(
 began = "            self.engine = engine\n"
 heard = "                let samples = resampler.convert(buffer)\n"
 ended = "            SafeAudioEngine.stop(engine)\n            self.engine = nil\n"
+opening = "            do {\n                try SafeAudioEngine.start(engine)\n"
 owner = "final class MicrophoneInput: AudioInput, @unchecked Sendable {\n"
 put(
     "Sources/RecallAudio/MicrophoneInput.swift",
     (owner, "private let heardPieces = OSAllocatedUnfairLock<Int>(initialState: 0)\n\n" + owner),
     (heard, "                heardPieces.withLock { $0 += 1 }\n" + heard),
+    (opening, "            heardPieces.withLock { $0 = 0 }\n" + opening),
     (began, began + "            " + note("microphone started")),
     (
         ended,
-        "            let pieces = heardPieces.withLock { count -> Int in\n                defer { count = 0 }\n                return count\n            }\n            "
+        "            let pieces = heardPieces.withLock { $0 }\n            "
         + note("microphone stop begins after \\(pieces) pieces")
         + ended
         + "            "
