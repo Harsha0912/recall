@@ -86,7 +86,11 @@ struct OwnWindowDrawingTests {
         var shownAgain = 0
     }
 
-    private func counts(_ kind: String, picture color: UInt32) async throws -> Counts {
+    private func counts(
+        _ kind: String,
+        picture color: UInt32,
+        movedBy shift: CGFloat = 0
+    ) async throws -> Counts {
         _ = NSApplication.shared
         let fixture = try TimelineFixture()
         defer { fixture.clean() }
@@ -101,6 +105,9 @@ struct OwnWindowDrawingTests {
         panel.show(search: fixture.panel.search, state: state) { _ in true }
         defer { panel.dismiss() }
         let window = try #require(panel.window)
+        window.setFrameOrigin(
+            NSPoint(x: window.frame.minX + shift, y: window.frame.minY - shift)
+        )
         let model = try #require(panel.model)
         func pink() throws -> Int {
             Colors(
@@ -153,8 +160,9 @@ struct OwnWindowDrawingTests {
 
     @Test(arguments: ["list", "opened", "timeline", "list under a memory"])
     func aCoveredPageIsNotInThePictureOfThePageOverIt(_ kind: String) async throws {
-        let gray = try await counts(kind, picture: 0xFF80_8080)
-        let pink = try await counts(kind, picture: 0xFFFF_00FF)
+        async let grayCounts = counts(kind, picture: 0xFF80_8080)
+        async let pinkCounts = counts(kind, picture: 0xFFFF_00FF, movedBy: 40)
+        let (gray, pink) = try await (grayCounts, pinkCounts)
         #expect(pink.shown > gray.shown + 200)
         #expect(pink.covered == gray.covered)
         #expect(pink.shownAgain > gray.shownAgain + 200)
