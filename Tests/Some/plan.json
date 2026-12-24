@@ -1,13 +1,12 @@
 {
-  "label": "pause tests",
+  "label": "compare macs",
   "commit": "384cbbbca8ca0339a439aecbcf2d01a6da932a57",
-  "groups": [],
-  "names": [
-    "PauseDeletesTheLastMinuteTests",
-    "PauseDropsWaitingWordsTests",
-    "pauseDropsTheChunksWaitingForTranscription",
-    "pauseDoesNotWaitForAStretchThatIsStillFinishing",
-    "aChunkPauseDropsWhileItIsHandedOverIsNeverTranscribed"
+  "groups": [
+    "main",
+    "serial",
+    "legacy",
+    "app"
   ],
+  "names": [],
   "times": 1
 }
