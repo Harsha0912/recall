@@ -239,7 +239,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             return
         }
         let done = OnboardingDoneView(
-            shortcut: searchShortcut()?.symbols,
+            shortcut: { [searchShortcut] in searchShortcut()?.symbols },
             latestSeen: latestSeen,
             access: { OnboardingAccess(report: Permissions.currentWithChosenApps()) },
             onAction: { [weak self, weak window] action in

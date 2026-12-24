@@ -194,8 +194,8 @@ If Recall ever has to start a new history on this Mac, the backup of the lost on
 | Permission | What Recall does with it | Without it |
 | --- | --- | --- |
 | Accessibility | Reads the text on your screen so you can search it | No Accessibility text. Recall may also exclude browser windows from video and silence system audio when it cannot check them. |
-| Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
-| Microphone | Records your voice | No microphone audio |
+| Screen & System Audio Recording | Keeps the visual record. Records the other side of calls only if you turn on Call Mode or meeting notes | No visual record, no call audio |
+| Microphone | Saves speech the microphone hears, yours and other people's | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Fill From Calendar…** | Enter a title and names yourself |
 
 **On macOS 27.3 or later,** when macOS asks how much Recall may read, click the gray **Override System Protections**, not the blue **Choose Apps**. Otherwise Recall says "Allowed", but saves only the apps you picked. [The exact steps, and how to change it](docs/first-run.md#2-grant-permissions).
