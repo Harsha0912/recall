@@ -1,0 +1,96 @@
+diff --git a/scripts/ci.sh b/scripts/ci.sh
+index 4acef9eb2..7a2897671 100755
+--- a/scripts/ci.sh
++++ b/scripts/ci.sh
+@@ -94,10 +94,15 @@ quick() {
+ }
+ 
+ build() {
++  build_command=(env SWIFT_DETERMINISTIC_HASHING=1 swift build)
+   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+     /usr/bin/python3 -IB scripts/ci_times.py restore
++    build_command=(
++      env -i "HOME=$HOME" "PATH=$PATH" ${DEVELOPER_DIR:+"DEVELOPER_DIR=$DEVELOPER_DIR"}
++      SWIFT_DETERMINISTIC_HASHING=1 swift build --manifest-cache local
++    )
+   fi
+-  swift build --build-tests -Xswiftc -enable-incremental-file-hashing \
++  "${build_command[@]}" --build-tests -Xswiftc -enable-incremental-file-hashing \
+     --disable-index-store -debug-info-format none
+   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+     /usr/bin/python3 -IB scripts/ci_times.py save
+diff --git a/scripts/ci_times.py b/scripts/ci_times.py
+index 788825cd5..ada72d8a7 100644
+--- a/scripts/ci_times.py
++++ b/scripts/ci_times.py
+@@ -6,6 +6,7 @@ import sys
+ 
+ RECORD = ".build/source-times.json"
+ MANIFESTS = ["Package.swift", "Package.resolved"]
++ENVIRONMENT = ["HOME", "PATH", "DEVELOPER_DIR"]
+ INPUTS = ["Sources", "Tests", *MANIFESTS]
+ 
+ 
+@@ -21,12 +22,25 @@ def digest(name):
+         return hashlib.sha256(file.read()).hexdigest()
+ 
+ 
++def folders_of(names):
++    found = set()
++    for name in names:
++        folder = os.path.dirname(name)
++        while folder:
++            found.add(folder + "/")
++            folder = os.path.dirname(folder)
++    return found
++
++
+ def save():
+     times = {name: [digest(name), os.stat(name).st_mtime_ns] for name in tracked()}
++    files = len(times)
++    for folder in folders_of(times):
++        times[folder] = ["", os.stat(folder).st_mtime_ns]
+     with open(RECORD + ".new", "w") as file:
+         json.dump(times, file)
+     os.replace(RECORD + ".new", RECORD)
+-    print(f"Recorded the times of {len(times)} files.")
++    print(f"Recorded the times of {files} files.")
+ 
+ 
+ def recorded():
+@@ -48,10 +62,13 @@ def recorded():
+ 
+ 
+ def modules():
+-    environment = {key: value for key, value in os.environ.items() if key != "RECALL_TEST_PART"}
++    environment = {key: os.environ[key] for key in ENVIRONMENT if key in os.environ}
+     try:
+         described = subprocess.run(
+-            ["swift", "package", "dump-package"], capture_output=True, text=True, env=environment
++            ["swift", "package", "--manifest-cache", "local", "dump-package"],
++            capture_output=True,
++            text=True,
++            env=environment,
+         )
+         targets = json.loads(described.stdout)["targets"] if described.returncode == 0 else []
+         folders, needs = {}, {}
+@@ -87,6 +104,8 @@ def restore():
+     if times is None:
+         print("No usable file times, so everything counts as changed.")
+         return
++    saved_folders = {name: entry[1] for name, entry in times.items() if name.endswith("/")}
++    times = {name: entry for name, entry in times.items() if not name.endswith("/")}
+     now = {name: digest(name) for name in tracked()}
+     changed = {
+         name for name in now.keys() | times.keys() if now.get(name) != times.get(name, [None])[0]
+@@ -100,6 +119,10 @@ def restore():
+     kept = [name for name in now if not name.startswith(skipped)] if skipped else list(now)
+     for name in kept:
+         os.utime(name, ns=(times[name][1], times[name][1]))
++    for folder in folders_of(kept):
++        inside = any(folder.startswith(module) for module in folders)
++        if inside and folder in saved_folders:
++            os.utime(folder, ns=(saved_folders[folder], saved_folders[folder]))
+     print(f"Kept the times of {len(kept)} of {len(now)} files. {len(changed)} changed.")
+     print("Built again: " + (", ".join(sorted(dirty)) or "nothing"))
+ 

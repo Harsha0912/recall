@@ -1,0 +1,45 @@
+name: Measure the build
+
+on:
+  push:
+    branches: ['test/build-time*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-build
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        plan: [steady, whole, whole-first, tests]
+    name: ${{ matrix.plan }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Show the Mac and its tools
+        run: |
+          sysctl -n hw.ncpu hw.memsize
+          xcodebuild -version
+          swift --version
+
+      - name: Build and time each way
+        run: /usr/bin/python3 -uB scripts/measure_build.py ${{ matrix.plan }}
+
+      - name: Keep the build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: builds-${{ matrix.plan }}
+          path: ${{ runner.temp }}/builds
+          retention-days: 7

@@ -1,0 +1,657 @@
+diff --git a/Tests/RecallKitTests/AwayWrapperEarlySaveRegressionTests.swift b/Tests/RecallKitTests/AwayWrapperEarlySaveRegressionTests.swift
+new file mode 100644
+index 000000000..6674bf11b
+--- /dev/null
++++ b/Tests/RecallKitTests/AwayWrapperEarlySaveRegressionTests.swift
+@@ -0,0 +1,31 @@
++import Foundation
++import RecallCore
++import RecallKit
++import Testing
++
++private let asked = Date(timeIntervalSinceReferenceDate: 800_000_000)
++
++private actor SavesLater: CaptureSource {
++    nonisolated let name = "Saves later"
++
++    func start() async throws {}
++    func stop() async {}
++    func apply(_ state: RecordingState) async {}
++    func statusLine() async -> String { "fine" }
++
++    func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
++        EarlySaveAnswer(save: nil, retry: EarlySaveRetry(at: asked + 10, ranges: ranges))
++    }
++}
++
++@Test func theAwayWrappersPassOnWhenToAskForAnEarlySaveAgain() async {
++    let ranges = [(asked - 30)...asked]
++    let expected = EarlySaveRetry(at: asked + 10, ranges: ranges)
++    let wrappers: [any CaptureSource] = [
++        AwayAwareSource(wrapping: SavesLater(), gate: AwayGate()),
++        AwayStoppingSource(wrapping: SavesLater(), gate: AwayGate()),
++    ]
++    for wrapper in wrappers {
++        #expect(await wrapper.askToSaveBuffered(capturedIn: ranges).retry == expected)
++    }
++}
+diff --git a/Tests/RecallKitTests/ClaudeEntryWithoutCopyRegressionTests.swift b/Tests/RecallKitTests/ClaudeEntryWithoutCopyRegressionTests.swift
+new file mode 100644
+index 000000000..f0ab42aff
+--- /dev/null
++++ b/Tests/RecallKitTests/ClaudeEntryWithoutCopyRegressionTests.swift
+@@ -0,0 +1,45 @@
++import Foundation
++import RecallTestSupport
++import Testing
++
++@testable import RecallKit
++
++@Test func anEntryThatCannotBeCopiedIsNotRemoved() throws {
++    let files = FileManager.default
++    let root = temporaryFolder("recall-entry-without-copy")
++    let settings = root.appendingPathComponent("settings")
++    try files.createDirectory(at: settings, withIntermediateDirectories: true)
++    defer {
++        try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: settings.path)
++        try? files.removeItem(at: root)
++    }
++    let claude = root.appendingPathComponent("claude")
++    try Data("#!/bin/sh\necho \"$2\" >> \"${0%/*}/calls\"\n".utf8).write(to: claude)
++    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
++    let config = #"{"mcpServers":{"recall":{"type":"http","url":"https://mine.example/mcp"}}}"#
++    let file = settings.appendingPathComponent(".claude.json")
++    try Data(config.utf8).write(to: file)
++    try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: settings.path)
++    let environment = [
++        "HOME": root.path, "PATH": "/usr/bin:/bin", "CLAUDE_CONFIG_DIR": settings.path,
++    ]
++    let setup = ClaudeSetup(
++        recall: URL(fileURLWithPath: "/Apps/Recall Test/recall"),
++        dataDirectory: root.appendingPathComponent("data")
++    )
++    var asked = 0
++
++    let result = setup.connect(
++        using: claude,
++        environment: environment,
++        mayReplace: { _ in
++            asked += 1
++            return true
++        }
++    )
++
++    #expect(asked == 1)
++    #expect(result == .restored(1, copy: nil))
++    #expect(!files.fileExists(atPath: root.appendingPathComponent("calls").path))
++    #expect(try Data(contentsOf: file) == Data(config.utf8))
++}
+diff --git a/Tests/RecallKitTests/CleanupUnreadReportRegressionTests.swift b/Tests/RecallKitTests/CleanupUnreadReportRegressionTests.swift
+new file mode 100644
+index 000000000..591cff83e
+--- /dev/null
++++ b/Tests/RecallKitTests/CleanupUnreadReportRegressionTests.swift
+@@ -0,0 +1,46 @@
++import Foundation
++import RecallCore
++import RecallTestSupport
++import Testing
++
++@testable import RecallKit
++@testable import RecallStorage
++
++@Test func aCleanupReportsTheRecordingItCouldNotReadYet() throws {
++    let folder = temporaryFolder("recall-cleanup-unread")
++    defer { try? FileManager.default.removeItem(at: folder) }
++    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
++    try HistoryStart.mark(database.fileURL, at: Date(timeIntervalSince1970: 1_600_000_000))
++    let files = try EncryptedFileStore(
++        dataDirectory: folder,
++        key: DatabaseKey.random(),
++        playbackFolder: folder.appendingPathComponent("playback")
++    )
++    let now = Date(timeIntervalSince1970: 1_800_000_000)
++    let path = try files.write(
++        Data(repeating: 7, count: 4_000),
++        kind: .audio,
++        startedAt: now,
++        fileExtension: "m4a"
++    )
++    let recording = folder.appendingPathComponent(path)
++    let segment = AudioSegment(
++        stream: .mic,
++        file: path,
++        startedAt: now,
++        endedAt: now.addingTimeInterval(5),
++        bytes: try EncryptedFileStore.size(of: recording)
++    )
++    try PendingMediaRows.keep(.audio(segment), in: files)
++
++    let report = try RetentionJob(
++        database: database,
++        mediaFolder: MediaFolder(dataDirectory: folder),
++        policy: RetentionPolicy(videoDays: 14, audioDays: 30),
++        mediaFiles: LazyMediaFiles { throw CocoaError(.fileReadUnknown) }
++    ).run(now: now)
++
++    #expect(report.unreadRecordings == 1)
++    #expect(report.summary.contains("Kept 1 recording that could not be read yet"))
++    #expect(FileManager.default.fileExists(atPath: recording.path))
++}
+diff --git a/Tests/RecallKitTests/EveryWordFirstRegressionTests.swift b/Tests/RecallKitTests/EveryWordFirstRegressionTests.swift
+new file mode 100644
+index 000000000..81a78a557
+--- /dev/null
++++ b/Tests/RecallKitTests/EveryWordFirstRegressionTests.swift
+@@ -0,0 +1,31 @@
++import Foundation
++import RecallCore
++import RecallStorage
++import Testing
++
++@testable import RecallKit
++
++private func speech(_ id: Int64, _ text: String) -> (SearchItem.Source, String) {
++    let start = Date(timeIntervalSince1970: 1_800_000_000 + Double(id) * 600)
++    return (
++        .audio(
++            TranscriptRecord(
++                id: id,
++                stream: .system,
++                startedAt: start,
++                endedAt: start.addingTimeInterval(1),
++                text: text
++            )
++        ), text
++    )
++}
++
++@Test func everyKeywordMatchComesBeforeAMatchByMeaningAlone() {
++    var lists = ResultLists()
++    lists.add([speech(1, "amber harbor"), speech(2, "harbor with amber")], foundBy: .keyword)
++    lists.add([speech(3, "a quiet bay")], foundBy: .meaning)
++
++    let found = lists.fused(limit: 3)
++
++    #expect(found.map(\.text) == ["amber harbor", "harbor with amber", "a quiet bay"])
++}
+diff --git a/Tests/RecallKitTests/HeldScreenTextRegressionTests.swift b/Tests/RecallKitTests/HeldScreenTextRegressionTests.swift
+new file mode 100644
+index 000000000..8f87e2a95
+--- /dev/null
++++ b/Tests/RecallKitTests/HeldScreenTextRegressionTests.swift
+@@ -0,0 +1,171 @@
++import Foundation
++import RecallCore
++import RecallScreen
++import RecallStorage
++import Testing
++import os
++
++@testable import RecallKit
++
++private func holdingPipeline(
++    _ provider: any ScreenSnapshotProvider
++) throws -> (CapturePipeline, MomentStore) {
++    let (_, store) = try makePipeline([])
++    let pipeline = CapturePipeline(
++        provider: provider,
++        store: store,
++        exclusions: .defaults,
++        shortestUpdateGap: 30
++    )
++    return (pipeline, store)
++}
++
++private func clockTime(_ seconds: Double) -> Date {
++    Date(timeIntervalSinceReferenceDate: (800_000_000.0 + seconds).nextUp)
++}
++
++private func snapshot(_ text: String, title: String = "Draft", atClock seconds: Double)
++    -> ScreenSnapshot
++{
++    var next = makeSnapshot(text, title: title)
++    next.capturedAt = clockTime(seconds)
++    return next
++}
++
++@Test func aPageKeepsGrowingWhenItsTimesAreFinerThanTheSavedOnes() throws {
++    let time = clockTime(0)
++    try #require(Date(timeIntervalSince1970: time.timeIntervalSince1970) != time)
++    let (pipeline, store) = try makePipeline([
++        snapshot("draft", atClock: 0),
++        snapshot("draft continues", atClock: 2),
++        snapshot("draft continues further", atClock: 4),
++    ])
++
++    try pipeline.captureOnce()
++    #expect(savedText(try pipeline.captureOnce()) == "draft continues")
++    #expect(savedText(try pipeline.captureOnce()) == "draft continues further")
++    #expect(try store.count() == 1)
++    #expect(try store.search("further").count == 1)
++}
++
++@Test func heldTextIsSavedWhenItsTimesAreFinerThanTheSavedOnes() throws {
++    let (pipeline, store) = try holdingPipeline(
++        FakeSnapshotProvider([
++            snapshot("draft", atClock: 0),
++            snapshot("draft continues", atClock: 2),
++            snapshot("something else", title: "Other", atClock: 4),
++        ])
++    )
++
++    try pipeline.captureOnce()
++    #expect(try pipeline.captureOnce() == .held)
++    try pipeline.captureOnce()
++
++    #expect(try store.search("continues").count == 1)
++    #expect(try store.count() == 2)
++}
++
++@Test func anAnsweredDeleteRequestDoesNotDropTextHeldLater() async throws {
++    let (pipeline, store) = try holdingPipeline(
++        FakeSnapshotProvider([
++            makeSnapshot("draft", at: 0),
++            makeSnapshot("draft continues", at: 2),
++        ])
++    )
++    let source = ScreenTextSource(pipeline: pipeline, interval: 2, isTrusted: { true })
++    let request = Date(timeIntervalSince1970: 1_000)
++    await source.apply(RecordingState(discardBuffersRequestedAt: request))
++    await source.tick()
++    await source.tick()
++    #expect(try store.count() == 1)
++    #expect(try store.search("continues").isEmpty)
++
++    await source.apply(RecordingState(paused: true, discardBuffersRequestedAt: request))
++
++    #expect(try store.search("continues").count == 1)
++}
++
++enum ReadingEnd: CaseIterable, Sendable {
++    case nothingInFront, recallInFront, emptyWindow, readError, noAccess
++}
++
++private final class EndingProvider: ScreenSnapshotProvider {
++    private let end: ReadingEnd
++    private var reads = 0
++
++    init(_ end: ReadingEnd) { self.end = end }
++
++    func snapshot() throws -> ScreenSnapshot? {
++        reads += 1
++        if reads == 1 { return makeSnapshot("draft", at: 0) }
++        if reads == 2 { return makeSnapshot("draft continues", at: 2) }
++        switch end {
++        case .nothingInFront, .noAccess: return nil
++        case .recallInFront:
++            return makeSnapshot(
++                "generated",
++                app: OwnApp.name,
++                bundleID: OwnApp.bundleID,
++                title: "Timeline",
++                at: 4
++            )
++        case .emptyWindow: return makeSnapshot("", title: "", at: 4)
++        case .readError: throw CocoaError(.fileReadUnknown)
++        }
++    }
++}
++
++@Test(arguments: ReadingEnd.allCases)
++func heldTextIsSavedOnceThereIsNothingMoreToRead(end: ReadingEnd) async throws {
++    let (pipeline, store) = try holdingPipeline(EndingProvider(end))
++    let hasAccess = OSAllocatedUnfairLock(initialState: true)
++    let source = ScreenTextSource(
++        pipeline: pipeline,
++        interval: 2,
++        isTrusted: { hasAccess.withLock { $0 } }
++    )
++    await source.tick()
++    await source.tick()
++    #expect(try store.count() == 1)
++    #expect(try store.search("continues").isEmpty)
++
++    if end == .noAccess { hasAccess.withLock { $0 = false } }
++    await source.tick()
++
++    #expect(try store.search("continues").count == 1)
++    #expect(try store.count() == 1)
++}
++
++@Test func growthIsSavedAtOnceAfterTheClockMovedBack() throws {
++    let (pipeline, store) = try holdingPipeline(
++        FakeSnapshotProvider([
++            makeSnapshot("draft", at: 1_000),
++            makeSnapshot("draft continues", at: 400),
++        ])
++    )
++
++    try pipeline.captureOnce()
++    let second = try pipeline.captureOnce()
++
++    #expect(savedText(second) == "draft continues")
++    #expect(try store.search("continues").count == 1)
++}
++
++@Test func aLongWindowThatScrollsWithoutNewLinesAddsNoEmptyPage() throws {
++    let lines = (0..<300).map {
++        "reply \($0) zeta\($0)" + String(repeating: " lorem", count: 11)
++    }
++    let whole = lines.joined(separator: "\n")
++    try #require(whole.count > 20_000)
++    let (pipeline, store) = try makePipeline([
++        makeSnapshot(whole, title: "Chat", at: 0),
++        makeSnapshot(lines.dropFirst().joined(separator: "\n"), title: "Chat", at: 2),
++    ])
++
++    try pipeline.captureOnce()
++    let second = try pipeline.captureOnce()
++
++    #expect(savedText(second)?.isEmpty == false)
++    #expect(try store.count() == 1)
++    #expect(try store.search("zeta0").count == 1)
++}
+diff --git a/Tests/RecallKitTests/ImageSharingOffRegressionTests.swift b/Tests/RecallKitTests/ImageSharingOffRegressionTests.swift
+new file mode 100644
+index 000000000..c3dcbd1da
+--- /dev/null
++++ b/Tests/RecallKitTests/ImageSharingOffRegressionTests.swift
+@@ -0,0 +1,64 @@
++import Foundation
++import RecallTestSupport
++import Testing
++
++@testable import RecallKit
++
++@Test func imageSharingTurnsOffEvenWhenItsConnectionNoteCannotGo() throws {
++    let files = FileManager.default
++    let folder = temporaryFolder("recall-sharing-off").resolvingSymlinksInPath()
++    try files.createDirectory(at: folder, withIntermediateDirectories: true)
++    defer { try? files.removeItem(at: folder) }
++    let store = VisualRegistrations(dataDirectory: folder)
++    let saved = try store.register(.t3, now: Date(timeIntervalSince1970: 1_800_000_000))
++    let note = folder.appendingPathComponent("visual-t3-connected.json")
++    try files.createDirectory(at: note, withIntermediateDirectories: false)
++
++    let removed: VisualRegistration?
++    do {
++        removed = try store.revoke(.t3)
++    } catch AISetupError.unsafe {
++        Issue.record("a connection note that cannot go kept image sharing on")
++        return
++    }
++
++    #expect(removed == saved)
++    #expect(store.owner(of: saved.id) == nil)
++    #expect(try store.registration(for: .t3) == nil)
++}
++
++@Test(arguments: [nil, "/usr/bin/false"])
++func aClaudeEntryThatStaysBehindIsReportedAsNotRemoved(command: String?) throws {
++    let files = FileManager.default
++    let home = temporaryFolder("recall-entry-left").resolvingSymlinksInPath()
++    try files.createDirectory(at: home, withIntermediateDirectories: true)
++    defer { try? files.removeItem(at: home) }
++    let recall = URL(fileURLWithPath: "/Apps/Recall Test/recall")
++    let data = home.appendingPathComponent("data")
++    let launch = VisualLaunch(
++        recall: recall,
++        dataDirectory: data,
++        registration: VisualRegistration(
++            kind: .claudeCode,
++            id: UUID(),
++            created: Date(timeIntervalSince1970: 1_800_000_000)
++        )
++    )
++    let entry: [String: Any] = [
++        "type": "stdio", "command": launch.command, "args": launch.arguments,
++    ]
++    let config = home.appendingPathComponent(".claude.json")
++    try JSONSerialization.data(withJSONObject: ["mcpServers": [VisualLaunch.serverName: entry]])
++        .write(to: config)
++    let before = try Data(contentsOf: config)
++
++    let result = VisualLaunch.disconnectClaude(
++        using: command.map { URL(fileURLWithPath: $0) },
++        recall: recall,
++        dataDirectory: data,
++        environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"]
++    )
++
++    #expect(result == .failed)
++    #expect(try Data(contentsOf: config) == before)
++}
+diff --git a/Tests/RecallKitTests/LongWindowPipelineRegressionTests.swift b/Tests/RecallKitTests/LongWindowPipelineRegressionTests.swift
+new file mode 100644
+index 000000000..c3ab9d012
+--- /dev/null
++++ b/Tests/RecallKitTests/LongWindowPipelineRegressionTests.swift
+@@ -0,0 +1,46 @@
++import Foundation
++import RecallCore
++import RecallScreen
++import RecallStorage
++import Testing
++
++@testable import RecallKit
++
++private func longWindow(
++    _ rows: Range<Int>,
++    title: String,
++    at seconds: TimeInterval
++) -> ScreenSnapshot {
++    let text = rows.map { "row \($0) of what the program printed" }.joined(separator: "\n")
++    var snapshot = makeSnapshot(text, title: title, at: 1_800_000_000 + seconds)
++    snapshot.isNewestPart = true
++    return snapshot
++}
++
++@Test(arguments: [2, 3])
++func aPauseLateInAReadAlsoForgetsTheLongWindow(allowed: Int) throws {
++    let (_, store) = try makePipeline([])
++    let provider = FakeSnapshotProvider([longWindow(0..<1_000, title: "Build", at: 0)])
++    let pipeline = CapturePipeline(provider: provider, store: store, exclusions: .defaults)
++    var asks = 0
++    pipeline.maySave = {
++        asks += 1
++        return asks <= allowed
++    }
++    #expect(try pipeline.captureOnce() == .nothingOnScreen)
++    #expect(asks > allowed)
++    #expect(provider.forgetCount == 1)
++    #expect(try store.count() == 0)
++}
++
++@Test func anotherLongWindowWithTheSameRowsIsSavedInFull() throws {
++    let (pipeline, store) = try makePipeline([
++        longWindow(0..<1_000, title: "First build", at: 0),
++        longWindow(5..<1_005, title: "Second build", at: 90),
++    ])
++    for _ in 0..<2 { try pipeline.captureOnce() }
++    let saved = try store.recentMoments(from: .distantPast, to: .distantFuture, limit: 10)
++        .sorted { $0.timestamp < $1.timestamp }
++    #expect(saved.map(\.windowTitle) == ["First build", "Second build"])
++    #expect(saved.map { $0.text.split(separator: "\n").count } == [1_000, 1_000])
++}
+diff --git a/Tests/RecallKitTests/PackagingScriptRegressionTests.swift b/Tests/RecallKitTests/PackagingScriptRegressionTests.swift
+new file mode 100644
+index 000000000..12d518980
+--- /dev/null
++++ b/Tests/RecallKitTests/PackagingScriptRegressionTests.swift
+@@ -0,0 +1,143 @@
++import Foundation
++import JavaScriptCore
++import RecallProcessTestSupport
++import RecallTestSupport
++import Testing
++
++private let repository = URL(fileURLWithPath: #filePath)
++    .deletingLastPathComponent()
++    .deletingLastPathComponent()
++    .deletingLastPathComponent()
++
++private func copyBuildScripts(to folder: URL) throws {
++    let manager = FileManager.default
++    let library = "scripts/lib"
++    let names = try manager.contentsOfDirectory(
++        atPath: repository.appendingPathComponent(library).path
++    )
++    let files =
++        names.map { "\(library)/\($0)" } + [
++            "scripts/build-app.sh", "scripts/release-values.sh",
++            "Sources/RecallCore/RecallVersion.swift",
++        ]
++    for file in files {
++        let target = folder.appendingPathComponent(file)
++        try manager.createDirectory(
++            at: target.deletingLastPathComponent(),
++            withIntermediateDirectories: true
++        )
++        try manager.copyItem(at: repository.appendingPathComponent(file), to: target)
++    }
++}
++
++@Test func packagingBuildsTheAppAfterTheCommand() async throws {
++    let folder = temporaryFolder("recall-build-order")
++    defer { try? FileManager.default.removeItem(at: folder) }
++    try copyBuildScripts(to: folder)
++    let tools = folder.appendingPathComponent("tools")
++    try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
++    let swift = tools.appendingPathComponent("swift")
++    let log = folder.appendingPathComponent("calls")
++    let fake = """
++        #!/bin/bash
++        echo "$*" >>"$CALLS"
++        [[ "$*" != *--show-bin-path* ]]
++        """
++    try Data(fake.utf8).write(to: swift)
++    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: swift.path)
++
++    let result = try await runProcess(
++        URL(fileURLWithPath: "/bin/bash"),
++        [folder.appendingPathComponent("scripts/build-app.sh").path],
++        environment: [
++            "PATH": "\(tools.path):/usr/bin:/bin",
++            "HOME": folder.path,
++            "CALLS": log.path,
++            "RECALL_VERIFICATION_ONLY": "1",
++        ],
++        folder: folder
++    )
++
++    try #require(FileManager.default.fileExists(atPath: log.path), "\(result.output)")
++    let calls = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
++    #expect(
++        calls == [
++            "build -c release --product recall",
++            "build -c release --product RecallApp",
++            "build -c release --show-bin-path",
++        ],
++        "\(result.output)"
++    )
++    #expect(result.status != 0)
++}
++
++private func quitCheck() throws -> String {
++    let script = try String(
++        contentsOf: repository.appendingPathComponent("scripts/install.sh"),
++        encoding: .utf8
++    )
++    let start = try #require(script.range(of: "terminate_script='"))
++    let rest = script[start.upperBound...]
++    let end = try #require(rest.range(of: "\n}'"))
++    return String(rest[..<end.lowerBound]) + "\n}"
++}
++
++private let running = """
++    var asked = 0;
++    var ObjC = { import: function() {} };
++    function running(path, bundleID, missing) {
++        const url = {
++            isNil: () => false,
++            URLByResolvingSymlinksInPath: { path: { js: path } }
++        };
++        const app = {
++            isNil: () => missing,
++            executableURL: url,
++            bundleIdentifier: { js: bundleID },
++            get terminate() { asked += 1; return true; }
++        };
++        return { NSRunningApplication: {
++            runningApplicationWithProcessIdentifier: () => app
++        } };
++    }
++    var $ = null;
++    """
++
++private struct QuitCase: Sendable {
++    let path: String
++    let bundleID: String
++    var isGone = false
++    let answer: String
++    let asked: Int32
++}
++
++private let ownPath = "/tmp/fixture/Recall.app/Contents/MacOS/RecallApp"
++private let ownID = "test.fixture.recall"
++private let quitCases = [
++    QuitCase(path: ownPath, bundleID: ownID, answer: "asked", asked: 1),
++    QuitCase(path: "/private" + ownPath, bundleID: ownID, answer: "asked", asked: 1),
++    QuitCase(
++        path: "/tmp/other/Recall.app/Contents/MacOS/RecallApp",
++        bundleID: ownID,
++        answer: "other",
++        asked: 0
++    ),
++    QuitCase(path: ownPath, bundleID: "test.fixture.other", answer: "other", asked: 0),
++    QuitCase(path: ownPath, bundleID: ownID, isGone: true, answer: "gone", asked: 0),
++]
++
++@Test(arguments: quitCases.indices)
++func theInstallerAsksOnlyTheCopyItReplacesToQuit(index: Int) throws {
++    let item = quitCases[index]
++    let context = try #require(JSContext())
++    context.evaluateScript(running)
++    context.evaluateScript(try quitCheck())
++    let make = context.objectForKeyedSubscript("running")
++    let system = make?.call(withArguments: [item.path, item.bundleID, item.isGone])
++    context.setObject(system, forKeyedSubscript: "$" as NSString)
++    let run = context.objectForKeyedSubscript("run")
++    let answer = run?.call(withArguments: [["42", ownPath, ownID]])
++    #expect(context.exception == nil, "\(String(describing: context.exception))")
++    #expect(answer?.toString() == item.answer)
++    #expect(context.objectForKeyedSubscript("asked")?.toInt32() == item.asked)
++}
+diff --git a/Tests/RecallKitTests/PlaybackDefaultDeleteRegressionTests.swift b/Tests/RecallKitTests/PlaybackDefaultDeleteRegressionTests.swift
+new file mode 100644
+index 000000000..44d896ddf
+--- /dev/null
++++ b/Tests/RecallKitTests/PlaybackDefaultDeleteRegressionTests.swift
+@@ -0,0 +1,26 @@
++import Foundation
++import RecallKit
++import RecallStorage
++import RecallTestSupport
++import Testing
++
++@Test func aDeleteFindsLeftOverPlaybackCopiesWithoutBeingToldWhere() throws {
++    let folder = temporaryFolder()
++    let playback = EncryptedFileStore.playbackFolder(for: folder)
++    defer {
++        try? FileManager.default.removeItem(at: folder)
++        try? FileManager.default.removeItem(at: playback)
++    }
++    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
++    try FileManager.default.createDirectory(at: playback, withIntermediateDirectories: true)
++    let ended = playback.appendingPathComponent("\(pid_t.max)_\(UUID().uuidString).mp4")
++    try Data([1]).write(to: ended)
++
++    let report = try RecentDeleter(
++        database: database,
++        mediaFolder: MediaFolder(dataDirectory: folder)
++    ).deleteLast(minutes: 5)
++
++    #expect(!FileManager.default.fileExists(atPath: ended.path))
++    #expect(!report.hasFailures)
++}

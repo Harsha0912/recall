@@ -1,0 +1,15 @@
+diff --git a/scripts/ci.sh b/scripts/ci.sh
+index 4acef9eb2..f1d367f9a 100755
+--- a/scripts/ci.sh
++++ b/scripts/ci.sh
+@@ -97,7 +97,9 @@ build() {
+   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+     /usr/bin/python3 -IB scripts/ci_times.py restore
+   fi
+-  swift build --build-tests -Xswiftc -enable-incremental-file-hashing \
++  swift build --build-tests -Xswiftc -whole-module-optimization \
++    -Xswiftc -num-threads -Xswiftc 3 -Xswiftc -disable-batch-mode \
++    -Xswiftc -no-emit-module-separately-wmo \
+     --disable-index-store -debug-info-format none
+   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+     /usr/bin/python3 -IB scripts/ci_times.py save

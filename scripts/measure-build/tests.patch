@@ -1,0 +1,32 @@
+diff --git a/Package.swift b/Package.swift
+index 3202a39e5..0a40c1b6a 100644
+--- a/Package.swift
++++ b/Package.swift
+@@ -208,3 +208,14 @@ let package = Package(
+         ),
+     ]
+ )
++
++if Context.environment["RECALL_WHOLE_TESTS"] == "1" {
++    for target in package.targets where target.type == .test {
++        target.swiftSettings = [
++            .unsafeFlags([
++                "-whole-module-optimization", "-num-threads", "3", "-disable-batch-mode",
++                "-no-emit-module-separately-wmo",
++            ])
++        ]
++    }
++}
+diff --git a/scripts/ci.sh b/scripts/ci.sh
+index 4acef9eb2..aafbf716e 100755
+--- a/scripts/ci.sh
++++ b/scripts/ci.sh
+@@ -97,7 +97,7 @@ build() {
+   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+     /usr/bin/python3 -IB scripts/ci_times.py restore
+   fi
+-  swift build --build-tests -Xswiftc -enable-incremental-file-hashing \
++  RECALL_WHOLE_TESTS=1 swift build --build-tests -Xswiftc -enable-incremental-file-hashing \
+     --disable-index-store -debug-info-format none
+   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+     /usr/bin/python3 -IB scripts/ci_times.py save

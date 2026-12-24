@@ -1,0 +1,94 @@
+diff --git a/Sources/RecallKit/SearchService.swift b/Sources/RecallKit/SearchService.swift
+index 6a2115897..0697648c1 100644
+--- a/Sources/RecallKit/SearchService.swift
++++ b/Sources/RecallKit/SearchService.swift
+@@ -105,7 +105,7 @@ public struct SearchService: Sendable {
+             groupingSpeech: request.groupsRepeatedSpeech,
+             query: request.query,
+             newerFirst: request.newerFirst,
+-            lastWordUnfinished: request.matchLastWordPrefix && !request.phrase,
++            lastWordUnfinished: Self.looksForLongerWords(request),
+             realMatchesFirst: request.realMatchesFirst,
+             now: request.askedAt ?? Date()
+         )
+@@ -169,8 +169,8 @@ public struct SearchService: Sendable {
+         best: Int,
+         for request: SearchRequest
+     ) -> Bool {
+-        guard request.realMatchesFirst, request.matchLastWordPrefix, !request.phrase,
+-            best == Self.candidates(for: request),
++        guard request.realMatchesFirst, best == Self.candidates(for: request),
++            Self.looksForLongerWords(request), SearchQuery.looksUpLastWord(of: request.query),
+             let word = NewerFirst.lastWord(of: request.query)
+         else { return false }
+         var whole = 0
+@@ -181,6 +181,11 @@ public struct SearchService: Sendable {
+         return true
+     }
+ 
++    private static func looksForLongerWords(_ request: SearchRequest) -> Bool {
++        request.matchLastWordPrefix && !request.phrase
++            && SearchQuery.looksUpLastWord(of: request.query + "*")
++    }
++
+     private func screenHits(
+         _ keywords: String,
+         _ candidates: Int,
+diff --git a/Sources/RecallStorage/SearchQuery.swift b/Sources/RecallStorage/SearchQuery.swift
+index 66910b947..b91a9e945 100644
+--- a/Sources/RecallStorage/SearchQuery.swift
++++ b/Sources/RecallStorage/SearchQuery.swift
+@@ -26,6 +26,11 @@ package enum SearchQuery {
+             .prefix(mostWords).sorted().map { different[$0] }
+     }
+ 
++    package static func looksUpLastWord(of userText: String) -> Bool {
++        let terms = userText.split(whereSeparator: \.isWhitespace).compactMap(term)
++        return terms.last.map(tellingWords(terms).contains) ?? false
++    }
++
+     private static func term(from word: Substring) -> String? {
+         let isPrefix = word.unicodeScalars.last == "*"
+         guard let quoted = quoted(word) else { return nil }
+diff --git a/Tests/RecallKitTests/RealMatchesFirstTests.swift b/Tests/RecallKitTests/RealMatchesFirstTests.swift
+index f8177d949..cd70f1bbd 100644
+--- a/Tests/RecallKitTests/RealMatchesFirstTests.swift
++++ b/Tests/RecallKitTests/RealMatchesFirstTests.swift
+@@ -85,6 +85,19 @@ func aPageWithTheWordItselfIsFoundBehindTooManyLongerWords(limit: Int) async thr
+     #expect(!before.contains { title($0) == "Diary" })
+ }
+ 
++@Test(arguments: [(63, ["Short", "Report"]), (64, ["Report", "Short"])])
++func theLastWordOnlyLeadsWhenItIsLookedUp(others: Int, expected: [String]) async throws {
++    let history = try History()
++    let words = (0..<others).map { "planword\($0 + 10)" }
++    try history.page([words.joined(separator: " "), "thxes"], title: "Report", minutesAgo: 10)
++    try history.page(diary + [words.joined(separator: " "), "thx"], title: "Short", minutesAgo: 20)
++
++    let query = (words + ["thx"]).joined(separator: " ")
++    let found = try await history.search(query, mode: .keyword)
++
++    #expect(found.compactMap(title) == expected)
++}
++
+ @Test func aSpokenLineWithTheWordItselfIsFoundBehindTooManyLongerWords() async throws {
+     let history = try History()
+     let line = "we should really call Ottilie about the garden and the fence before next week"
+diff --git a/Tests/RecallStorageTests/SearchQueryTests.swift b/Tests/RecallStorageTests/SearchQueryTests.swift
+index 5347c82cf..f8d041634 100644
+--- a/Tests/RecallStorageTests/SearchQueryTests.swift
++++ b/Tests/RecallStorageTests/SearchQueryTests.swift
+@@ -105,3 +105,13 @@ func aWordInsideTextWithoutSpacesIsNotFoundYet(text: String, word: String) throw
+     #expect(try store.search(word).isEmpty)
+     #expect(try store.search(word + "*").isEmpty)
+ }
++
++@Test func aShortLastWordOfALongSearchIsNotLookedUp() {
++    let words = (10..<(10 + SearchQuery.mostWords)).map { "planword\($0)" }
++    let long = words.joined(separator: " ")
++
++    #expect(!SearchQuery.looksUpLastWord(of: long + " thx*"))
++    #expect(SearchQuery.looksUpLastWord(of: long + " planwordlonger*"))
++    #expect(SearchQuery.looksUpLastWord(of: words.dropLast().joined(separator: " ") + " thx*"))
++    #expect(!SearchQuery.looksUpLastWord(of: " "))
++}
