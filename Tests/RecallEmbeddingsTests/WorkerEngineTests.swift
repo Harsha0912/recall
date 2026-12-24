@@ -58,7 +58,7 @@ import Testing
         body: """
             read -r line
             exec 0<&-
-            echo '{"ready":true}'
+            echo '{"ready":true,"model":"fake-worker"}'
             read -r release < "$0.gate"
             """
     )
@@ -96,7 +96,7 @@ import Testing
         body: """
             read -r line
             exec 0<&-
-            echo '{"ready":true}'
+            echo '{"ready":true,"model":"fake-worker"}'
             exit 3
             """
     )
@@ -193,7 +193,7 @@ private struct GatedWorker {
                       echo "$line" >> "$0.texts"
                       read -r release < "$0.gate"
                       echo '{"vector":[0.6,0.8]}' ;;
-                    *) echo '{"ready":true}' ;;
+                    *) echo '{"ready":true,"model":"fake-worker"}' ;;
                   esac
                 done
                 """
@@ -298,7 +298,7 @@ private func until(_ ready: () async -> Bool) async throws {
                   number=${line#*number-}
                   number=${number%%-*}
                   echo "{\\"vector\\":[$number,1]}" ;;
-                *) echo '{"ready":true}' ;;
+                *) echo '{"ready":true,"model":"fake-worker"}' ;;
               esac
             done
             """
@@ -324,14 +324,16 @@ private func until(_ ready: () async -> Bool) async throws {
     await (engine as any EmbeddingEngine).stop()
 }
 
-@Test(arguments: [("fake-worker", true), ("newer-model", false)])
+@Test(arguments: [
+    (#","model":"fake-worker""#, true), (#","model":"newer-model""#, false), ("", false),
+])
 func onlyAWorkerWithTheSameModelIsUsed(model: String, isUsed: Bool) async throws {
     let worker = try FakeWorkerScript(
         body: """
             while IFS= read -r line; do
               case "$line" in
                 *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
-                *) echo '{"ready":true,"model":"\(model)"}' ;;
+                *) echo '{"ready":true\(model)}' ;;
               esac
             done
             """

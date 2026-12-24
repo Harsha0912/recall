@@ -84,7 +84,7 @@ public actor WorkerEmbeddingEngine: EmbeddingEngine {
             drop(fresh)
             throw EmbeddingWorkerError.failed(reply.error ?? "the worker did not get ready")
         }
-        guard reply.model == nil || reply.model == modelID else {
+        guard reply.model == modelID else {
             drop(fresh)
             throw EmbeddingWorkerError.failed("the worker runs another model")
         }

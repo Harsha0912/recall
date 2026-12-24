@@ -33,7 +33,7 @@ struct FakeWorkerScript {
             *\(hangMarker)*) continue ;;
             *\(failMarker)*) echo '{"error":"the model refused"}' ;;
             *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
-            *) echo '{"ready":true}' ;;
+            *) echo '{"ready":true,"model":"fake-worker"}' ;;
           esac
         done
         """

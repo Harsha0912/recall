@@ -300,3 +300,17 @@ extension ProcessRaceTests {
         #expect(try Schema.version(of: holder) == 4)
     }
 }
+
+@Test func anUpgradeThatIsNotAllowedChangesNothing() throws {
+    let old = try OldFile()
+    let before = try old.version()
+    var upgrade = fixedUpgrade()
+    upgrade.isAllowed = false
+
+    #expect(throws: StorageError.upgradeNotAllowedHere(path: old.url.path)) {
+        try old.open(upgrade)
+    }
+
+    #expect(try old.version() == before)
+    #expect(try !old.files().contains { $0.contains(DatabaseUpgrade.backupInfix) })
+}

@@ -501,6 +501,18 @@ func aHistoryThatChangesWhileItIsClosedIsNotAnswered(
     }
 }
 
+@Test(arguments: HistoryChange.allCases)
+func aHistoryThatChangesWhileOpeningFailsIsCalledMoved(change: HistoryChange) async throws {
+    let history = try MovableHistory(linked: change == .relinked)
+    defer { history.remove() }
+    let held = try history.held {
+        try history.apply(change)
+        throw StorageError.wrongKey
+    }
+    try await waitUntilClosed(held)
+    expectMoved(try await ask(MCPServer(holding: held), historyRequests[0]), "\(change)")
+}
+
 @Test func theSameHistoryBackInPlaceOpensAgain() async throws {
     let history = try MovableHistory()
     defer { history.remove() }
@@ -537,8 +549,9 @@ func aHistoryThatChangesWhileItIsClosedIsNotAnswered(
 
     try await waitUntilClosed(held)
     _ = try history.open(history.folder).deleteRecords(from: .distantPast, to: Date())
-    let deleted = try await ask(server, historyRequests[0]).text
-    #expect(!deleted.contains("Garden") && !deleted.contains("Cedar"))
+    let deleted = try await ask(server, historyRequests[0])
+    #expect(deleted.code == nil)
+    #expect(!deleted.text.contains("Garden") && !deleted.text.contains("Cedar"))
 }
 
 @Test func rulesFromTheStartStayWhenTheSettingsAreGoneBeforeTheFirstQuestion() async throws {
@@ -596,8 +609,7 @@ func whatNeedsNoHistoryDoesNotOpenIt(request: String) async throws {
     (.sqlite(code: 5, message: "busy"), "Ask again in a minute"),
     (.wrongKey, "could not open"),
 ])
-func aHistoryThatDoesNotOpenSaysWhyAndIsTriedAgain(error: StorageError, says: String) async throws
-{
+func aHistoryThatDoesNotOpenSaysWhyAndIsTriedAgain(error: StorageError, says: String) async throws {
     let history = try MovableHistory()
     defer { history.remove() }
     let fails = VisualLocks(true)
@@ -618,7 +630,7 @@ func aHistoryThatDoesNotOpenSaysWhyAndIsTriedAgain(error: StorageError, says: St
     let history = try MovableHistory()
     defer { history.remove() }
     let script = history.root.appendingPathComponent("worker.sh")
-    try "#!/bin/sh\nwhile IFS= read -r line; do echo '{\"ready\":true}'; done\n"
+    try "#!/bin/sh\nwhile IFS= read -r line; do echo '{\"ready\":true,\"model\":\"fake\"}'; done\n"
         .write(to: script, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes(
         [.posixPermissions: 0o755],

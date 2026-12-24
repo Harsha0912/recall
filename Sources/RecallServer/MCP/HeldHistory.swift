@@ -119,9 +119,15 @@ package final class HeldHistory: @unchecked Sendable {
 
     private func openAgain() throws -> RecallQueries {
         guard let place, place.isUnchanged else { throw Refusal.moved }
-        guard let queries = try reopen(), queries.database.fileID == place.id, place.isUnchanged
-        else { throw Refusal.moved }
-        return queries.sharing(with: sharing)
+        do {
+            guard let queries = try reopen(), queries.database.fileID == place.id,
+                place.isUnchanged
+            else { throw Refusal.moved }
+            return queries.sharing(with: sharing)
+        } catch {
+            guard place.isUnchanged else { throw Refusal.moved }
+            throw error
+        }
     }
 
     private func arm() {

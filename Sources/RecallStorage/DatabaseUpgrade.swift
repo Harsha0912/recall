@@ -34,6 +34,7 @@ public struct DatabaseUpgrade: Sendable {
     public var freeBytes: @Sendable (URL) -> Int64?
     public var busyMilliseconds: Int32
     public var progress: @Sendable (UpgradeProgress) -> Void
+    package var isAllowed = true
 
     public init(
         now: @escaping @Sendable () -> Date = { Date() },
@@ -50,6 +51,7 @@ public struct DatabaseUpgrade: Sendable {
     }
 
     func run(databaseURL: URL, key: Data) throws {
+        guard isAllowed else { throw StorageError.upgradeNotAllowedHere(path: databaseURL.path) }
         let database: Database
         do {
             database = try Database(

@@ -11,6 +11,8 @@ extension RecallDatabase {
         isAgain: Bool = false,
         upgrade: DatabaseUpgrade = .printing
     ) throws -> RecallDatabase? {
+        var upgrade = upgrade
+        if isAgain { upgrade.isAllowed = false }
         let database = try openExisting(
             in: directory,
             keyStore: keyStore,

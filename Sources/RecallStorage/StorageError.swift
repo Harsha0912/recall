@@ -18,6 +18,7 @@ public enum StorageError: Error, Equatable {
     case lockWaitTimedOut(path: String, seconds: Double)
     case databaseInUseDuringUpgrade(path: String)
     case upgradeBackupFailed(path: String, reason: String)
+    case upgradeNotAllowedHere(path: String)
 
     package var isDiskFull: Bool {
         guard case .sqlite(let code, _) = self else { return false }
@@ -86,6 +87,8 @@ extension StorageError: CustomStringConvertible {
                 most likely an older Recall.app or a recall command. Quit Recall and any recall \
                 command, then start this one again. Nothing was changed.
                 """
+        case .upgradeNotAllowedHere(let path):
+            return "\(path) needs an upgrade. Open Recall to do it. Nothing was changed."
         case .upgradeBackupFailed(let path, let reason):
             return """
                 This Recall needs to upgrade its database and copies it to \(path) first. \
