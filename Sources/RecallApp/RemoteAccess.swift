@@ -99,6 +99,7 @@ final class RemoteAccess: RemoteSetupModel {
     private(set) var quitBlocked = false
     private let clipboard: RemoteClipboard
     private var teardown: Task<Bool, Never>?
+    private var leftoverCheck: Task<Void, Never>?
     @ObservationIgnored var openPage: @MainActor (_ asked: Bool) -> Void = { _ in }
     private let keys: RemoteAuthorizationStore
     private let updateWatch: UpdateWatch
@@ -133,9 +134,7 @@ final class RemoteAccess: RemoteSetupModel {
 
     init(
         directory: URL,
-        makeRoute: @escaping @MainActor (String) -> any RemoteRouting = {
-            RemoteFunnel(expectedHost: $0)
-        },
+        makeRoute: (@MainActor (String) -> any RemoteRouting)? = nil,
         proposedHost: @escaping @MainActor () async throws -> String = {
             try await RemoteFunnel.proposedHost()
         },
@@ -144,7 +143,8 @@ final class RemoteAccess: RemoteSetupModel {
         updateWatch: UpdateWatch? = nil
     ) {
         self.updateWatch = updateWatch ?? UpdateWatch(dataDirectory: directory)
-        self.makeRoute = makeRoute
+        self.makeRoute =
+            makeRoute ?? { RemoteFunnel(expectedHost: $0, driver: .live(in: directory)) }
         self.proposedHost = proposedHost
         self.keys = keys
         self.clipboard = clipboard
@@ -154,6 +154,13 @@ final class RemoteAccess: RemoteSetupModel {
             grant == nil
             && FileManager.default.fileExists(atPath: RemoteGrant.file(in: directory).path)
         if invalid { status = "Unreadable pairing. Stop and pair again." }
+    }
+
+    func endLeftover(
+        _ end: @escaping @Sendable (URL) async -> Void = { await FunnelDriver.endLeftover(in: $0) }
+    ) {
+        guard leftoverCheck == nil else { return }
+        leftoverCheck = Task { [directory] in await end(directory) }
     }
 
     var hasActiveRequests: Bool { endpoint?.hasActiveRequests == true }
@@ -388,6 +395,7 @@ final class RemoteAccess: RemoteSetupModel {
         endpoint = remote
         status = "Starting…"
         Task { [self] in
+            await leftoverCheck?.value
             guard endpoint === remote else { return }
             if updateWatch.isOn {
                 status = Self.waitingForUpdate
@@ -427,6 +435,7 @@ final class RemoteAccess: RemoteSetupModel {
         quitting = true
         let closing = disconnect()
         return Task {
+            await leftoverCheck?.value
             let stopped = await closing.value
             if removalPending { removalPending = !RemoteGrant.remove(in: directory) }
             return stopped && !removalPending

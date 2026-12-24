@@ -180,6 +180,34 @@ extension RemoteAccessTests {
 }
 
 extension RemoteAccessTests {
+    @MainActor @Test func aLinkLeftBehindIsEndedWithoutAPairingAndOnlyOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("left-link-\(UUID())", isDirectory: true)
+        let access = RemoteAccess(directory: directory, keys: GeneratedKeys().store)
+        let folders = OSAllocatedUnfairLock(initialState: [URL]())
+        for _ in 0..<2 {
+            access.endLeftover { folder in folders.withLock { $0.append(folder) } }
+        }
+        for _ in 0..<2_000 where folders.withLock({ $0.isEmpty }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await access.shutdown().value)
+        #expect(folders.withLock { $0 } == [directory])
+    }
+
+    @MainActor @Test func quittingWaitsUntilALinkLeftBehindIsEnded() async {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("left-link-\(UUID())", isDirectory: true)
+        let access = RemoteAccess(directory: directory, keys: GeneratedKeys().store)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        access.endLeftover { _ in
+            try? await Task.sleep(for: .milliseconds(300))
+            ended.withLock { $0 = true }
+        }
+        #expect(await access.shutdown().value)
+        #expect(ended.withLock { $0 })
+    }
+
     @MainActor @Test func generatedOwnerLifecycle() async throws {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }

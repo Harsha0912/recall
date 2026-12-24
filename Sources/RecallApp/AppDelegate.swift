@@ -159,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if restoreChoice.isWaiting { HistoryBackup.clearLeftovers(in: dataDirectory) }
         showOnboardingIfNeeded(previous: statusWriter.previousRun)
         attachLifecycle()
+        remoteAccess.endLeftover()
         startHousekeeping()
         if !restoreChoice.isWaiting { start() }
         wireAppUpdater()
