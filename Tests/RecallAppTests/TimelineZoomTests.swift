@@ -268,8 +268,9 @@ func timelineZoomButtonsTakeEdgeClicksAndLeaveRoomToCancel() async throws {
         func press(_ x: CGFloat, _ y: CGFloat, zoomed: Bool = false, away: Bool = false)
             async throws -> TimeInterval
         {
-            if surface.zoomed { _ = try await stage.key(29, "0") }
-            if zoomed { _ = try await stage.key(24, "=") }
+            let fitted = surface.zoomed
+            if fitted { _ = try await stage.key(29, "0") }
+            if zoomed { _ = try await stage.key(24, "=", settled: fitted) }
             try #require(surface.zoomed == zoomed)
             var point = NSPoint(x: x, y: track.maxY - y)
             func send(_ type: NSEvent.EventType) throws {
