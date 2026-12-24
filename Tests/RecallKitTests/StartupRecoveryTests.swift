@@ -12,11 +12,11 @@ import Testing
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private var later: Date { start.addingTimeInterval(StartupRecovery.interval) }
 
-    private func addMoment() throws {
+    private func addMoment(at time: Date? = nil) throws {
         let database = try RecallDatabase.open(in: folder, keyStore: keys)
         try database.moments.insert(
             Moment(
-                timestamp: start,
+                timestamp: time ?? start,
                 appName: "Notes",
                 bundleID: "notes",
                 windowTitle: "Plan",
@@ -237,6 +237,64 @@ import Testing
         recovery.failed(try #require(failure), at: later)
         #expect(!recovery.isDue(now: .distantFuture))
         #expect(FileManager.default.fileExists(atPath: media.path))
+    }
+
+    private func addWaitingSound(withNote: Bool) throws -> URL {
+        let files = try EncryptedFileStore.open(in: folder, keyStore: keys)
+        let path = try files.write(
+            Data("sound".utf8),
+            kind: .audio,
+            startedAt: start,
+            fileExtension: "m4a"
+        )
+        if withNote {
+            let clip = AudioSegment(
+                stream: .mic,
+                file: path,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(30),
+                bytes: try EncryptedFileStore.size(of: files.folder.url(for: path))
+            )
+            try PendingMediaRows.keep(.audio(clip), in: files)
+        }
+        return try files.folder.url(for: path)
+    }
+
+    @Test(arguments: [false, true])
+    func aHistoryWithOnlyTextAndOneWaitingRecordingIsNotLost(_ withNote: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try addMoment(at: Date(timeIntervalSinceNow: -3_600))
+        let sound = try addWaitingSound(withNote: withNote)
+        var recovery = StartupRecovery(dataDirectory: folder)
+        recovery.failed(StorageError.sqlite(code: 5, message: "locked"), at: start)
+        #expect(recovery.isDue(now: later))
+
+        let database = try open(recovery)
+        #expect(try database.moments.count() == 1)
+        let files = try EncryptedFileStore.open(in: folder, keyStore: keys)
+        let report = try MediaSweep(
+            database: database,
+            mediaFolder: files.folder,
+            playbackFolder: folder.appendingPathComponent("playback"),
+            mediaFiles: LazyMediaFiles { files }
+        ).run()
+        #expect(report.errors == [] && report.lost == 0 && report.removed == 0)
+        #expect(try database.mediaFilePaths().count == (withNote ? 1 : 0))
+        #expect(FileManager.default.fileExists(atPath: sound.path))
+    }
+
+    @Test(arguments: [false, true])
+    func aRebuiltDatabaseWithOnlyNewTextIsStillLost(_ withNote: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try addMoment(at: Date(timeIntervalSinceNow: -3_600))
+        let sound = try addWaitingSound(withNote: withNote)
+        let recovery = StartupRecovery(dataDirectory: folder)
+        try #require(truncate(file.path, 0) == 0)
+        _ = try #require(try RecallDatabase.openExisting(in: folder, keyStore: keys))
+        try addMoment(at: Date(timeIntervalSinceNow: 60))
+
+        #expect(throws: StorageError.historyMissing(path: file.path)) { try open(recovery) }
+        #expect(FileManager.default.fileExists(atPath: sound.path))
     }
 
     @Test func aFolderThatCannotBeListedIsNotTriedAgain() throws {

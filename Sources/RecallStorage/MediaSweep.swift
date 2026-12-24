@@ -225,13 +225,23 @@ extension RecallDatabase {
     }
 
     package func hasLostItsMedia(in directory: URL, since began: Date) throws -> Bool {
-        guard try mediaFilePaths().isEmpty else { return false }
+        guard try mediaFilePaths().isEmpty, try !hasText(before: began) else { return false }
         let folder = MediaFolder(dataDirectory: directory)
         let earlier = EarlierHistory(database: self, folder: folder)
         if let startedAt = earlier.startedAt, startedAt < began {
             return earlier.hasUnlistedFilesOfItsOwn()
         }
         return folder.hasFiles() || CoverageFiles(dataDirectory: directory).folder.hasFiles()
+    }
+
+    private func hasText(before date: Date) throws -> Bool {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT 1 FROM moments WHERE timestamp < ?1 LIMIT 1"
+            )
+            try statement.bind(date, at: 1)
+            return try statement.step()
+        }
     }
 
     package func mediaFilePaths() throws -> Set<String> {
