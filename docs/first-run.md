@@ -120,9 +120,10 @@ On source installs, run `recall search "purple harbor" --app TextEdit` to check 
 ## Next
 
 - Connect an AI app: "AI apps and MCP" in [Features](FEATURES.md).
+- Start at login: on for new installs. Turn it off in the welcome window or in **Settings… > Startup & Updates**.
 - Remove Recall: follow [the steps in the README](../README.md#a-downloaded-copy).
 
 ### Source installs only
 
-- Start at login: on for new installs. Turn it off in the welcome window or with `recall login-item disable`.
+- Turn off Start at login from Terminal: `recall login-item disable`.
 - Remove Recall: `scripts/uninstall.sh --dry-run`, to preview its effects first.

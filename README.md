@@ -10,7 +10,7 @@ After installation, use the [first-run guide](docs/first-run.md#2-grant-permissi
 
 Download `Recall-1.0.1.dmg` from the [latest release](https://github.com/Harsha0912/recall/releases/latest) for an Apple Silicon Mac. It is signed with a Developer ID and notarized by Apple. Read the [installation steps](docs/distribution.md#install-from-the-download) first. If you already use RC4 or a copy you built yourself, [move to this version by hand once](docs/distribution.md#upgrade-an-existing-copy). Your history and settings stay.
 
-The download updates itself, automatically or only when you say so. GitHub also provides source archives to [build with Xcode](#build-from-source). No Recall account is required, and Recall has no telemetry.
+The download can update itself. Automatic checks are off until you turn them on: choose **Choose How Recall Updates…** in the Recall menu, or open **Settings… > Startup & Updates**. GitHub also provides source archives to [build with Xcode](#build-from-source). No Recall account is required, and Recall has no telemetry.
 
 **Experimental:** Google Drive backup is new in this version and off until you turn it on. Don't use it as your only copy.
 
