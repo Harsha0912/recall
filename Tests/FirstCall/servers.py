@@ -1,4 +1,4 @@
-import collections, json, os, pathlib, re, subprocess, sys, threading, time
+import collections, json, os, pathlib, pty, re, subprocess, sys, threading, time
 
 work, app = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 data, models, hands = work / "data", work / "models", str(work / "hands")
@@ -87,7 +87,7 @@ def people():
         out = subprocess.run(["/bin/ps", "-Axo", "pid=,ppid=,args="], capture_output=True, text=True).stdout
         for line in out.splitlines():
             pid, parent, args = line.split(None, 2)
-            if str(app) in args:
+            if args.startswith(str(app)):
                 with lock:
                     if pid not in ran:
                         ran[pid] = args.replace(str(app), "Recall.app")[:140]
@@ -175,6 +175,13 @@ def tool(*parts):
     return subprocess.Popen(parts, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1, errors="replace").stdout
 
 
+def screen(*parts):
+    ours, theirs = pty.openpty()
+    subprocess.Popen(parts, stdin=subprocess.DEVNULL, stdout=theirs, stderr=subprocess.DEVNULL)
+    os.close(theirs)
+    return os.fdopen(ours, "r", errors="replace")
+
+
 card = re.search(r"interface: (\S+)", subprocess.run(["/sbin/route", "-n", "get", "default"], capture_output=True, text=True).stdout).group(1)
 start = "(tcp[((tcp[12] & 0xf0) >> 2)] = 0x16) and (tcp[((tcp[12] & 0xf0) >> 2) + 5] = 0x01)"
 subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/dscacheutil", "-flushcache"])
@@ -184,7 +191,7 @@ for task, parts in (
     (hello, ("/usr/bin/sudo", "-n", "/usr/sbin/tcpdump", "-l", "-n", "-x", "-s", "0", "-i", card, "tcp dst port 443 and " + start)),
     (count, ("/usr/bin/nettop", "-L", "0", "-s", "2", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out")),
 ):
-    threading.Thread(target=task, args=(tool(*parts),), daemon=True).start()
+    threading.Thread(target=task, args=((screen if task is count else tool)(*parts),), daemon=True).start()
 threading.Thread(target=people, daemon=True).start()
 time.sleep(8)
 subprocess.run(["/usr/bin/curl", "-sL", "--limit-rate", "60k", "-m", "20", "-o", "/dev/null", "https://raw.githubusercontent.com/swiftlang/swift/main/CHANGELOG.md"])
@@ -193,6 +200,7 @@ with lock:
     proof = [(who, named(cell[2]), cell[0], cell[1]) for (who, _), cell in links.items() if who.startswith("curl")]
 say("PROOF of the counter with curl", proof, "looks", looks, "names seen", len(asked), "greetings", len(hellos))
 if not proof or "raw.githubusercontent.com" not in str(proof):
+    say("ROWS", rows, "NAMES", list(asked), "GREETINGS", list(hellos))
     raise SystemExit("THE COUNTER DOES NOT WORK, stopping")
 say("ACCESS", subprocess.run([hands, "access"], capture_output=True, text=True, env=dict(env, RECALL_CLOUD_JOB="1")).stdout.strip())
 env_hands = dict(env, RECALL_CLOUD_JOB="1")
