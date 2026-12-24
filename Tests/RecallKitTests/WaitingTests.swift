@@ -40,3 +40,11 @@ import Testing
 @Test func noWaitIsShorterThanAMinute() {
     #expect(longestWait >= 60)
 }
+
+@Test func theLongestWaitCanOnlyBeLoweredAndNeverBelowAMinute() {
+    #expect(waitLimit(asked: "60") == 60)
+    #expect(waitLimit(asked: "90") == 90)
+    for text in [nil, "", "59", "0", "-60", "181", "3600", "60.5", "60s", " 60", "soon"] {
+        #expect(waitLimit(asked: text) == 180, "\(text ?? "nothing")")
+    }
+}

@@ -10,7 +10,17 @@ public struct WaitRanOut: Error, CustomStringConvertible {
     }
 }
 
-public let longestWait = 180
+public let longestWait = waitLimit(
+    asked: ProcessInfo.processInfo.environment["RECALL_LONGEST_WAIT"]
+)
+
+func waitLimit(asked text: String?) -> Int {
+    let usual = 180
+    guard let seconds = text.flatMap({ Int($0) }), (60...usual).contains(seconds) else {
+        return usual
+    }
+    return seconds
+}
 
 public func waitUntil(
     _ what: String = "the condition",

@@ -193,6 +193,13 @@ scripts/check-test-waits.sh --list > scripts/test-waits-known.txt
 
 Add a new one to the list only when the short time is what the test is about, such as a lock that must give up, or when the check is wrong about it. Say so in the pull request.
 
+To prove that a test fails without its fix, you can shorten the three minutes with `RECALL_LONGEST_WAIT=60`. It takes whole seconds from 60 to 180 and ignores anything else. Always run both, with the same number:
+
+1. With the fix, the test must pass.
+2. Without the fix, it must fail.
+
+If you skip the first run, a busy Mac can make the test fail by itself, and that proves nothing. If the first run fails, use a higher number. Never set it for CI or a full run.
+
 ## Decisions
 
 When you make a choice someone might later ask "why?" about, add a file to `docs/decisions/` in the same PR. Name it by date and a few words, like `2026-12-12-one-file-per-decision.md`. [`docs/decisions/README.md`](docs/decisions/README.md) says what goes in it.

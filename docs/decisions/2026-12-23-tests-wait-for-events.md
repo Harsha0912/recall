@@ -12,6 +12,7 @@ A test for something that must not happen cannot wait for an event. `staysFalse`
 
 ## What it costs
 
+- Proving that a test fails without its fix would take three minutes for each wait. `RECALL_LONGEST_WAIT` can lower the limit for that, never raise it, and never below 60 seconds. A test must first pass with the fix at the same limit, or a busy Mac could fake the proof. Some made-up holds in tests use the same limit and get shorter with it.
 - Each wait that really fails can take three minutes to say so. Several of them in one CI step can use up the time of that step. A test with its own time limit under three minutes stops at that limit first, without the text from `waitUntil`.
 - Some tests still depend on a short clock, because it is in Recall's own code. The worst is `TimelineOpeningTests`: a key press counts for 0.35 seconds, and the test can't change that. The updater tests let real start and health limits run out, and one that really fails can take over three minutes.
 - The check reads text, not Swift, so it misses things. Examples are a sleep with other lines between it and the check, a limit kept in a constant, and a wait written as a closure.
