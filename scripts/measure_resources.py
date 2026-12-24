@@ -604,6 +604,7 @@ def per_hour(rows: list[dict], name: str) -> float | None:
 def summarize(rows: list[dict], start: dict, end: dict) -> dict:
     elapsed = number(rows[-1]["elapsed_s"]) if rows else 0.0
     on_battery = [r for r in rows if r.get("power_source") == "Battery Power"]
+    unread = [r for r in rows if r.get("power_source") in (None, "", "unknown")]
     battery_ok = bool(rows) and len(on_battery) == len(rows)
     summary = {
         "samples": len(rows),
@@ -628,7 +629,8 @@ def summarize(rows: list[dict], start: dict, end: dict) -> dict:
         "disk_start_mb": number(rows[0]["disk_total_mb"]) if rows else None,
         "disk_end_mb": number(rows[-1]["disk_total_mb"]) if rows else None,
         "battery_measurable": battery_ok,
-        "battery_samples_on_ac": len(rows) - len(on_battery),
+        "battery_samples_on_ac": len(rows) - len(on_battery) - len(unread),
+        "battery_samples_unread": len(unread),
         "battery_mah_per_hour": None,
         "battery_pct_per_hour": None,
         "battery_discharge_w": None,
@@ -672,6 +674,23 @@ def conditions_lines(label: str, state: dict) -> list[str]:
     for line in state.get("recall_status", []):
         lines.append(f"  - recall status: {line}")
     return lines
+
+
+def why_no_battery_drain(summary: dict) -> str:
+    samples = summary["samples"]
+    on_ac, unread = summary["battery_samples_on_ac"], summary["battery_samples_unread"]
+    if not samples:
+        return "there were no samples."
+    reasons = []
+    if on_ac:
+        reasons.append(f"the Mac was on AC power for {on_ac} of {samples} samples")
+    if unread:
+        reasons.append(f"the power source could not be read for {unread} of {samples} samples")
+    text = " and ".join(reasons) + "."
+    if on_ac:
+        text += (" On AC the charger feeds the Mac and the battery charges or holds its level, so its "
+                 "drain says nothing about Recall. Unplug for the whole run to measure it.")
+    return text
 
 
 def render_markdown(summary: dict, start: dict, end: dict, csv_name: str) -> str:
@@ -753,10 +772,7 @@ def render_markdown(summary: dict, start: dict, end: dict, csv_name: str) -> str
                 "mAh is finer."]
     else:
         last = end.get("battery") or start.get("battery") or {}
-        out += [f"Battery drain cannot be measured on this run: the Mac was on AC power for "
-                f"{summary['battery_samples_on_ac']} of {summary['samples']} samples. On AC "
-                "the charger feeds the Mac and the battery charges or holds its level, so its "
-                "drain says nothing about Recall. Unplug for the whole run to measure it.", "",
+        out += [f"Battery drain cannot be measured on this run: {why_no_battery_drain(summary)}", "",
                 "Battery fields at the end of the run (ioreg AppleSmartBattery):", "",
                 f"- AppleRawCurrentCapacity {last.get('battery_mah')} mAh of AppleRawMaxCapacity "
                 f"{last.get('max_mah')} mAh (DesignCapacity {last.get('design_mah')}, "
@@ -835,7 +851,7 @@ def compare(path_a: Path, path_b: Path) -> str:
             "and the same screen brightness, A minus B estimates what Recall costs. Two runs "
             "never see exactly the same background work, so treat a small difference as noise."]
     if not (a["battery_measurable"] and b["battery_measurable"]):
-        out.append("At least one run was on AC power, so the battery rows cannot be compared.")
+        out.append("At least one run could not measure battery drain, so the battery rows cannot be compared.")
     return "\n".join(out) + "\n"
 
 
