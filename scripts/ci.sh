@@ -5,7 +5,8 @@ if [[ -z "${RUNNER_TEMP:-}" ]]; then
   RUNNER_TEMP="$(mktemp -d)"
 fi
 
-probes='updateProcessHealth|turningOffWaitsForADeletionThatIsStillRunning|^RecallAudioTests\.'
+sound='^RecallAudioTests\.'
+probes="updateProcessHealth|turningOffWaitsForADeletionThatIsStillRunning|$sound"
 image_suites=(
   MCPVisualTests
   MCPVisualCheckTests
@@ -75,6 +76,7 @@ quick() {
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
+  /usr/bin/python3 -IB scripts/test_serial_parts.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
   xcrun swiftc -swift-version 6 -j 6 -parse-as-library scripts/visual_loop/Pattern.swift -o "$RUNNER_TEMP/pattern"
@@ -114,7 +116,7 @@ processes_under() {
 
 show_a_freeze() {
   set +e
-  local script=$1 waited=0 tests pid
+  local script=$1 kind=$2 waited=0 tests pid
   while (( waited < ${FREEZE_AFTER:-360} )); do
     sleep 5 > /dev/null 2>&1
     kill -0 "$script" 2> /dev/null || return
@@ -122,7 +124,7 @@ show_a_freeze() {
   done
   for tests in $(processes_under "$script"); do
     [[ "$(ps -ww -o comm= -p "$tests")" == *swiftpm-testing* ]] || continue
-    echo "The main tests are still running after $waited seconds. What they are doing:"
+    echo "The $kind tests are still running after $waited seconds. What they are doing:"
     ps -ww -o pid,ppid,etime,state,command -p "$tests" $(processes_under "$tests") | cut -c1-200
     for pid in "$tests" $(processes_under "$tests"); do
       echo "Process $pid"
@@ -134,7 +136,7 @@ show_a_freeze() {
 main_group() {
   local -x SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    show_a_freeze "$$" &
+    show_a_freeze "$$" main &
     trap "kill $! 2> /dev/null || true" EXIT
   fi
   log="$RUNNER_TEMP/swift-tests.log"
@@ -143,8 +145,24 @@ main_group() {
 }
 
 serial_group() {
+  local folder="$RUNNER_TEMP/one-at-a-time" limit=3600 watcher="" red=0
   log="$RUNNER_TEMP/process-and-audio-tests.log"
-  swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
+  /usr/bin/python3 -IB scripts/serial_parts.py plan "$probes" "$sound" "$folder" "${SOUND_PROCESSES:-4}"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    limit=480
+    show_a_freeze "$$" sound &
+    watcher=$!
+  fi
+  /usr/bin/python3 -IB scripts/serial_parts.py run "$folder" "$limit" || red=1
+  if [[ -n "$watcher" ]]; then
+    kill "$watcher" 2> /dev/null || true
+    wait "$watcher" 2> /dev/null || true
+  fi
+  swift test --skip-build --no-parallel --filter "$probes" --skip "$sound" \
+    --xunit-output "$folder/others.xml" 2>&1 | tee "$folder/others.log" || red=1
+  /usr/bin/python3 -IB scripts/serial_parts.py check "$folder" || red=1
+  cat "$folder"/sound-*.log "$folder/others.log" > "$log"
+  (( red == 0 )) || return 1
   grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
   grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
   grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
