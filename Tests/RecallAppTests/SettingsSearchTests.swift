@@ -87,7 +87,7 @@ struct SettingsSearchTests {
     }
 
     @Test(arguments: [
-        ("Grok", SettingsItem.remoteMCP), ("cloud", .remoteMCP), ("ChatGPT", .remoteMCP),
+        ("Grok", SettingsItem.remoteMCP), ("cloud", .remoteMCP),
         ("mic", .recordMicrophone), ("microphone access", .microphone),
         ("incognito", .privateWindows), ("battery", .steadySampling),
         ("zoom", .meetingNotes), ("webex", .meetingNotes), ("hotkey", .quickSearch),
@@ -121,6 +121,17 @@ struct SettingsSearchTests {
         #expect(model.section == .first && model.mark == nil)
         model.query = "   "
         #expect(model.matches.isEmpty && !model.isSearching)
+    }
+
+    @Test(arguments: ["ChatGPT", "OpenAI", "Gemini", "Claude"])
+    func appsThatCannotConnectOnlineDoNotLeadToCloudAIApps(_ name: String) {
+        #expect(!SettingsItem.matching(name, in: SettingsItem.all).contains(.remoteMCP))
+    }
+
+    @Test func openAIAndClaudeStillFindTheAppsOnThisMac() {
+        for name in ["OpenAI", "Claude"] {
+            #expect(SettingsItem.matching(name, in: SettingsItem.all).first == .connectApps)
+        }
     }
 
     @Test func settingsThatAreNotShownAreNotFound() {
