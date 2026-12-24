@@ -11,6 +11,11 @@ let history = Int(ProcessInfo.processInfo.environment["RECALL_BENCH_MOMENTS"] ??
 let audioHistory = Int(ProcessInfo.processInfo.environment["RECALL_BENCH_AUDIO"] ?? "") ?? 20_000
 let only = Set(arguments.dropFirst())
 
+if arguments.count == 3, arguments[1].hasPrefix("speech-") {
+    try await SpeechProof.run(arguments[1], work: URL(fileURLWithPath: arguments[2]))
+    exit(0)
+}
+
 func wanted(_ name: String) -> Bool {
     only.isEmpty || only.contains(name)
 }
