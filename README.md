@@ -194,8 +194,8 @@ If Recall ever has to start a new history on this Mac, the backup of the lost on
 | Permission | What Recall does with it | Without it |
 | --- | --- | --- |
 | Accessibility | Reads the text on your screen so you can search it | No Accessibility text. Recall may also exclude browser windows from video and silence system audio when it cannot check them. |
-| Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
-| Microphone | Records your voice | No microphone audio |
+| Screen & System Audio Recording | Keeps the visual record. Records the other side of calls only if you turn on Call Mode or meeting notes | No visual record, no call audio |
+| Microphone | Saves speech the microphone hears, yours and other people's | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Fill From Calendar…** | Enter a title and names yourself |
 
 Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** adds a user-level `recall` entry in Claude Code. If you already have a different one, Recall leaves it alone unless you choose **Replace Entry**. You can [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.

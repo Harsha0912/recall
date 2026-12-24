@@ -5,7 +5,6 @@ struct OnboardingStep: Identifiable, Equatable {
     let permission: Permission
     let state: PermissionState
     var folder = "Applications"
-    var screenQuestion = OnboardingAccess.screenQuestion()
 
     var id: Permission { permission }
 
@@ -18,22 +17,24 @@ struct OnboardingStep: Identifiable, Equatable {
         case .accessibility:
             "Lets Recall read text on your screen for search."
         case .screenRecording:
-            "Lets Recall save screen video and record system audio, including calls."
+            "Lets Recall save screen video. Sound from your Mac, such as other people on a call, "
+                + "is off until you turn it on in Settings → Calls & Sound."
         case .microphone:
-            "Lets Recall record your voice for searchable transcripts."
+            "Lets Recall save speech the microphone hears, yours and other people’s, so you can "
+                + "search it."
         }
     }
 
     var note: String? {
         switch permission {
         case .screenRecording where isDone:
-            screenQuestion
+            nil
         case .screenRecording:
             "Turn on Recall in the first list. If it isn’t there, click + and choose Recall in "
-                + "\(folder). If macOS asks, choose Quit & Reopen."
+                + "\(folder). macOS may ask for your password. If it offers Quit & Reopen, choose it."
         case .accessibility:
             "Turn on Recall in the list. If it isn’t there, click + and choose Recall in "
-                + "\(folder)."
+                + "\(folder). macOS may ask for your password."
         case .microphone:
             nil
         }

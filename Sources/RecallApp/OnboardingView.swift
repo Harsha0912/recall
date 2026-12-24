@@ -8,6 +8,7 @@ struct OnboardingView: View {
     let runConnect: @Sendable (ClaudeEntry?) async -> ClaudeConnection
     let onSkip: () -> Void
     let onFinish: () -> Void
+    var screenQuestion = OnboardingAccess.screenQuestion()
 
     @State private var connection: ClaudeConnection?
     @State private var connecting = false
@@ -48,6 +49,10 @@ struct OnboardingView: View {
         .padding(24)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var canRecordScreen: Bool {
+        model.steps.contains { $0.permission == .screenRecording && $0.isDone }
     }
 
     private var warning: Color {
@@ -128,6 +133,12 @@ struct OnboardingView: View {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let screenQuestion, canRecordScreen {
+                Text(screenQuestion)
+                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -265,13 +276,14 @@ struct OnboardingView: View {
 }
 
 struct OnboardingDoneView: View {
-    let shortcut: String?
+    let shortcut: @MainActor () -> String?
     let latestSeen: @MainActor () async -> String?
     let access: @MainActor () -> OnboardingAccess
     let onAction: (MenuAction) -> Void
     let onDone: () -> Void
     var screenQuestion = OnboardingAccess.screenQuestion()
     @State private var seen: String?
+    @State private var currentShortcut: String?
     @State private var current: OnboardingAccess?
 
     private var allowed: OnboardingAccess { current ?? access() }
@@ -302,6 +314,11 @@ struct OnboardingDoneView: View {
                             Text(OnboardingAccess.reopenNote)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if let screenQuestion {
+                                Text(screenQuestion)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -309,9 +326,6 @@ struct OnboardingDoneView: View {
                     Button("Review Permissions…") { onAction(.settings(.permissions)) }
                         .keyboardShortcut(allowed.none ? .defaultAction : nil)
                 }
-            }
-            if let screenQuestion, !allowed.missing.contains(.screenRecording) {
-                Text(screenQuestion).fixedSize(horizontal: false, vertical: true)
             }
             if !allowed.missing.contains(.accessibility) {
                 Label(
@@ -327,7 +341,7 @@ struct OnboardingDoneView: View {
                     + "If you connect an AI app, compare its answer with a local result."
             )
             .fixedSize(horizontal: false, vertical: true)
-            if let shortcut {
+            if let shortcut = currentShortcut ?? shortcut() {
                 Text("Press \(shortcut) in any app to search.")
             }
             Text("Pause or delete recent history any time from the Recall menu.")
@@ -347,6 +361,7 @@ struct OnboardingDoneView: View {
         .task {
             while !Task.isCancelled {
                 current = access()
+                currentShortcut = shortcut()
                 seen = await latestSeen()
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -371,14 +386,15 @@ struct OnboardingAccess: Equatable {
     ) -> String? {
         guard version.majorVersion >= 15 else { return nil }
         return "macOS may ask if Recall can “bypass the system private window picker”. "
-            + "The question comes from macOS. Choose Allow to record your screen and system audio."
+            + "The question comes from macOS. Choose Allow, or Recall can’t record your screen."
     }
 
     static func line(for permission: Permission) -> String {
         switch permission {
         case .accessibility: "Accessibility, for searchable screen text"
-        case .screenRecording: "Screen & System Audio Recording, for video and calls"
-        case .microphone: "Microphone, for your voice"
+        case .screenRecording:
+            "Screen & System Audio Recording, for screen video and optional call sound"
+        case .microphone: "Microphone, for speech it hears"
         }
     }
 }
