@@ -424,7 +424,8 @@ struct MomentTimeline: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if player.silent.contains(line.source) {
                 Label(
-                    OpeningProblem.audio,
+                    player.unreached.contains(line.source)
+                        ? OpeningProblem.unreachedAudio(.openTimelineAgain) : OpeningProblem.audio,
                     systemImage: "speaker.slash"
                 )
                 .font(.caption)

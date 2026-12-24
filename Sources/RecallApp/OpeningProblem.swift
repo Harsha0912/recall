@@ -14,8 +14,30 @@ enum OpeningProblem: String {
     static let localScreen = "Recall couldn’t load this screen."
     static let audio = "This audio can’t be played. Your transcript is still here."
 
-    func message(after error: any Error) -> String {
+    enum NextStep: String {
+        case openAgain = "open this again"
+        case openTimelineAgain = "open the timeline again"
+        case tryAgain = "try again"
+    }
+
+    static func unreachedAudio(_ next: NextStep) -> String {
+        unreached("audio", next) + " Your transcript is still here."
+    }
+
+    static func unreachedVideo(_ next: NextStep) -> String { unreached("video", next) }
+
+    private static func unreached(_ recording: String, _ next: NextStep) -> String {
+        "This \(recording) isn’t on this Mac, and Recall couldn’t reach Google Drive. Check your "
+            + "internet connection, then \(next.rawValue)."
+    }
+
+    static func audio(after error: any Error) -> String {
+        DriveProblem.isOffline(error) ? unreachedAudio(.openAgain) : audio
+    }
+
+    func message(after error: any Error, next: NextStep = .openAgain) -> String {
         if Self.isGone(error) { return "This \(rawValue) is no longer available." }
+        if self == .frame, DriveProblem.isOffline(error) { return Self.unreachedVideo(next) }
         return "Recall couldn’t load this \(rawValue)."
     }
 }

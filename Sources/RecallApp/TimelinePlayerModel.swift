@@ -53,6 +53,7 @@ final class TimelinePlayerModel {
     private(set) var localStatus: LocalPlayStatus?
     private(set) var localDisplays: Set<UInt32> = []
     private(set) var silent: Set<TimelineSource> = []
+    private(set) var unreached: Set<TimelineSource> = []
     private(set) var sound = Sound.muted
     private var soundSelection: SoundRequest?
     var soundPlan: SoundPlan? { soundSelection?.plan }
@@ -246,6 +247,7 @@ final class TimelinePlayerModel {
             localDisplays = local
             evidence = loaded
             silent = Self.silent(in: loaded)
+            unreached = []
             if opening?.shouldAdvance == true { offset = min(1, loaded.selection.length) }
             if let source = around.flatMap(TimelinePeriod.init)?.source,
                 let start = loaded.selection.offset(of: source)
@@ -595,6 +597,7 @@ final class TimelinePlayerModel {
         evidence = nil
         probes = [:]
         silent = []
+        unreached = []
         offset = 0
     }
 
@@ -796,6 +799,7 @@ final class TimelinePlayerModel {
             sounds = nil
         }
         silent = Self.silent(in: loaded).union(silent.filter { loaded.speech[$0] != nil })
+        unreached = unreached.filter { loaded.speech[$0] != nil }
         if let ready = sounds?.ready, let place {
             let wanted = soundPeriods(place.stretch, in: loaded).map(\.source).filter {
                 loaded.speech[$0] != nil && !silent.contains($0)
@@ -1063,7 +1067,7 @@ final class TimelinePlayerModel {
             guard !Task.isCancelled, token == imageID, allowed() else { return }
             held = nil
             frameLoading = false
-            frameMessage = OpeningProblem.frame.message(after: error)
+            frameMessage = OpeningProblem.frame.message(after: error, next: .tryAgain)
         }
     }
 
@@ -1125,6 +1129,11 @@ final class TimelinePlayerModel {
                     ready[clip.source] = sound
                 } else {
                     silent.insert(clip.source)
+                }
+                if clip.isUnreached {
+                    unreached.insert(clip.source)
+                } else {
+                    unreached.remove(clip.source)
                 }
             }
             if ContinuousClock.now - began > .milliseconds(250) {
@@ -1383,6 +1392,7 @@ extension TimelinePlayerModel {
             if !hasSpeech { cancelSound() }
             self.window = window
             silent = Self.silent(in: loaded).union(silent.filter { loaded.speech[$0] != nil })
+            unreached = unreached.filter { loaded.speech[$0] != nil }
             if mode.live {
                 offset = window.duration
             } else if let kept {

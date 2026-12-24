@@ -353,7 +353,7 @@ final class MomentDetailModel {
             position = 0
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
-            audioMessage = OpeningProblem.audio
+            audioMessage = OpeningProblem.audio(after: error)
         }
     }
 
