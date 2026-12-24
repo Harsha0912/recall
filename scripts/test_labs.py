@@ -125,6 +125,18 @@ class LabEvidence(unittest.TestCase):
                       "theMenuOpensNativeSearchWithLiveAccess()", "aiSetupReconnectsAfterRecallMoves()"):
             self.assertNotRegex("RecallAppTests." + other, selected)
 
+    def test_every_listed_test_exists_in_its_module(self):
+        functions = {}
+        for test, test_id in cases.IDS.items():
+            module = test_id.split(".", 1)[0]
+            if module not in functions:
+                functions[module] = {
+                    name for path in (labs.ROOT / "Tests" / module).rglob("*.swift")
+                    for name in re.findall(r"\bfunc `?(\w+)", path.read_text(encoding="utf-8"))
+                }
+            with self.subTest(test=test_id):
+                self.assertIn(test.split("(", 1)[0], functions[module])
+
     def test_disagreement_or_missing_execution_cannot_pass(self):
         sample = {"alpha()": 1, "beta(_:)": 3}
         complete = log(sample)
