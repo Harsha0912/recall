@@ -48,7 +48,7 @@ func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 
 final class Call: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
     let kind: String, voices: [URL]
-    var window: NSWindow?, web: WKWebView?, player: AVAudioPlayer?, reader: AudioDeviceIOProcID?, helper: Process?
+    var window: NSWindow?, web: WKWebView?, player: AVAudioPlayer?, reader: AudioDeviceIOProcID?, silence: AudioDeviceIOProcID?, helper: Process?
     var held = IOPMAssertionID(0), turn = 0
 
     init(_ kind: String, _ folder: String) {
@@ -91,6 +91,11 @@ final class Call: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
             try? helper.run()
             self.helper = helper
         }
+        let speaker = number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+        AudioDeviceCreateIOProcIDWithBlock(&silence, speaker, nil) { _, _, _, output, _ in
+            for buffer in UnsafeMutableAudioBufferListPointer(output) { if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) } }
+        }
+        AudioDeviceStart(speaker, silence)
         print("JOINED \(kind) \(Bundle.main.bundleIdentifier ?? "none") input status \(began) helper \(helper?.isRunning ?? false)")
         next()
     }
@@ -101,6 +106,7 @@ final class Call: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
         isOver = true
         player?.stop()
         helper?.terminate()
+        AudioDeviceStop(number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice), silence)
         IOPMAssertionRelease(held)
         AudioDeviceStop(number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice), reader)
         web?.loadHTMLString("<!doctype html><title>Goodbye</title><h1>You left</h1>", baseURL: URL(string: "https://meet.google.com/landing"))
@@ -311,6 +317,12 @@ case "texts":
         }
         queue += value(item, "AXChildren") as? [AXUIElement] ?? []
         index += 1
+    }
+case "cancel":
+    let app = AXUIElementCreateApplication(Int32(args[2])!)
+    AXUIElementSetMessagingTimeout(app, 10)
+    if let bar = value(app, "AXExtrasMenuBar"), let item = (value(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first, let menu = (value(item, "AXChildren") as? [AXUIElement])?.first {
+        AXUIElementPerformAction(menu, "AXCancel" as CFString)
     }
 case "close":
     let app = AXUIElementCreateApplication(Int32(args[2])!)

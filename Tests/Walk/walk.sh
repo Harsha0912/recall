@@ -14,7 +14,7 @@ fi
 mkdir -p "$work"
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/source" || exit 20
 cd "$work/source" || exit 20
-git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || exit 21
+git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q "https://github.com/$GITHUB_REPOSITORY.git" "$commit" || exit 21
 git -c advice.detachedHead=false checkout -q --detach "$commit" || exit 21
 for try in 1 2 3 4; do
     swift package resolve > "$work/resolve.log" 2>&1 && break

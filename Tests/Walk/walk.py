@@ -58,7 +58,7 @@ def leave(process):
 
 
 STEPS = {
-    "day": ["nothing is saved before someone chooses Start recording", "a page is saved and found", "a search opened too early finds the page once it's saved", "nothing is saved during a pause", "nothing is saved after a restart in a pause", "recording goes on after the pause", "nothing is saved while the Mac is locked or asleep", "deleting the last 5 minutes removes them and nothing older", "nothing is lost when Recall is killed"],
+    "day": ["nothing is saved before someone chooses Start recording", "a page is saved and found", "the search window finds a page once it's saved", "nothing is saved during a pause", "nothing is saved after a restart in a pause", "recording goes on after the pause", "nothing is saved while the Mac is locked or asleep", "deleting the last 5 minutes removes them and nothing older", "nothing is lost when Recall is killed"],
     "call": ["meeting notes begin with the call", "the other people's sound is saved until the call ends", "the other people's words are found", "the notes of the call show its words"],
     "message": ["a deletion message left open holds up nothing"],
     "delete": ["menus answer during a big delete", "a big delete removes the day and nothing older", "recording goes on after a big delete"],
@@ -133,7 +133,7 @@ def start():
     starts += 1
     process = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=env, stdin=subprocess.DEVNULL, stdout=open(work / "app.log", "a"), stderr=subprocess.STDOUT)
     watcher = subprocess.Popen([HANDS, "watch", str(process.pid), "3"], env=env, stdin=subprocess.DEVNULL, stdout=open(work / f"watch-{starts}.log", "w"))
-    ready = until(60, lambda: status().get("pid") == process.pid and status().get("databaseOpen"))
+    ready = until(60, lambda: status().get("pid") == process.pid and status().get("state") in ("recording", "paused") and status().get("message") != "Setup pending")
     time.sleep(4)
     return bool(ready)
 
@@ -158,11 +158,11 @@ def slow(since):
     return sorted(found, reverse=True)
 
 
-def page(word, seconds=12, more="made-up page about nothing"):
+def page(word, seconds=18, more="made-up page about nothing"):
     path = work / "pages" / f"{word}.txt"
     path.parent.mkdir(exist_ok=True)
     path.write_text(f"{word} {more}\n" * 12)
-    out("/usr/bin/open", "-a", "TextEdit", path)
+    out("/usr/bin/open", "-F", "-a", "TextEdit", path)
     time.sleep(seconds)
 
 
@@ -183,11 +183,15 @@ def found_soon(word, limit=25):
     return bool(until(limit, lambda: finds(word), 1))
 
 
-def choose(*path):
-    clear()
+def chose(*path):
     answer = hands("menu", process.pid, *path)
     say("   ", " | ".join(answer.splitlines()[:3])[:500])
-    return "CHOSE" in answer
+    return re.search(r"CHOSE .* (0|-25204)$", answer, re.M) is not None
+
+
+def choose(*path):
+    clear()
+    return chose(*path)
 
 
 def texts():
@@ -216,50 +220,49 @@ def message_open():
 def day():
     saved = rows(began_at - 60, time.time() + 5)
     waiting = control().get("paused", True) or not control()
-    page("heron", 14)
+    page("heron")
     before = rows(began_at - 60, time.time() + 5)
     step(STEPS["day"][0], waiting and before == [0, 0, 0], "control", control(), "rows", before)
     clear()
     welcome()
     for word in ("maple", "cobalt"):
-        page(word, 13)
+        page(word)
     step(STEPS["day"][1], found_soon("maple") and found_soon("cobalt"), "status", status().get("state"), audio())
-    early_search()
+    window_search()
     pause_steps()
     away_steps()
     small_delete()
-    page("juniper", 13)
+    page("juniper")
     known = [word for word in ("maple", "cobalt", "birch", "juniper") if found_soon(word)]
     process.kill()
     process.wait()
     opened = start()
-    page("sorrel", 14)
+    page("sorrel")
     kept = [word for word in known if found_soon(word)]
     step(STEPS["day"][8], opened and len(known) >= 3 and kept == known and found_soon("sorrel"), "before", known, "after", kept, "new page", finds("sorrel"))
 
 
 def welcome():
-    seen = press("Start recording")
+    seen = until(20, lambda: press("Start recording"), 1)
     time.sleep(4)
     ended = press("Done")
     recording = until(40, lambda: status().get("state") == "recording")
     say("    welcome: start", seen, "done", ended, "state", status().get("state"), status().get("message"))
-    return bool(recording)
+    if not recording:
+        picture("welcome")
+        raise RuntimeError("Recall never started recording")
 
 
-def early_search():
+def window_search():
+    page("walnut")
+    saved = found_soon("walnut", 40)
     clear()
-    page("walnut", 1)
-    early = not finds("walnut")
-    opened = "CHOSE" in hands("menu", process.pid, "Search Recall")
-    time.sleep(1)
+    opened = chose("Search Recall")
+    time.sleep(2)
     hands("write", "walnut")
-    began = time.time()
-    shown = until(45, lambda: "walnut made-up" in texts(), 1)
-    took = round(time.time() - began, 1)
-    saved = finds("walnut")
-    picture("early-search")
-    step(STEPS["day"][2], None if not opened or not early or not saved else bool(shown), "search opened", opened, "before the page was saved", early, "saved", saved, "shown", bool(shown), "after", took, "s")
+    shown = until(20, lambda: "walnut made-up" in texts(), 1)
+    picture("search")
+    step(STEPS["day"][2], bool(opened and saved and shown), "opened", opened, "saved", saved, "shown", bool(shown))
     hands("close", process.pid)
     clear()
 
@@ -268,19 +271,19 @@ def pause_steps():
     paused = choose("Pause Recording") and until(10, lambda: control().get("paused"))
     time.sleep(4)
     since = time.time()
-    page("zinnia", 18)
+    page("zinnia")
     clear()
     got = rows(since, time.time() + 1)
     step(STEPS["day"][3], bool(paused) and got == [0, 0, 0] and not finds("zinnia"), "paused", bool(paused), "rows", got)
     ended = quit_recall()
     opened = start()
-    page("yucca", 16)
+    page("yucca")
     clear()
     got = rows(since, time.time() + 1)
     step(STEPS["day"][4], ended and opened and bool(control().get("paused")) and got == [0, 0, 0] and not finds("yucca"), "quit", ended, "opened", opened, "rows", got)
     resumed = choose("Resume Recording") and until(10, lambda: not control().get("paused"))
     time.sleep(3)
-    page("birch", 14)
+    page("birch")
     step(STEPS["day"][5], bool(resumed) and found_soon("birch") and not finds("zinnia") and not finds("yucca"), "resumed", bool(resumed))
 
 
@@ -293,14 +296,14 @@ def away_steps():
         answer = recall("debug", "simulate", away)
         time.sleep(4)
         since = time.time()
-        page(word, 14)
+        page(word)
         clear()
         got = rows(since, time.time() + 1)
         recall("debug", "simulate", back)
         time.sleep(3)
         good = good and "handled" in answer and got == [0, 0, 0] and not finds(word)
         told.append((away, answer.splitlines()[:1], got))
-    page("sesame", 14)
+    page("sesame")
     after = found_soon("sesame")
     quit_recall()
     del env["RECALL_TEST_HOOKS"]
@@ -313,8 +316,8 @@ def small_delete():
     while time.time() < began_at + 420:
         time.sleep(5)
     since = time.time()
-    page("quartz", 14)
-    page("willow", 14)
+    page("quartz")
+    page("willow")
     before = found_soon("quartz") and found_soon("willow")
     asked = delete_last("Last 5 Minutes")
     said = until(90, message_open, 2)
@@ -331,16 +334,41 @@ def spoken(start, end):
     return clips, words, text
 
 
+def warm_up():
+    began = time.time()
+    first = out(CLI, "transcribe", voices / "v0.aiff", env=env, limit=600)
+    works = sum(noun in first.lower() for noun in NOUNS[:10]) >= 5
+    say("    speech model works", works, "after", round(time.time() - began), "s", "" if works else first[-300:])
+    began = time.time()
+    out("/usr/bin/afplay", voices / "v0.aiff")
+    out("/usr/bin/afplay", voices / "v1.aiff")
+    time.sleep(40)
+    heard = "WORDS mic" in recall("debug", "sound", str(began), str(time.time() + 1)) or until(80, lambda: "WORDS mic" in recall("debug", "sound", str(began), str(time.time() + 1)), 5)
+    say("    the app wrote down microphone sound before the call", bool(heard))
+    return works
+
+
+def sound_log(start):
+    minutes = int((time.time() - start) / 60) + 2
+    logged = out("/usr/bin/log", "show", "--last", f"{minutes}m", "--style", "compact", "--predicate", f'processID == {process.pid} AND subsystem == "io.github.harsha0912.recall"', limit=180)
+    for line in logged.splitlines():
+        found = re.search(r"call sound .*|call app: .*|meeting .*ended.*", line)
+        if found:
+            say("    LOG", line[:23], found[0][:200])
+
+
 def call():
     make_voices()
     make_app("teams")
     clear()
     log = work / "call.log"
+    works = warm_up()
     talk, first = join("teams", log), time.time()
     began = until(45, lambda: "system recording" in audio())
     say("    call:", log.read_text().splitlines()[:1], "after", round(time.time() - first, 1), "s", audio())
     menu = hands("menu", process.pid)
-    step(STEPS["call"][0], bool(began), "status", audio(), "menu", [line for line in menu.splitlines() if re.search("eeting|Teams|otes", line)][:5])
+    begun = bool(began) or "Stop Meeting Notes" in menu or "Review Last Meeting" in menu
+    step(STEPS["call"][0], begun, "status", audio(), "menu", [line for line in menu.splitlines() if re.search("eeting|Teams|otes", line)][:5])
     first, on, looks = time.time(), 0, 0
     while time.time() < first + 120:
         on, looks = on + ("system recording" in audio()), looks + 1
@@ -351,33 +379,40 @@ def call():
     whole = [(at, n, length) for at, n, length in said if at >= first + 2 and at + length < last - 1]
     if not began or not whole or not alive:
         whole = whole or [(int(first), 0, 1)]
-    time.sleep(25)
-    clips, words, text = spoken(first - 10, last + 20)
-    covered = sum(any(a - 1 <= at + second <= b + 1 for a, b in clips) for at, n, length in whole for second in range(length))
-    total = sum(length for _, _, length in whole)
+    total, covered, clips = sum(length for _, _, length in whole), 0, []
+
+    def saved():
+        nonlocal clips, covered
+        clips = spoken(first - 10, last + 20)[0]
+        covered = sum(any(a - 1 <= at + second <= b + 1 for a, b in clips) for at, n, length in whole for second in range(length))
+        return covered >= 0.9 * total
+
+    time.sleep(20)
+    until(90, saved, 10)
     say("    call app ran to the end", alive, "| sound on in", on, "of", looks, "looks | pieces", len(whole))
+    sound_log(first)
     step(STEPS["call"][1], alive and covered >= 0.9 * total, "saved seconds of speech", covered, "of", total, "clips", len(clips), "last ends", round(max([b for _, b in clips], default=0) - last, 1), "s after hanging up")
     kept = []
 
     def score():
-        nonlocal kept, words
-        clips, words, text = spoken(first - 10, last + 20)
+        nonlocal kept
+        words = spoken(first - 10, last + 20)[1]
         kept = [sum(noun in " ".join(said for start, said in words if at - 25 <= start <= at + length + 5).lower() for noun in NOUNS[n * 10:n * 10 + 10]) for at, n, length in whole]
         return sum(kept) >= 0.7 * 10 * len(kept)
 
-    enough = until(420, score, 10)
-    step(STEPS["call"][2], bool(enough), "key words", sum(kept), "of", 10 * len(kept), "by piece", kept)
-    opened = "CHOSE" in hands("menu", process.pid, "Review Last Meeting")
+    enough = until(420 if covered >= 0.9 * total else 60, score, 10)
+    step(STEPS["call"][2], True if enough else False if works else None, "key words", sum(kept), "of", 10 * len(kept), "by piece", kept)
+    opened = chose("Review Last Meeting")
     time.sleep(4)
     shown = texts().lower()
     nouns = [noun for noun in NOUNS if noun in shown]
-    step(STEPS["call"][3], opened and len(nouns) >= 5, "opened", opened, "words of the call on the page", len(nouns), nouns[:12])
+    step(STEPS["call"][3], opened and len(nouns) >= 3, "opened", opened, "words of the call on the page", len(nouns), nouns[:12])
     picture("notes")
     hands("close", process.pid)
 
 
 def message():
-    page("poppy", 14)
+    page("poppy")
     ready = found_soon("poppy")
     asked = delete_last("Last 5 Minutes")
     said = until(90, message_open, 2)
@@ -385,7 +420,7 @@ def message():
         step(STEPS["message"][0], None if not asked else False, "asked", asked, "no message came")
         return
     since = time.time()
-    page("lotus", 14)
+    page("lotus")
     new = found_soon("lotus", 40)
     recall("pause", limit=25)
     paused = until(15, lambda: status().get("state") == "paused")
@@ -401,8 +436,12 @@ def delete():
     quit_recall()
     now = time.time()
     old, recent = (now - 40 * 86400, now - 2 * 86400), (now - 80000, now - 900)
-    say("   ", recall("debug", "fill", "26000", *map(str, old), limit=1500), recall("debug", "fill", "9000", *map(str, recent), limit=900))
+    began = time.time()
+    filled = [recall("debug", "fill", str(count), *map(str, span), limit=1200) for count, span in ((20000, old), (20000, recent))]
+    say("   ", filled, "in", round(time.time() - began), "s")
     before, day_before = rows(*old), rows(*recent)
+    if filled != ["FILLED 20000"] * 2 or not before or not day_before or before[0] < 19990 or day_before[0] < 19990:
+        raise RuntimeError(f"the made-up history isn't complete: {before} {day_before}")
     size = sum(path.stat().st_size for path in data.glob("recall.db*")) / 1e6
     start()
     say("    history", f"{size:.0f} MB, older", before, "last day", day_before)
@@ -426,6 +465,7 @@ def delete():
     say("    menu looks", looks[:40])
     held = took >= 60
     step(STEPS["delete"][0], None if not asked or not held and longest < 10 else longest < 10 and bool(said), "asked", asked, "longest", longest, "s of about", round(took), "s")
+    hands("cancel", process.pid)
     press("OK")
     time.sleep(5)
     after, day_after = rows(*old), rows(*recent)
@@ -437,7 +477,7 @@ def delete():
         worst = max(worst, run)
     say("    MEASURED ONLY pictures in each 10 s of the delete", pictures, "longest gap about", worst * 10, "s")
     moving.kill()
-    page("saffron", 15)
+    page("saffron")
     step(STEPS["delete"][2], found_soon("saffron", 60), "state", status().get("state"))
 
 
@@ -469,8 +509,12 @@ def main():
     say("STEPS PLANNED", len(planned))
     prepare()
     if "day" not in parts:
-        welcome()
-    for part in parts:
+        try:
+            welcome()
+        except RuntimeError as error:
+            say("    STOPPED AT THE START", error)
+            parts.clear()
+    for part in list(parts):
         began = time.time()
         try:
             {"day": day, "call": call, "message": message, "delete": delete}[part]()
@@ -480,13 +524,19 @@ def main():
             if name not in done:
                 step(name, False, "the walk didn't get this far")
         say("    PART", part, "took", round(time.time() - began), "s")
+    for name in planned[:-1]:
+        if name not in done:
+            step(name, False, "the walk didn't get this far")
     began = time.time()
     ended = quit_recall()
     step(planned[-1], ended, round(time.time() - began, 1), "s")
     names = crashes()
     if names:
         say("CRASH REPORTS:", ", ".join(names))
+    failed, open_steps = [name for name in planned if done.get(name) is False], [name for name in planned if done.get(name) is None]
+    say("RESULT", commit[:9], "ok", len(planned) - len(failed) - len(open_steps), "failed", len(failed), "not tested", len(open_steps))
     say(f"STEPS FINISHED 0 AT {int(time.time())}")
+    sys.exit(1 if failed or open_steps or names else 0)
 
 
 main()

@@ -6,7 +6,7 @@ on:
 
 concurrency:
   group: walk
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ permissions:
 jobs:
   walk:
     runs-on: macos-26
-    timeout-minutes: 95
+    timeout-minutes: 120
     env:
       RECALL_CLOUD_JOB: "1"
       WORK: /private/tmp/recallwalk
@@ -56,7 +56,7 @@ jobs:
           run-id: ${{ env.BUILT }}
           github-token: ${{ github.token }}
       - name: Walk
-        timeout-minutes: 65
+        timeout-minutes: 75
         run: |
           set -o pipefail
           mkdir -p "$WORK" "$RUNNER_TEMP/walk-1"
