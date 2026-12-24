@@ -65,9 +65,18 @@ def read_reports(final=False):
             thread = data["threads"][data.get("faultingThread", 0)]
             images = data.get("usedImages", [])
             frames = [f"{frame.get('symbol') or hex(frame.get('imageOffset', 0))} [{images[frame['imageIndex']].get('name', '?')}]" for frame in thread["frames"][:22]]
+            kept = work / "stuck"
+            kept.mkdir(exist_ok=True)
+            (kept / path.name).write_bytes(path.read_bytes())
             problem("CRASH REPORT", f"{path.name} {json.dumps(data.get('exception'))} {json.dumps(data.get('termination'))} {json.dumps(data.get('asi'))}")
             for frame in frames:
                 say("   ", frame[:210])
+            for number, other in enumerate(data["threads"]):
+                names = [f"{frame.get('symbol') or hex(frame.get('imageOffset', 0))} [{images[frame['imageIndex']].get('name', '?')}]" for frame in other["frames"]]
+                if number != data.get("faultingThread") and any("RecallApp]" in name or "Audio" in name for name in names):
+                    say(f"    THREAD {number} {other.get('name', '')} {other.get('queue', '')}")
+                    for name in names[:14]:
+                        say("     ", name[:170])
         except (ValueError, KeyError, IndexError, OSError) as error:
             problem("REPORT", f"{path.name} {error}")
 
@@ -704,6 +713,9 @@ def session(name, settings, fill, steady, length):
             part.chmod(0o600)
             part.replace(file)
         recall.start(wait=10)
+    if plan == "microphone":
+        microphone_stops(recall, length)
+        return
     health(recall, "first")
     if plan == "quits":
         quits_while_writing(recall, length)
@@ -813,6 +825,82 @@ def quits_while_writing(recall, length):
     recall.env.pop("CRASH_WRITER")
 
 
+class MicrophoneLog:
+    def __init__(self, recall):
+        self.file, self.started, self.ended, self.live, self.silent, self.last = open(recall.log, errors="replace"), 0, 0, 0, 0, 0
+
+    def read(self):
+        for line in self.file.read().splitlines():
+            if "microphone started" in line:
+                self.started += 1
+            elif "microphone stop begins" in line:
+                self.last = int(line.split("after ")[1].split()[0])
+            elif "microphone stop ended" in line:
+                self.ended += 1
+                if self.last:
+                    self.live += 1
+                else:
+                    self.silent += 1
+
+    def wait(self, name, goal, recall, limit=20):
+        end = time.time() + limit
+        while time.time() < end and recall.alive():
+            self.read()
+            if getattr(self, name) >= goal:
+                return True
+            time.sleep(0.05)
+        return False
+
+
+def microphone_stops(recall, length):
+    resumed(recall)
+    log, live, silent, late, crashes, rounds = MicrophoneLog(recall), 0, 0, 0, 0, 0
+    if not log.wait("started", 1, recall, 60):
+        problem("MICROPHONE NOT ON", json.dumps(recall.state().get("sources"))[:500])
+        return
+    time.sleep(5)
+    end = time.time() + length * 60
+    while time.time() < end and crashes < 20 and late < 100:
+        rounds += 1
+        off, on = pick.choice([(("pause",), ("resume",)), (("debug", "simulate", "lock"), ("debug", "simulate", "unlock"))])
+        time.sleep(pick.choice([0, 0.1, 0.3, 0.6, 1, 1.5]))
+        history.append(f"{off[-1]}@{time.time() - started_at:.0f}")
+        log.read()
+        ended, started = log.ended, log.started
+        recall.cli(*off)
+        if not log.wait("ended", ended + 1, recall):
+            late += 1
+        history.append(f"{on[-1]}@{time.time() - started_at:.0f}")
+        recall.cli(*on)
+        if recall.alive() and not log.wait("started", started + 1, recall):
+            late += 1
+            resumed(recall)
+        if not recall.alive():
+            crashes += 1
+            log.read()
+            for line in recall.log.read_text(errors="replace").splitlines()[-40:]:
+                say("     ", line[:200])
+            recall.ended(False)
+            time.sleep(8)
+            read_reports()
+            live, silent = live + log.live, silent + log.silent
+            say(f"  CRASH {crashes} after {live} stops with sound, {silent} without")
+            recall.start(wait=10)
+            resumed(recall)
+            log = MicrophoneLog(recall)
+            log.wait("started", 1, recall, 60)
+        if rounds == 5 and not log.live:
+            problem("NO SOUND PIECES", "the microphone starts, but nothing arrives")
+            return
+        if rounds % 100 == 0:
+            say(f"  STOPS at {time.time() - started_at:.0f} s: {live + log.live} with sound, {silent + log.silent} without, {late} late, crashes {crashes}, memory {recall.footprint():.0f} MB")
+            read_reports()
+    log.read()
+    say(f"MICROPHONE STOPS {live + log.live} with sound, {silent + log.silent} without, {late} late, rounds {rounds}, crashes {crashes}")
+    recall.quit()
+    say(f"  LAST CHECK sound rows {checked(recall, None)}")
+
+
 def permissions(recall):
     say(run(WORK, "access")[1])
     say("From here the hang watcher may have no access. APP DID NOT ANSWER is the hang check.")
@@ -887,7 +975,7 @@ def first_windows():
 
 
 BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}
-PLANS = {"smoke": (None, 2000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True)}
+PLANS = {"smoke": (None, 2000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True), "microphone": ({"visualRecord": {"enabled": False}}, 0, False)}
 seen |= reports()
 settings, fill, steady = PLANS[plan]
 try:

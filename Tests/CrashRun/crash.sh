@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 4 ] || { echo "Usage: Tests/CrashRun/crash.sh COMMIT PLAN MINUTES WORK_FOLDER, plans: smoke fresh big permissions quits"; exit 2; }
+[ $# = 4 ] || { echo "Usage: Tests/CrashRun/crash.sh COMMIT PLAN MINUTES WORK_FOLDER, plans: smoke fresh big permissions quits microphone"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 [ "$(sysctl -n kern.hv_vmm_present)" = 1 ] || { echo "Only for virtual Macs."; exit 3; }
 commit=$1 plan=$2 minutes=$3 work=$4

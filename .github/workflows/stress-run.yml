@@ -1,11 +1,11 @@
-name: Stuck quit
+name: Microphone stops
 
 on:
   push:
-    branches: [test/stuck-quit]
+    branches: [test/mic-stops]
 
 concurrency:
-  group: stuck-quit
+  group: mic-stops
   cancel-in-progress: false
 
 permissions:
@@ -17,17 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: old-111
-            seed: 111
-            app: c937c08780d66260ce9f98bca40b288e018e85b9
-          - name: new-111
-            seed: 111
+          - name: microphone-1
+            seed: 121
             app: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
-          - name: old-115
-            seed: 115
-            app: c937c08780d66260ce9f98bca40b288e018e85b9
-          - name: new-115
-            seed: 115
+          - name: microphone-2
+            seed: 122
             app: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
     name: ${{ matrix.name }}
     runs-on: macos-26
@@ -41,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Quit while writing
+      - name: Stop the microphone
         timeout-minutes: 110
         env:
           CRASH_SEED: ${{ matrix.seed }}
@@ -49,7 +43,7 @@ jobs:
           set -o pipefail
           for program in Terminal TextEdit Safari; do pkill -x "$program" || true; done
           df -g /
-          caffeinate -d -i Tests/CrashRun/crash.sh "$APP" quits 60 "$WORK" 2>&1 | tee "$RUNNER_TEMP/${{ matrix.name }}.log"
+          caffeinate -d -i Tests/CrashRun/crash.sh "$APP" microphone 60 "$WORK" 2>&1 | tee "$RUNNER_TEMP/${{ matrix.name }}.log"
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
