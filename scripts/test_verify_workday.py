@@ -115,6 +115,18 @@ class WorkdayTest(unittest.TestCase):
         self.assertEqual(report["failure"], "timeout")
         self.assertNotIn("hidden", json.dumps(report))
 
+    def test_control_c_stops_the_spawned_group(self):
+        with patch("subprocess.check_output", side_effect=["a" * 40, ""]), patch(
+            "subprocess.Popen"
+        ) as launch, patch("os.killpg") as stop:
+            launch.return_value.__exit__.return_value = False
+            child = launch.return_value.__enter__.return_value
+            child.communicate.side_effect = KeyboardInterrupt
+            child.returncode = None
+            with self.assertRaises(KeyboardInterrupt):
+                RUN()
+        stop.assert_called_once_with(child.pid, signal.SIGKILL)
+
 
 if __name__ == "__main__":
     unittest.main()
