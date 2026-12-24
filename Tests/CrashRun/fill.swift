@@ -39,6 +39,8 @@ struct FillCommand: ParsableCommand {
                 (0..<9).map { _ in words[next(words.count)] }.joined(separator: " ")
             }
             let host = index % 20 == 0 ? "hidden.example" : "site\(next(40)).example"
+            let isHidden = app.1 == "test.example.hidden" || app.0 == "Safari" && index % 20 == 0
+            let mark = isHidden ? " veilword" : ""
             try database.moments.insert(
                 Moment(
                     timestamp: end.addingTimeInterval(-step * Double(count - index)),
@@ -46,7 +48,7 @@ struct FillCommand: ParsableCommand {
                     bundleID: app.1,
                     windowTitle: "\(words[next(20)]) \(words[next(20)]) \(index / 9)",
                     url: app.0 == "Safari" ? "https://\(host)/page\(next(300))" : nil,
-                    text: lines.joined(separator: "\n") + "\nitem \(index)",
+                    text: lines.map { $0 + mark }.joined(separator: "\n") + "\nitem \(index)",
                     source: .accessibility
                 )
             )

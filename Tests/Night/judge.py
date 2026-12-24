@@ -122,7 +122,7 @@ def judge_use(verdict, text, folder, old, short):
     if wanted and not short:
         if session and int(session[2]) < minutes:
             verdict.open.append(f"planned for {session[2]} minutes, {minutes} are needed")
-        needed = 300 if held and plan == "quits" else least
+        needed = 100 if held and plan == "quits" else least
         if quits and int(quits[1]) < needed:
             verdict.open.append(f"only {quits[1]} quits, at least {needed} are needed")
     if held and plan != "quits":
@@ -191,7 +191,8 @@ def judge_use(verdict, text, folder, old, short):
 def judge_build(verdict, text):
     scans = dict(re.findall(r"(?m)^SCAN (\w+) (.*)$", text))
     for program in ("RecallApp", "recall"):
-        if not re.search(r"^EXIT 0 records [1-9]\d* .*TOO SMALL 0$", scans.get(program, "")):
+        seen = re.search(r"^EXIT 0 records (\d+) code found (\d+) measured (\d+) TOO SMALL 0$", scans.get(program, ""))
+        if not seen or int(seen[1]) < 1000 or min(int(seen[2]), int(seen[3])) < 0.95 * int(seen[1]):
             verdict.stops.append(f"the look at {program}'s code: {scans.get(program, 'missing')}")
     if not re.search(r"(?m)^BUILD FINISHED 0 ", text):
         verdict.stops.append("unfinished build")
@@ -224,10 +225,13 @@ def judge_opens(verdict, text, old):
 def judge_steps(verdict, text):
     steps = re.findall(r"(?m)^STEP (ok|FAILED|NOT TESTED): (.*)$", text)
     planned = re.search(r"(?m)^STEPS PLANNED (\d+)$", text)
+    names = [step for _, step in steps]
+    for step in sorted({step for step in names if names.count(step) > 1}):
+        verdict.stops.append(f"listed twice: {step[:120]}")
     for word, step in steps:
         if word != "ok":
             (verdict.stops if word == "FAILED" else verdict.open).append(f"{word.lower()}: {step[:160]}")
-    for line in re.findall(r"(?m)^(?:PROBLEM|CRASH REPORTS|Traceback|Fatal error).*$", text):
+    for line in re.findall(r"(?m)^(?:PROBLEM|CRASH REPORTS|Traceback|Fatal error|STOPPED|NOT RUNNING).*$", text):
         verdict.stops.append(line[:160])
     if not planned or int(planned[1]) < 1 or len(steps) != int(planned[1]):
         verdict.stops.append(f"unfinished: {len(steps)} steps, planned {planned[1] if planned else 'nobody knows'}")
@@ -243,9 +247,13 @@ def judge_storage(verdict, text):
     for number, part in enumerate(rounds, 1):
         for line in re.findall(r"(?m)^.*(?:WRONG|FAILED|TIMED OUT|NOT AS EXPECTED|UNKNOWN STEP|Fatal error).*$", part):
             verdict.stops.append(f"round {number}: {line.strip()[:160]}")
-        for wanted in ("only the oldest text went", "the rest", "only as much as needed", "video from the last 24 hours", "long texts after a restart"):
+        for wanted in ("only the oldest text went", "the rest", "only as much as needed", "video from the last 24 hours", "long texts after a restart", "everything made is there", "nothing changed after a restart"):
             if not re.search(rf"RIGHT {re.escape(wanted)}", part):
                 verdict.stops.append(f"round {number}: nothing said about: {wanted}")
+        if len(re.findall(r"(?m)^KNOWN RIGHT files: 0 without a record, 0 records without a file", part)) != 3:
+            verdict.stops.append(f"round {number}: files and records were not compared three times")
+        for line in re.findall(r"(?m)^(?!KNOWN |TURN |CLEANUP |DATES |FILES ).*(?:rror|malformed|damaged).*$", part)[:5]:
+            verdict.open.append(f"round {number}: {line.strip()[:160]}")
         if part.count("STEPS DONE") != 3 or "PART today COMPLETE" not in part:
             verdict.stops.append(f"round {number}: unfinished")
     reports = re.search(r"(?m)^REPORTS ?(.*)$", text)
@@ -348,8 +356,13 @@ if options.numbers:
     sys.exit()
 built = next((one.program for one in verdicts if one.job == "build-use"), None)
 for one in verdicts:
-    if not options.old and one.job in PLANS and (not one.program or built and one.program != built):
+    if not options.old and one.job in PLANS and (not one.program or built and one.program != built or not built and "build-use" in (options.jobs or NIGHT)):
         one.stops.append("it did not run the program that was built")
+pair = [one for one in verdicts if one.job in ("quits-1", "quits-2")]
+done = sum(one.numbers.get("quits", 0) for one in pair)
+if not options.old and not options.short and len(pair) == 2 and done < 600:
+    pair[-1].open.append(f"both quit jobs together only did {done} quits, at least 600 are needed")
+left_out = [name for name in NIGHT if name not in options.jobs] if options.jobs else []
 for one in verdicts:
     print(f"{one.word:<6} {one.job}  {json.dumps(one.numbers) if one.numbers else ''}")
     for label, texts in (("stops", one.stops), ("open", one.open), ("named", one.named), ("note", one.notes)):
@@ -358,5 +371,5 @@ for one in verdicts:
 base = json.loads(options.base.read_text()) if options.base.exists() else {}
 tell = compare(verdicts, base)
 words = collections.Counter(one.word for one in verdicts)
-print(f"\nALL {len(verdicts)} JOBS: " + ", ".join(f"{number} {word}" for word, number in words.items()) + (", slower than 1.0.1" if tell else ""))
-sys.exit(1 if words["STOPS"] or words["OPEN"] else 3 if tell else 0)
+print(f"\nALL {len(verdicts)} JOBS: " + ", ".join(f"{number} {word}" for word, number in words.items()) + (", slower than 1.0.1" if tell else "") + (". SHORT TRY, NOT FOR A RELEASE" if options.short else f". NOT THE WHOLE NIGHT, missing: {', '.join(left_out)}" if left_out and not options.old else ""))
+sys.exit(1 if words["STOPS"] or words["OPEN"] else 3 if tell else 4 if options.short or left_out and not all(name.startswith("walk") for name in options.jobs) else 0)

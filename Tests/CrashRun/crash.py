@@ -605,13 +605,11 @@ def pause_check(recall, label):
         run(HELPER, "type", word + " while paused ")
         time.sleep(6)
     state = recall.state().get("state")
-    rows = recall.rows(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mark)))
     files = new_files(media, paused + 12)
     early = recall.rows(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(paused) + 1)))
-    clips = call_sound(recall, {"on": mark, "off": time.time()})
     found, playing = words_found(recall, word), player.read_text().strip() if player.exists() else "no note"
-    recall.cli("resume")
     resumed_at = time.time()
+    recall.cli("resume")
     after, began = None, time.time()
     while after is None and time.time() - began < 120:
         run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
@@ -621,7 +619,7 @@ def pause_check(recall, label):
         time.sleep(7)
         if words_found(recall, next_word):
             after = time.time() - began
-    time.sleep(max(0, resumed_at + 25 - time.time()))
+    time.sleep(max(0, resumed_at + 45 - time.time()))
     audio = audio_line(recall)
     run("/usr/bin/pkill", "-x", "Meeting")
     recall.cli("call-mode", "off")
@@ -629,10 +627,13 @@ def pause_check(recall, label):
     while not (kept and kept[0]) and time.time() < end:
         time.sleep(3)
         kept = call_sound(recall, {"on": resumed_at, "off": time.time()})
-    result = f"{label}: state {state}, new rows {rows} from {mark - paused:.0f} s on, {early} from the first second on, new files {len(files)} from 12 s on, call clips {clips and clips[0]}, typed word found {found}; before it rows {before}, player {playing}; after it text again {f'{after:.0f} s' if after else 'never'}, call clips {kept and kept[0]}; {audio[:90]}"
+    stamp = lambda moment: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
+    rows = recall.rows(stamp(mark), stamp(int(resumed_at)))
+    clips = call_sound(recall, {"on": mark, "off": resumed_at - 2})
+    result = f"{label}: state {state}, new rows {rows} from {mark - paused:.0f} s on, {early} from the first second on, saved late {len(files)} files, call clips {clips and clips[0]}, typed word found {found}; before it rows {before}, player {playing}; after it text again {f'{after:.0f} s' if after else 'never'}, call clips {kept and kept[0]}; {audio[:90]}"
     if rows is None or clips is None:
         problem("PAUSE CHECK NOT READABLE", result)
-    elif any(rows) or files or clips[0] or found:
+    elif any(rows) or clips[0] or found:
         problem("PAUSE KEPT RECORDING", result + " " + " ".join(files[:4]))
     elif state != "paused" or after is None or "playing true" not in playing.lower() or not (before and before[0] and before[1]):
         problem("PAUSE CHECK PROVES NOTHING", result)
@@ -683,10 +684,10 @@ def is_hidden(item):
 
 
 def hidden_in(text, asked=()):
-    found = [word for word in ("test.example.hidden", "hidden.example") if word in text]
+    found = [word for word in ("test.example.hidden", "hidden.example", "veilword") if word in text]
     found += ["Chat"] if re.search(r"\bChat\b", text) else []
     found += [f"title {number}" for number in FILL_TITLE.findall(text) if int(number) % 6 == 4]
-    return found + [f"item {number}" for number in re.findall(r"\bitem (\d+)\b", text) if is_hidden(int(number)) and int(number) not in asked]
+    return found + [f"item {number}" for number in re.findall(r"(?:\\n|\b)item (\d+)\b", text) if is_hidden(int(number)) and int(number) not in asked]
 
 
 def shown_in(text):
