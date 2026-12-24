@@ -1,0 +1,51 @@
+name: First call servers
+
+on:
+  push:
+    branches: [test/first-call-servers]
+
+concurrency:
+  group: first-call-servers
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LAUNCH: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
+
+jobs:
+  servers:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the app code is the launch version
+        run: git diff --exit-code "$LAUNCH" -- Sources Package.swift Package.resolved scripts
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+
+      - name: Build and watch the first call
+        timeout-minutes: 80
+        run: |
+          set -o pipefail
+          caffeinate -d -i Tests/FirstCall/first-call.sh /private/tmp/firstcall 2>&1 | tee "$RUNNER_TEMP/first-call.log"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: first-call
+          path: ${{ runner.temp }}/first-call.log
+          retention-days: 7
