@@ -1,0 +1,64 @@
+name: AI app windows
+
+on:
+  push:
+    branches: [test/ai-app-windows]
+
+concurrency:
+  group: ai-app-windows
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIN: c937c08780d66260ce9f98bca40b288e018e85b9
+
+jobs:
+  windows:
+    runs-on: macos-26
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the app code is the exact version
+        run: git diff --exit-code "$PIN" -- . ':!.github/workflows/ai-app-windows.yml' ':!scripts/try'
+
+      - name: Compile the test script
+        run: swiftc -swift-version 5 -typecheck scripts/try/ai_apps/focus.swift 2>&1 | { ! grep error; }
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+
+      - name: Build a test copy
+        timeout-minutes: 40
+        run: |
+          python3 scripts/try/ai_apps/patch.py
+          RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$RUNNER_TEMP/build.txt" 2>&1 || { grep error: "$RUNNER_TEMP/build.txt" | head -20; tail -5 "$RUNNER_TEMP/build.txt"; exit 1; }
+          mkdir "$RUNNER_TEMP/app" && ditto build/Recall.app "$RUNNER_TEMP/app/Recall.app"
+          git checkout -- Sources
+
+      - name: AI Apps windows
+        id: connect
+        timeout-minutes: 28
+        run: scripts/try/ai_apps/run.sh "$RUNNER_TEMP/app/Recall.app" connect "$PWD/pictures"
+
+      - name: Remote MCP
+        if: ${{ !cancelled() && steps.connect.outcome != 'skipped' }}
+        timeout-minutes: 28
+        run: scripts/try/ai_apps/run.sh "$RUNNER_TEMP/app/Recall.app" remote "$PWD/pictures"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 1
