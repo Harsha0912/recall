@@ -61,6 +61,7 @@ public struct FullBackup: Sendable {
     let connect: Connect
     var busyTries = 120
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    var timeSince: @Sendable (ContinuousClock.Instant) -> Duration = { $0.duration(to: .now) }
 
     public init(
         database: RecallDatabase,
@@ -121,6 +122,8 @@ public struct FullBackup: Sendable {
     @discardableResult
     public func run(now: Date = Date()) async throws -> BackupReceipt {
         let state = try activeState()
+        let started = ContinuousClock.now
+        try? change(state) { $0.noteTry(at: now) }
         do {
             let store = store(state, try await signIn(as: state))
             let history = backup(state, store)
@@ -135,6 +138,8 @@ public struct FullBackup: Sendable {
             let line = try? database.currentBackupLine()?.id
             try change(state) { state in
                 state.lastFinishedAt = now
+                state.lastDoneAt = now.addingTimeInterval(timeSince(started) / .seconds(1))
+                state.tryingSince = nil
                 if state.recordingsThroughLine != line { state.recordingsThrough = nil }
                 state.trustDatesAgain()
                 state.settingsHash = receipt.settingsHash
@@ -307,6 +312,7 @@ public struct FullBackup: Sendable {
             else { return false }
             changed.lastFiles = nil
             changed.lastFinishedAt = nil
+            changed.lastDoneAt = nil
             changed.datesClearedAt = nil
             changed.missingSince = now
             changed.clipsWithoutWords = nil

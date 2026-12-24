@@ -195,6 +195,7 @@ package struct FullBackupStatus: Equatable, Sendable {
     package var needsSignIn = false
     package var turnedOnAt: Date?
     package var lastFinishedAt: Date?
+    package var lastDoneAt: Date?
     package var completeThrough: Date?
     package var isFinishDateUnknown = false
     package var isMissing = false
@@ -204,6 +205,7 @@ package struct FullBackupStatus: Equatable, Sendable {
     package var recordingsProblem: String?
     package var recordingsStop: BackupStop?
     package var isStale = false
+    package var hasTriedTooLong = false
     package var driveIsNearlyFull = false
     package var facts = FullBackupFacts()
     package var deletionProblem: String?
@@ -247,10 +249,12 @@ package struct FullBackupStatus: Equatable, Sendable {
         isLeavingCopy = state.leavesCopy
         isChoiceSaved = state.isLeavingCopy == true
         self.isRunning = isRunning
+        hasTriedTooLong = state.hasTriedTooLong(now: now)
         self.recordings = needsSignIn ? nil : recordings
         turnedOnAt = state.missingSince ?? state.turnedOnAt
         isFinishDateUnknown = state.datesClearedAt != nil || state.hasDatesAhead(now: now)
         lastFinishedAt = FullBackupState.past(state.lastFinishedAt, now: now)
+        lastDoneAt = FullBackupState.past(state.doneAt(now: now), now: now)
         completeThrough = state.completeThrough(now: now)
         savedMissing = state.recordingsMissing ?? 0
         isMissing = state.missingSince != nil
@@ -362,11 +366,13 @@ package struct FullBackupStatus: Equatable, Sendable {
     }
 
     private var countsFrom: Date? {
-        lastFinishedAt ?? (!isFinishDateUnknown ? turnedOnAt : unknownTooLong ? behindSince : nil)
+        lastDoneAt ?? lastFinishedAt
+            ?? (!isFinishDateUnknown ? turnedOnAt : unknownTooLong ? behindSince : nil)
     }
 
     private var hasStopped: Bool {
-        isStale && !isRunning && (countsFrom != nil || problem != nil || unknownTooLong)
+        isStale && (!isRunning || hasTriedTooLong)
+            && (countsFrom != nil || problem != nil || unknownTooLong)
     }
 
     package var menuWarning: String? {
@@ -409,12 +415,19 @@ package struct FullBackupStatus: Equatable, Sendable {
             )
         }
         if hasStopped {
-            var since: String?
+            var time: String?
             if let date = countsFrom, date <= now {
-                since = "no backup has finished for \(Self.days(from: date, to: now))"
+                time = Self.days(from: date, to: now)
+            }
+            guard !isRunning else {
+                return Self.sentences(
+                    time.map { "No backup has finished for \($0)." },
+                    lastBackupLine
+                )
             }
             return Self.sentences(
-                since.map { "Backup has stopped: \($0)." } ?? "Backup has stopped.",
+                time.map { "Backup has stopped: no backup has finished for \($0)." }
+                    ?? "Backup has stopped.",
                 problem.map { reason($0, isRetried: isRetried) },
                 lastBackupLine
             )
