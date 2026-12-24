@@ -162,7 +162,7 @@ Depends on RecallStorage and RecallCore. Its folder is `Tests/RecallTestHelper`,
 
 ### RecallProcessTestSupport
 
-Depends on nothing. Its folder is `Tests/RecallProcessTestSupport`. It holds `TestProcess` and `runProcess(_:_:)`, for tests that start a program and wait for it to end: they read its output while it runs, never block a test thread, and after a limit stop only that program and fail with its name and output. Only test targets depend on it, so it is never shipped in Recall.app.
+Depends on RecallTestFolders. Its folder is `Tests/RecallProcessTestSupport`. It holds `TestProcess` and `runProcess(_:_:)`, for tests that start a program and wait for it to end: they read its output while it runs, never block a test thread, and after a limit stop only that program and fail with its name and output. It also holds `ScriptSandbox`, a temporary folder with a fake Recall.app and fake system commands for the tests of the install scripts. Only test targets depend on it, so it is never shipped in Recall.app.
 
 ### RecallTestSupport
 
@@ -170,7 +170,7 @@ Depends on RecallServer, RecallStorage and RecallEmbeddings. Its folder is `Test
 
 ### Test targets
 
-Every module has a `<Module>Tests` target under `Tests/`. `RecallStorageTests` also depends on RecallTestHelper so that SwiftPM builds the helper before the tests run. `RecallCLITests` and `RecallAppTests` only check the wiring that has to live in the programs, because the programs keep their logic in RecallKit.
+Every module has a `<Module>Tests` target under `Tests/`. `RecallStorageTests` also depends on RecallTestHelper so that SwiftPM builds the helper before the tests run. `RecallCLITests` and `RecallAppTests` only check the wiring that has to live in the programs, because the programs keep their logic in RecallKit. `RecallCLITests` also holds the tests of the install scripts and of the comment check.
 
 ## Two programs, one Keychain item
 
@@ -486,7 +486,7 @@ The scripts and app pieces that put Recall on a Mac and start it.
 - `LoginItem` (RecallKit) turns Start at login on and off through the `LoginItemService` protocol. `SystemLoginItemService` is the real one on `SMAppService.mainApp`; tests use a fake. Both the menu and `recall login-item` use it.
 - `LoginItemMenuItem.make()` (RecallApp) builds the "Start at login" menu item with its checkmark.
 - The onboarding window is five small files in RecallApp. `OnboardingStep` turns a `PermissionReport` into one row per permission. `OnboardingRecord` decides whether the window opens and saves what was skipped in `onboarding.json`. `OnboardingModel` checks the permissions once a second while the window is open. `OnboardingView` is the SwiftUI layout, and `OnboardingWindow` opens and closes it. `AppDelegate` calls `OnboardingWindow.shared(for:).showIfNeeded()` once at launch.
-- The tests in `Tests/RecallAppTests/InstallScriptTests.swift` run both scripts with `/bin/bash` against a fake Recall.app in a temporary folder, with HOME, the data folder and a fake `security` command all inside it.
+- The tests in `Tests/RecallCLITests/InstallScriptTests.swift` run both scripts with `/bin/bash` against a fake Recall.app in a temporary folder, with HOME, the data folder and a fake `security` command all inside it.
 
 ### Milestone 2: Review fixes, capture and privacy
 

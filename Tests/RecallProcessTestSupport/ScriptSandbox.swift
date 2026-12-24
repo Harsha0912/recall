@@ -1,27 +1,27 @@
 import Foundation
-import RecallProcessTestSupport
+import RecallTestFolders
 
-struct ScriptSandbox {
-    static let repoRoot = URL(fileURLWithPath: #filePath)
+public struct ScriptSandbox: Sendable {
+    public static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    static let testKeychainService = "io.github.harsha0912.recall.script-tests"
+    public static let testKeychainService = "io.github.harsha0912.recall.script-tests"
 
-    let root: URL
-    var home: URL { root.appendingPathComponent("home") }
-    var prefix: URL { root.appendingPathComponent("Applications") }
-    var binDir: URL { root.appendingPathComponent("bin") }
-    var dataDir: URL { root.appendingPathComponent("data") }
-    var fakeApp: URL { root.appendingPathComponent("build/Recall.app") }
-    var installedApp: URL { prefix.appendingPathComponent("Recall.app") }
-    var link: URL { binDir.appendingPathComponent("recall") }
-    var callLog: URL { root.appendingPathComponent("calls.log") }
+    public let root: URL
+    public var home: URL { root.appendingPathComponent("home") }
+    public var prefix: URL { root.appendingPathComponent("Applications") }
+    public var binDir: URL { root.appendingPathComponent("bin") }
+    public var dataDir: URL { root.appendingPathComponent("data") }
+    public var fakeApp: URL { root.appendingPathComponent("build/Recall.app") }
+    public var installedApp: URL { prefix.appendingPathComponent("Recall.app") }
+    public var link: URL { binDir.appendingPathComponent("recall") }
+    public var callLog: URL { root.appendingPathComponent("calls.log") }
     private var fakeTools: URL { root.appendingPathComponent("fake-tools") }
 
-    init() throws {
-        root = FileManager.default.temporaryDirectory
+    public init() throws {
+        root = TestRunFolder.url
             .appendingPathComponent("recall-script-tests-\(UUID().uuidString)")
         try makeFakeApp()
         try addFakeTool("bash-env", "kill() { return 1; }\n")
@@ -51,11 +51,11 @@ struct ScriptSandbox {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     }
 
-    func remove() {
+    public func remove() {
         try? FileManager.default.removeItem(at: root)
     }
 
-    func run(
+    public func run(
         _ script: String,
         _ arguments: [String],
         keychainService: String? = testKeychainService,
@@ -81,14 +81,14 @@ struct ScriptSandbox {
         return (result.status, result.output)
     }
 
-    func install(_ extra: [String] = []) async throws -> (status: Int32, output: String) {
+    public func install(_ extra: [String] = []) async throws -> (status: Int32, output: String) {
         try await run(
             "install.sh",
             ["--app", fakeApp.path, "--prefix", prefix.path, "--bin-dir", binDir.path] + extra
         )
     }
 
-    func uninstall(
+    public func uninstall(
         _ extra: [String] = [],
         keychainService: String? = testKeychainService,
         dataDirectory: String? = nil,
@@ -103,16 +103,16 @@ struct ScriptSandbox {
         )
     }
 
-    func addFakeTool(_ name: String, _ text: String) throws {
+    public func addFakeTool(_ name: String, _ text: String) throws {
         try writeExecutable(fakeTools.appendingPathComponent(name), text)
     }
 
-    func calls() -> [String] {
+    public func calls() -> [String] {
         let text = (try? String(contentsOf: callLog, encoding: .utf8)) ?? ""
         return text.split(separator: "\n").map(String.init)
     }
 
-    func exists(_ url: URL) -> Bool {
+    public func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path)
     }
 

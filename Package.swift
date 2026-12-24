@@ -121,6 +121,7 @@ let package = Package(
 
         .target(
             name: "RecallProcessTestSupport",
+            dependencies: ["RecallTestFolders"],
             path: "Tests/RecallProcessTestSupport"
         ),
 

@@ -2,6 +2,7 @@ import Foundation
 import RecallCore
 import RecallEmbeddings
 import RecallKit
+import RecallProcessTestSupport
 import RecallServer
 import RecallStorage
 import Testing

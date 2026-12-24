@@ -37,4 +37,4 @@ The swap and rollback are the same as a plain install. The installer opens the c
 - If `lsof` warns on every run, for example because of an unreachable network volume, every update stops until the warning is gone.
 - The new copy is opened with `open -n`, as before.
 
-See `scripts/install.sh` and `updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced` in `Tests/RecallAppTests/InstallScriptTests.swift`.
+See `scripts/install.sh` and `updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced` in `Tests/RecallCLITests/InstallScriptTests.swift`.
