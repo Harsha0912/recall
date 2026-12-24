@@ -45,6 +45,13 @@ import Testing
     }
 }
 
+@Test func theRetentionHelpNamesVideoAudioAndText() {
+    let help = RecallCommand.helpMessage(for: RetentionCommand.self)
+    for kind in ["video", "audio", "text"] {
+        #expect(help.contains(kind), "\(kind)")
+    }
+}
+
 @Test func hiddenCommandsAreNeverSuggested() throws {
     let hint = try #require(CommandHint.message(for: ["updat"]))
     #expect(!hint.contains("  recall update  "))
