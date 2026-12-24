@@ -18,6 +18,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var budget: BudgetReport?
     public var backups: [String] = []
     public var textRecords = 0
+    public var pins = 0
     public var isHeld = false
     var driveCopiesStay = false
 
@@ -61,7 +62,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var summary: String {
         let deletesNothing =
             audioSegments.isEmpty && videoSegments.isEmpty && localOnly == 0 && textRecords == 0
-            && earlierExpired == 0 && backups.isEmpty
+            && pins == 0 && earlierExpired == 0 && backups.isEmpty
         if isHeld, deletesNothing { return Self.heldSummary }
         let verb = dryRun ? "Would delete" : "Deleted"
         let audio = "\(audioSegments.count) audio files older than \(policy.audioDays) days"
@@ -72,8 +73,11 @@ public struct RetentionReport: Equatable, Sendable {
             ? ""
             : ", and \(BudgetReport.localOnlyText(localOnly)) older than \(policy.videoDays) days"
         let ages = "\(verb) \(audio) and \(video)\(frameText)\(local)."
+        let pinned = pins == 0 ? "" : " and \(pins) \(pins == 1 ? "pin" : "pins")"
         let kept =
-            policy.textDays.map { " \(verb) \(textRecords) text records older than \($0) days." }
+            policy.textDays.map {
+                " \(verb) \(textRecords) text records\(pinned) older than \($0) days."
+            }
             ?? ((budget?.textRecords ?? 0) == 0 ? " Text is kept." : "")
         let backupDays = DatabaseUpgrade.backupDays
         let removed =

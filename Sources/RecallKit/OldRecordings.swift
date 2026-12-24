@@ -37,7 +37,7 @@ public struct OldRecordings: Equatable, Sendable {
         ]
         let otherParts: [String?] = [
             counted(texts, "text", "texts"), counted(pins, "pin", "pins"),
-            olderText ? "the oldest text" : nil,
+            olderText ? "the oldest text and its pins" : nil,
             counted(databaseCopies, "old database copy", "old database copies"),
             counted(
                 movesToDrive ? 0 : earlier,

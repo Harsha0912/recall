@@ -96,7 +96,7 @@ recall delete --last 5m
 
 The preview exits with an error and deletes nothing. Only add `--yes` if the entire interval can be removed. If the app cannot confirm the deletion, read [Delete recent history](../README.md#delete-recent-history) before relying on the result.
 
-Old data is removed automatically: audio after 30 days, video after 7 (light) or 14 (heavy) days, screen text, transcripts and pins after 90 days. **Pin This Window** marks a moment, but it doesn't keep it longer. `recall retention run --dry-run` shows what would go, but doesn't list pins.
+Old data is removed automatically: audio after 30 days, video after 7 (light) or 14 (heavy) days, screen text, transcripts and pins after 90 days. **Pin This Window** marks a moment, but it doesn't keep it longer. `recall retention run --dry-run` shows what would go.
 
 ## Find an earlier moment
 
