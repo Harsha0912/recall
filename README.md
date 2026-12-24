@@ -10,11 +10,11 @@ After installation, use the [first-run guide](docs/first-run.md#2-grant-permissi
 
 ## Status
 
-Download `Recall-1.0.1.dmg` from the [latest release](https://github.com/Harsha0912/recall/releases/latest) for an Apple Silicon Mac. It is signed with a Developer ID and notarized by Apple. Read the [installation steps](docs/distribution.md#install-from-the-download) first. If you already use RC4 or a copy you built yourself, [move to this version by hand once](docs/distribution.md#upgrade-an-existing-copy). Your history and settings stay.
+Download `Recall.dmg` from the [latest release](https://github.com/Harsha0912/recall/releases/latest) for an Apple Silicon Mac. It is signed with a Developer ID and notarized by Apple. Read the [installation steps](docs/distribution.md#install-from-the-download) first. If you already use RC4 or a copy you built yourself, [move to this version by hand once](docs/distribution.md#upgrade-an-existing-copy). Your history and settings stay.
 
 The download can update itself. Automatic checks are off until you turn them on: choose **Choose How Recall Updates…** in the Recall menu, or open **Settings… > Startup & Updates**. GitHub also provides source archives to [build with Xcode](#build-from-source). No Recall account is required, and Recall has no telemetry.
 
-**Experimental:** Google Drive backup is new in this version and off until you turn it on. Don't use it as your only copy.
+**Experimental:** Google Drive backup is off until you turn it on. Don't use it as your only copy.
 
 ## What Recall records
 
@@ -1082,7 +1082,7 @@ These runs were measured when the heavy tier recorded at full resolution (1.0). 
 
 ### CPU, memory, battery and disk
 
-**Not measured yet:** version 1.0.1 on a small Mac, and what Recall does to battery life on any Mac. The numbers here are from older versions, on December 12 and 13, 2026. They count only Recall's own process. macOS also works for Recall, for example to capture the screen, and that comes on top.
+**Not measured yet:** the signed download on a small Mac, and what Recall does to battery life on any Mac. The numbers here are from older versions, on December 12 and 13, 2026. They count only Recall's own process. macOS also works for Recall, for example to capture the screen, and that comes on top.
 
 On macOS 27, macOS's own screen recorder can use far more of the processor while Recall records, most of all while you browse. On the one Mac we measured, it kept a full core busy for 4 to 5 minutes at a time.
 
@@ -1206,7 +1206,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - `recall delete` cannot be sure the app dropped what it holds in memory if the app does not answer within 3 seconds. "Delete recent history" says what to do then.
 - **Recall gets slower as your history grows.** After three months of heavy use, which is as long as Recall keeps text by default, a search from an AI app usually took 4 to 6 seconds in our tests, and 2 to 3 seconds when it only asked about the past week. After opening, Recall took up to 12 seconds to say "Recording", but it was already saving the screen and the Mac's sound. With a full year of heavy use, which you only get with a longer limit, a search from an AI app took about 30 seconds. We tested with about 3,300 made-up screens a day on a cloud Mac with 10 GB of memory.
 - Speaker names can change for up to 10 minutes after the words were said, when the slower offline pass labels the stretch again (heavy tier only), and they start over when the app restarts. "Speaker 2" today and "Speaker 2" tomorrow are not the same person.
-- The light tier is meant for Macs like the 8 GB M2 Air, but only CPU, disk use, memory and answer quality were measured on one. The speech and video numbers come from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off. Those measurements are from older versions. Version 1.0.1 hasn't been measured on a small Mac yet.
+- The light tier is meant for Macs like the 8 GB M2 Air, but only CPU, disk use, memory and answer quality were measured on one. The speech and video numbers come from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off. Those measurements are from older versions. The signed download hasn't been measured on a small Mac yet.
 - The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
 - Recall removes deleted items from its database and its search. That isn't a secure erase, neither of the database file nor of the disk. Deleting recent history also tries to remove local database upgrade backups. Copies outside Recall's control: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of the data folder. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude the data folder from Time Machine.
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
