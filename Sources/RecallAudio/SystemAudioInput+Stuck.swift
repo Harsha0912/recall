@@ -304,6 +304,8 @@ extension SystemAudioInput {
 
     func waitForSpare(_ closing: Task<Void, Never>?) async {
         guard let closing else { return }
-        _ = await sourceDeadline.run { await closing.value }
+        if case .timedOut = await sourceDeadline.run({ await closing.value }) {
+            logStop("gave up waiting for a replaced or second sound stream to stop")
+        }
     }
 }
