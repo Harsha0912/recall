@@ -50,6 +50,8 @@ private final class Desk {
         guide.isTemporary = { _ in isTemporary }
         guide.openSettings = { [unowned self] in opened.append($0) }
         guide.isGranted = { [unowned self] _ in granted }
+        guide.isPartial = { _ in false }
+        guide.way = { _ in .list }
         guide.desktop = { [unowned self] in
             reads += 1
             return desktop

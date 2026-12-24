@@ -30,7 +30,7 @@ final class OnboardingModel {
     init(
         loginItem: LoginItem = .system,
         permissions: [Permission] = Permission.requestable,
-        check: @escaping () -> PermissionReport = { Permissions.current() },
+        check: @escaping () -> PermissionReport = { Permissions.currentWithChosenApps() },
         ask: @escaping (Permission) async -> Void = { await Permissions.request($0) },
         openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         guide: @escaping @MainActor (Permission) -> Void = { permission in
@@ -81,13 +81,16 @@ final class OnboardingModel {
 
     var returnSummary: String? {
         guard isReturning else { return nil }
-        let done = steps.filter(\.isDone).map(\.title)
-        guard !done.isEmpty else { return nil }
+        let done = steps.filter(\.isComplete).map(\.title)
+        let some = steps.contains(where: \.isPartial) ? OverrideWords.partial : nil
+        guard !done.isEmpty else { return some }
         let on = "\(done.formatted(.list(type: .and))) \(done.count == 1 ? "is" : "are") on."
         let left = missing.map(\.title)
-        return left.isEmpty
-            ? "\(on) Nothing is left to allow."
-            : "\(on) Left to allow, if you want: \(left.formatted(.list(type: .and)))."
+        let rest =
+            left.isEmpty
+            ? some == nil ? "Nothing is left to allow." : nil
+            : "Left to allow, if you want: \(left.formatted(.list(type: .and)))."
+        return [on, some, rest].compactMap(\.self).joined(separator: " ")
     }
 
     var movedLimit: String? {

@@ -30,7 +30,10 @@ private func report(
 }
 
 @Test func theListsAreExplainedWithoutDraggingAndOnlyScreenRecordingMayReopen() {
-    let steps = OnboardingStep.steps(for: report(.denied, .denied, .denied))
+    let steps = OnboardingStep.steps(
+        for: report(.denied, .denied, .denied),
+        way: { _ in .list }
+    )
     #expect(steps.map { $0.note?.contains("click +") == true } == [true, true, false])
     #expect(steps.map { $0.note?.contains("Quit & Reopen") == true } == [false, true, false])
     #expect(steps.allSatisfy { !$0.why.isEmpty })
@@ -542,7 +545,8 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
     func notes(_ path: String) -> [String] {
         OnboardingStep.steps(
             for: report(.denied, .denied, .denied),
-            bundle: URL(fileURLWithPath: path)
+            bundle: URL(fileURLWithPath: path),
+            way: { _ in .list }
         ).compactMap(\.note)
     }
     for (path, folder) in [

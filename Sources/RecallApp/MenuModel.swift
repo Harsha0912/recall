@@ -29,6 +29,11 @@ enum MenuModel {
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
+        if state.readsOnlyChosenApps, state.phase == .recording {
+            entries.append(
+                .button(MenuButton(title: OverrideWords.menu, action: .settings(.permissions)))
+            )
+        }
         if let notice = state.lostChoiceNotice { entries.append(notice) }
         entries += state.videoNote.map { .info($0) }
         entries += state.mutedSoundLines.map(MenuEntry.info)

@@ -118,7 +118,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         moved: Bool,
         asked: Bool = false,
         loginItem: LoginItem = .system,
-        check: @escaping () -> PermissionReport = { Permissions.current() }
+        check: @escaping () -> PermissionReport = { Permissions.currentWithChosenApps() }
     ) -> OnboardingModel {
         let control = RecordingControl(dataDirectory: dataDirectory)
         let record = OnboardingRecord.load(from: dataDirectory)
@@ -241,7 +241,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let done = OnboardingDoneView(
             shortcut: searchShortcut()?.symbols,
             latestSeen: latestSeen,
-            access: { OnboardingAccess(report: Permissions.current()) },
+            access: { OnboardingAccess(report: Permissions.currentWithChosenApps()) },
             onAction: { [weak self, weak window] action in
                 window?.performClose(nil)
                 DispatchQueue.main.async { [weak self] in self?.onAction(action) }
