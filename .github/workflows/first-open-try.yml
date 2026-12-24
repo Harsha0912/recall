@@ -1,0 +1,52 @@
+name: First open try
+
+on:
+  push:
+    branches: [test/first-open]
+
+concurrency:
+  group: first-open-try
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LAUNCH: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
+
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the app code is the launch version
+        run: git diff --exit-code "$LAUNCH" -- Sources Package.swift Package.resolved scripts/build-app.sh
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+
+      - name: Build Recall.app
+        timeout-minutes: 25
+        run: |
+          RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$RUNNER_TEMP/build.txt" 2>&1 || { grep error: "$RUNNER_TEMP/build.txt" | head -20; tail -5 "$RUNNER_TEMP/build.txt"; exit 1; }
+
+      - name: Open it five times from Finder
+        timeout-minutes: 16
+        run: scripts/try/first-open.sh "$PWD/build/Recall.app" "$PWD/out"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: out
+          retention-days: 3
