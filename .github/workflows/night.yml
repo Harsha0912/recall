@@ -111,6 +111,7 @@ jobs:
           path: |
             ${{ runner.temp }}/${{ matrix.name }}.log
             /private/tmp/recallcrash/stuck
+            /private/tmp/recallcrash/*/app-*.log
           retention-days: 3
       - name: Collect macOS reports about Recall
         if: always()

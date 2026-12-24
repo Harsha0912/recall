@@ -784,7 +784,10 @@ def act(recall, name):
         time.sleep(pick.choice([0, 0.05, 1, 4]))
         recall.cli("resume")
     elif name == "sleep":
+        asked = time.time()
         recall.cli("debug", "simulate", "sleep")
+        if plan == "calls":
+            say(f"  SLEEP asked {asked:.3f} answered after {time.time() - asked:.2f} s, run {recall.starts}")
         time.sleep(pick.uniform(0, 4))
         recall.cli("debug", "simulate", "wake")
     elif name == "lock":
@@ -988,7 +991,7 @@ def session(name, settings, fill, steady, length):
     crowd = spawn(HELPER, "crowd", "40")
     end, number = time.time() + length * 60, 0
     names, weights = list(ACTIONS), list(ACTIONS.values())
-    first = pick.sample(names, len(names))
+    first = pick.sample(names, len(names)) if plan != "calls" else []
     driver = None
     while time.time() < end:
         if driver is None or driver.poll() is not None:
@@ -999,6 +1002,8 @@ def session(name, settings, fill, steady, length):
             counts["crowd restarted"] += 1
             crowd = spawn(HELPER, "crowd", str(pick.choice([20, 40, 80])))
         name = first.pop() if first else pick.choices(names, weights)[0]
+        if plan == "calls":
+            name = "sleep" if number % 2 else "call mode"
         history.append(f"{name}@{time.time() - started_at:.0f}")
         counts[name] += 1
         number += 1
@@ -1170,7 +1175,7 @@ def first_windows():
 
 
 BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}
-PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True)}
+PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "calls": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True)}
 seen |= reports()
 settings, fill, steady = PLANS[plan]
 try:
