@@ -32,6 +32,7 @@ struct LiveTranscriptionTests {
         let threshold = SileroSpeechCheck.threshold
         let manager = try await VadManager(config: VadConfig(defaultThreshold: threshold))
         let check = SileroSpeechCheck()
+        try #require(await eventually(within: 300) { await check.verdict(on: []) != .unknown })
         var heard = 0
         var quiet = 0
         for level in [Float(1), 0.1, 0.02, 0.005] {

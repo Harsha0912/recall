@@ -7,5 +7,9 @@ What follows from it:
 
 - If the model fails after a voice was heard, the clip counts as speech. Before, it counted as unknown. Both keep the clip.
 - When microphone and system sound are checked at the same moment, their windows can take turns, so one of the two can finish a little later than before.
-- The offline speaker model loads, and if needed downloads, at the first stretch that needs it.
+- The offline speaker model loads for each stretch that needs it, and downloads at the first one if it's missing.
 - `relabeledStretches` also counts stretches that were skipped.
+
+This narrows "2026-11-29: Speaker names come from two passes" in `DECISIONS.md`: the second pass no longer runs for every stretch.
+
+Where to look: `SileroSpeechCheck.hearsVoice`, `SpeakerRelabel.canChange` and `StretchRelabeler.turns` in `Sources/RecallAudio`; `SpeechCheckTests`, `SpeechStretchTests` and, with the real model, `LiveTranscriptionTests`.
