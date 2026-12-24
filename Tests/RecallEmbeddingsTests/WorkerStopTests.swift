@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallEmbeddings
@@ -19,15 +20,6 @@ private func inputIsClosed(_ worker: WorkerProcess) async -> Bool {
     }
 }
 
-private func hasEnded(_ process: Int32) async throws -> Bool {
-    let limit = ContinuousClock.now + .seconds(300)
-    while kill(process, 0) == 0 {
-        guard ContinuousClock.now < limit else { return false }
-        try await Task.sleep(for: .milliseconds(20))
-    }
-    return true
-}
-
 @Test func aStopLeavesTheInputOpenForARequestThatMayBeUsingIt() async throws {
     let worker = try helper("/bin/cat")
     let descriptor = worker.input.pipe.fileHandleForWriting.fileDescriptor
@@ -42,7 +34,7 @@ private func hasEnded(_ process: Int32) async throws -> Bool {
     #expect(!closedTooEarly)
     await #expect(throws: (any Error).self) { try await request.value }
     #expect(await inputIsClosed(worker))
-    #expect(try await hasEnded(worker.processIdentifier))
+    try await waitUntil("the helper to end") { kill(worker.processIdentifier, 0) != 0 }
 }
 
 @Test func aRequestAfterAStopFailsWithoutACrash() async throws {
@@ -66,11 +58,14 @@ func aStopEndsARequestThatGetsNoAnswer(length: Int) async throws {
     let worker = try helper("/bin/sh", ["-c", script, started.path])
     let line = String(repeating: "a", count: length)
     let request = Task { try await worker.exchange(line, timeout: .seconds(800)) }
-    let limit = ContinuousClock.now + .seconds(300)
-    while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < limit {
-        try await Task.sleep(for: .milliseconds(20))
+    do {
+        try await waitUntil("the helper to read the request") {
+            FileManager.default.fileExists(atPath: started.path)
+        }
+    } catch {
+        worker.stop()
+        throw error
     }
-    #expect(FileManager.default.fileExists(atPath: started.path))
 
     let stopped = ContinuousClock.now
     worker.stop()
@@ -78,5 +73,5 @@ func aStopEndsARequestThatGetsNoAnswer(length: Int) async throws {
     await #expect(throws: (any Error).self) { try await request.value }
     #expect(ContinuousClock.now - stopped < .seconds(300))
     #expect(await inputIsClosed(worker))
-    #expect(try await hasEnded(worker.processIdentifier))
+    try await waitUntil("the helper to end") { kill(worker.processIdentifier, 0) != 0 }
 }
