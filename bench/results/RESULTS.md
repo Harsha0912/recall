@@ -43,7 +43,7 @@ Every engine wrote the same text in all three timed runs.
 
 ### Chunked (live-like) transcription
 
-Chunked (live-like) transcription. Each engine loads its model once and gets the clip one chunk at a time: fixed15 and fixed30 cut every 15 or 30 seconds, vad cuts at pauses found by the Silero voice activity detector (at most 30 seconds, silence is not sent), builtin is FluidAudio's own streaming mode (11 second chunks with 2 seconds of context on each side). Latency is the time from the end of a chunk to its text, with the clip played at normal speed and the model already loaded. builtin reports no per-chunk times, so its latency is empty. One run each, so treat small gaps as noise. See chunked.py.
+Chunked (live-like) transcription. Each engine loads its model once and gets the clip one chunk at a time: fixed15 and fixed30 cut every 15 or 30 seconds, vad cuts at pauses found by the Silero voice activity detector (speech is split after 30 seconds, and a pause of half a second or more is sent only where a piece shorter than a second joins the next one), builtin is FluidAudio's own streaming mode (11 second chunks with 2 seconds of context on each side). Latency is the time from the end of a chunk to its text, with the clip played at normal speed and the model already loaded. builtin reports no per-chunk times, so its latency is empty. One run each, so treat small gaps as noise. See chunked.py.
 
 | Clip | Engine | Chunking | Chunks | WER | Sub | Del | Ins | WER outside overlap | WER in overlap | Latency median s | Latency p95 s | RTF |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
