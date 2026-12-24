@@ -1,10 +1,12 @@
 {
-  "label": "two windows at once five times",
+  "label": "two windows at once 20 times",
   "commit": "589a86fe0bf7df0e7217944590ef88f7246c164a",
   "groups": [],
-  "names": [
-    "aCoveredPageIsNotInThePictureOfThePageOverIt",
-    "timelineZoomButtonsTakeEdgeClicksAndLeaveRoomToCancel"
-  ],
-  "times": 5
+  "names": [],
+  "times": 1,
+  "script": "repeat-one-test.sh",
+  "arguments": [
+    "[./]aCoveredPageIsNotInThePictureOfThePageOverIt[(/]",
+    "20"
+  ]
 }
