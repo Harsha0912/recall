@@ -113,6 +113,15 @@ extension AppDelegate {
         return live
     }
 
+    func permissionsGranted(_ permissions: Set<Permission>) {
+        guard !isQuitting, permissions.contains(.microphone), let audio = statusItem.audio
+        else { return }
+        Task {
+            await audio.microphoneAllowed()
+            refreshSourceLines()
+        }
+    }
+
     private func buffersDiscarded(at request: Date?) {
         interruptMeetings(forget: true)
         contextRange.cancel()

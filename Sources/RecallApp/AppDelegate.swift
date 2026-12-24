@@ -14,7 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let dataDirectory = DataDirectory.resolve()
     lazy var controller = AppController(control: RecordingControl(dataDirectory: dataDirectory))
     lazy var statusWriter: AppStatusWriter = {
-        let writer = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+        let writer = AppStatusWriter(
+            dataDirectory: dataDirectory,
+            logger: logger,
+            readPermissions: { [permissionWatch] in permissionWatch.current() }
+        )
         writer.willReplaceStatus = { [unowned self] in updateAppHides() }
         if localUpdates != nil {
             writer.updateReady = { [unowned self] in
@@ -35,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
     let awayGate = AwayGate()
     lazy var quietWatch = makeQuietWatch()
+    let permissionWatch = PermissionWatch()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
@@ -69,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var startupRecovery: StartupRecovery?
     private(set) var isStarting = false
     private var startsAgain = false
-    private var isQuitting = false
+    private(set) var isQuitting = false
     var isRetentionRunning = false {
         didSet {
             backupRemovalCheck.historyChanged()
@@ -154,6 +159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wireRecentReplay()
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         controller.onSave = { [weak self] in self?.lifecycleCoordinator.controlChanged() }
+        permissionWatch.onGranted = { [weak self] in self?.permissionsGranted($0) }
+        PermissionGuide.shared.isGranted = { [permissionWatch] in
+            permissionWatch.current().state(of: $0) == .granted
+        }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
         statusItem.meetingNeedsLock = { [weak self] in self?.meetingNeedsLock == true }
@@ -177,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showOnboardingIfNeeded(previous: AppStatus?) {
         let window = OnboardingWindow.shared(for: dataDirectory)
         window.onAction = { [weak self] action in self?.handle(action) }
+        window.readPermissions = { [permissionWatch] in permissionWatch.current() }
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }

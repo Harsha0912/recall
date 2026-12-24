@@ -55,7 +55,9 @@ extension AppDelegate {
             showBrowserAudioSettings()
         case .requestPermissions:
             Task {
-                let stillMissing = await PermissionRequester.requestMissing()
+                let stillMissing = await PermissionRequester.requestMissing(
+                    check: { permissionWatch.current() }
+                )
                 searchPanel.model?.settings?.refresh()
                 refreshSourceLines()
                 logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
@@ -176,6 +178,7 @@ extension AppDelegate {
         let settings =
             searchPanel.model?.settings
             ?? SettingsModel(
+                check: { [permissionWatch] in permissionWatch.current() },
                 dataDirectory: dataDirectory,
                 usage: { [dataDirectory] in
                     (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?

@@ -24,6 +24,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var menuBarItemShown: () -> Bool? = { nil }
     var isSetupUnfinished: () -> Bool = { false }
     var present: @MainActor (NSWindow) -> Void = { AskedWindow.show($0) }
+    var readPermissions: () -> PermissionReport = { Permissions.current() }
     var restore: (() -> Void)?
     var onClosed: () -> Void = {}
 
@@ -118,13 +119,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         moved: Bool,
         asked: Bool = false,
         loginItem: LoginItem = .system,
-        check: @escaping () -> PermissionReport = { Permissions.current() }
+        check: (() -> PermissionReport)? = nil
     ) -> OnboardingModel {
         let control = RecordingControl(dataDirectory: dataDirectory)
         let record = OnboardingRecord.load(from: dataDirectory)
         let model = OnboardingModel(
             loginItem: loginItem,
-            check: check,
+            check: check ?? readPermissions,
             menuBarItemShown: menuBarItemShown,
             isPaused: { control.currentOrPaused().paused },
             isUnfinished: isSetupUnfinished
@@ -241,7 +242,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let done = OnboardingDoneView(
             shortcut: searchShortcut()?.symbols,
             latestSeen: latestSeen,
-            access: { OnboardingAccess(report: Permissions.current()) },
+            access: { [readPermissions] in OnboardingAccess(report: readPermissions()) },
             onAction: { [weak self, weak window] action in
                 window?.performClose(nil)
                 DispatchQueue.main.async { [weak self] in self?.onAction(action) }

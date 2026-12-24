@@ -230,6 +230,11 @@ public actor AudioRecorder: CaptureSource {
         await update()
     }
 
+    public func microphoneAllowed() async {
+        guard activeQueue(for: .mic) != nil else { return }
+        await recorders.first { $0.stream == .mic }?.permissionGranted()
+    }
+
     public nonisolated var lastSavedMicrophoneEnd: Date? { saver.lastMicEnd }
 
     public func start() async throws {

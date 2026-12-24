@@ -248,6 +248,14 @@ actor StreamRecorder {
         await tryStart()
     }
 
+    func permissionGranted() async {
+        guard case .needsPermission = phase, wanted, !running, !busy, retryTask != nil,
+            input.permission() == .granted
+        else { return }
+        retryTask?.cancel()
+        await tryStart()
+    }
+
     private func tryStart() async {
         retryTask = nil
         while wanted, !running, !busy {

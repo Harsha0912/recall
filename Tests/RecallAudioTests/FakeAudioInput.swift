@@ -74,6 +74,8 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
 
     func failStarts(_ count: Int) { lock.withLock { failuresLeft = count } }
 
+    func allow(_ permission: AudioPermission) { lock.withLock { granted = permission } }
+
     func connect(_ value: Bool) { connected.withLock { $0 = value } }
 
     func permission() -> AudioPermission {
