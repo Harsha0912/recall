@@ -395,6 +395,7 @@ extension MenuState {
         if let problem = permissionProblem(compact: true), !hasFailureBesidesPermission {
             return problem
         }
+        if let issue = videoStorageIssue { return issue.title }
         if sourceFailure { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
@@ -455,6 +456,9 @@ extension MenuState {
         }
         if audioIssue != nil {
             return MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
+        }
+        if videoStorageIssue != nil {
+            return MenuButton(title: "Review Storage…", action: .settings(.storage))
         }
         if sourceFailure {
             return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
