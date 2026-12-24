@@ -52,7 +52,7 @@ jobs:
 
           with open(sys.argv[1]) as file:
               plan = json.load(file, object_pairs_hook=once)
-          if type(plan) is not dict or not set(plan) <= {"label", "commit", "groups", "names", "times"}:
+          if type(plan) is not dict or not set(plan) <= {"label", "commit", "groups", "names", "script", "arguments", "times"}:
               sys.exit("The plan has parts nobody knows.")
           commit = plan.get("commit")
           if type(commit) is not str or not re.fullmatch("[0-9a-f]{40}", commit):
@@ -64,7 +64,22 @@ jobs:
               sys.exit(f"The plan's commit must be called '{commit[:9]} {label}', so the run's name is right.")
           groups = words(plan, "groups", "main|serial|legacy|app")
           names = words(plan, "names", "[A-Za-z_][A-Za-z0-9_]{0,199}")
-          if not groups and not names:
+          script = plan.get("script")
+          arguments = plan.get("arguments", [])
+          if script is not None:
+              if type(script) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(sh|py)", script):
+                  sys.exit("'script' must be the name of a .sh or .py file.")
+              path = f"plan/Tests/Some/scripts/{script}"
+              if os.path.islink(path) or not os.path.isfile(path):
+                  sys.exit(f"Tests/Some/scripts has no file {script}.")
+          if type(arguments) is not list or len(arguments) > 20:
+              sys.exit("'arguments' must be a list of at most 20 texts.")
+          for word in arguments:
+              if type(word) is not str or not re.fullmatch("[ -~]{1,200}", word):
+                  sys.exit("An argument must be 1 to 200 plain characters.")
+          if arguments and script is None:
+              sys.exit("The plan has arguments but no script.")
+          if not groups and not names and script is None:
               sys.exit("The plan names no tests.")
           if len(names) > 40:
               sys.exit("The plan names more than 40 tests.")
@@ -72,7 +87,13 @@ jobs:
           if type(times) is not int or not 1 <= times <= 20:
               sys.exit("'times' must be 1 to 20.")
           with open(sys.argv[2], "w") as file:
-              json.dump({"commit": commit, "groups": groups, "names": names, "times": times}, file)
+              json.dump(
+                  {
+                      "commit": commit, "groups": groups, "names": names,
+                      "script": script, "arguments": arguments, "times": times,
+                  },
+                  file,
+              )
           lines = [
               f"Line: {os.environ['GITHUB_REF_NAME']}",
               f"Label: {label}",
@@ -81,13 +102,15 @@ jobs:
               f"Commit: {commit}",
               f"Groups: {', '.join(groups) or 'none'}",
               f"Names: {', '.join(names) or 'none'}",
+              f"Script: {script or 'none'}",
+              f"Arguments: {json.dumps(arguments)}",
               f"Times: {times}",
           ]
           print("\n".join(lines))
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
               file.write("".join(f"- {line}\n" for line in lines))
           with open(os.environ["GITHUB_OUTPUT"], "a") as file:
-              file.write(f"commit={commit}\n")
+              file.write(f"commit={commit}\nscript={script or ''}\ntests={len(groups) + len(names)}\n")
           P
 
       - name: Get exactly that commit
@@ -112,6 +135,7 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('src/Package.resolved', 'src/Package.swift') }}-
 
       - name: Build
+        id: build
         timeout-minutes: 40
         working-directory: src
         run: scripts/ci.sh build
@@ -126,6 +150,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Run the tests
+        if: steps.plan.outputs.tests != '0'
         working-directory: src
         run: |
           /usr/bin/python3 -I - "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/results.jsonl" <<'P'
@@ -180,6 +205,57 @@ jobs:
           sys.exit(1 if red else 0)
           P
 
+      - name: Run the plan's own script
+        id: script
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.plan.outputs.script != '' }}
+        working-directory: src
+        run: |
+          /usr/bin/python3 -I - "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/results.jsonl" <<'P'
+          import json, os, re, subprocess, sys
+
+          last = re.compile(r"CHECKS: (\d{1,9}) ran, (\d{1,9}) failed")
+
+          with open(sys.argv[1]) as file:
+              plan = json.load(file)
+          name = plan["script"]
+          path = os.path.join(os.environ["GITHUB_WORKSPACE"], "plan/Tests/Some/scripts", name)
+          program = ["/bin/bash"] if name.endswith(".sh") else ["/usr/bin/python3", "-B"]
+          kept = {
+              key: value for key, value in os.environ.items()
+              if key not in {"GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"}
+          }
+          red = False
+          for turn in range(1, plan["times"] + 1):
+              print(f"::group::{name}, {turn} of {plan['times']}", flush=True)
+              end = ""
+              process = subprocess.Popen(
+                  program + [path] + plan["arguments"], env=kept,
+                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+              )
+              for raw in process.stdout:
+                  line = raw.decode("utf-8", "replace")
+                  sys.stdout.write(line)
+                  sys.stdout.flush()
+                  end = line.strip() or end
+              code = process.wait()
+              found = last.fullmatch(end)
+              ran, failed = (int(found[1]), int(found[2])) if found else (0, 0)
+              good = code == 0 and ran > 0 and failed == 0
+              red = red or not good
+              print("\n::endgroup::", flush=True)
+              if not found:
+                  print(f"::error::{name} didn't end with 'CHECKS: <number> ran, <number> failed'.", flush=True)
+              elif ran == 0:
+                  print(f"::error::{name} ran no checks.", flush=True)
+              result = {
+                  "name": name, "turn": turn, "ran": ran, "failed": failed, "skipped": 0,
+                  "code": code, "good": good,
+              }
+              with open(sys.argv[2], "a") as file:
+                  file.write(json.dumps(result) + "\n")
+          sys.exit(1 if red else 0)
+          P
+
       - name: Check that the tested files are unchanged
         id: same
         if: ${{ !cancelled() && steps.plan.outputs.commit != '' }}
@@ -188,6 +264,9 @@ jobs:
         run: |
           test "$(git -C src rev-parse HEAD)" = "$COMMIT"
           git -C src diff --exit-code --stat "$COMMIT"
+          left="$(git -C src status --porcelain --untracked-files=all)"
+          echo "$left"
+          test -z "$left"
 
       - name: How many ran and failed
         if: always()
@@ -200,7 +279,7 @@ jobs:
           try:
               with open(sys.argv[1]) as file:
                   plan = json.load(file)
-              wanted = (len(plan["groups"]) + len(plan["names"])) * plan["times"]
+              wanted = (len(plan["groups"]) + len(plan["names"]) + bool(plan["script"])) * plan["times"]
               commit = plan["commit"]
           except OSError:
               wanted, commit = 0, "none"
@@ -223,7 +302,7 @@ jobs:
           lines += [
               f"Commit: {commit}",
               f"Finished: {len(results)} of {wanted} runs",
-              f"Total: {ran} tests ran, {failed} failed, {skipped} skipped",
+              f"Total: {ran} tests and checks ran, {failed} failed, {skipped} skipped",
               f"Tested files unchanged: {'yes' if same else 'NO'}",
               "Result: " + ("PASSED" if good else "RED"),
           ]
