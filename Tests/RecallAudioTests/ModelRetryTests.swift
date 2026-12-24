@@ -60,19 +60,29 @@ private func hear(_ pipeline: TranscriptionPipeline, _ segment: AudioSegment) as
     )
 }
 
-@Test(.timeLimit(.minutes(20)), arguments: [AudioStream.mic, .system])
+private let triedAgain: [TranscriptionError] = [
+    .modelUnreachable(model: "test", reason: "offline"),
+    .modelNotLoaded(model: "test", reason: "short of memory"),
+]
+
+@Test(.timeLimit(.minutes(20)), arguments: [AudioStream.mic, .system], triedAgain)
 func speechHeardBeforeTheModelLoadsIsTranscribedWithoutMoreSpeech(
-    _ stream: AudioStream
+    _ stream: AudioStream,
+    failure: TranscriptionError
 ) async throws {
     let database = try makeTestDatabase()
     let segment = try insertAudioSegment(database, stream: stream, startedAt: start)
-    let engine = OfflineEngine()
+    let engine = OfflineEngine(failure: failure)
     let pipeline = pipeline(engine, database)
 
     pipeline.retryModel(whileRecording: true)
     try await hear(pipeline, segment)
     await pipeline.waitUntilIdle()
     #expect(try database.transcripts.pendingAudioSegments().map(\.id) == [segment.id])
+    let place = stream == .mic ? "failed" : "failed in system audio"
+    #expect(
+        await pipeline.statusLine().contains(" \(place), last: \(failure.localizedDescription)")
+    )
 
     await engine.goOnline()
     try await waitUntil("one clip to be caught up") { await pipeline.counts().caughtUp == 1 }
@@ -373,12 +383,12 @@ func aModelThatLoadsAfterRecordingEndsWaitsForItToResume() async throws {
 @Test func theSpeechEngineTellsNetworkFailuresApart() {
     let offline = URLError(.notConnectedToInternet)
     #expect(
-        ParakeetEngine.failure(for: offline, model: "test")
+        ModelHolder<Int>.downloadFailure(offline, model: "test")
             == .modelUnreachable(model: "test", reason: offline.localizedDescription)
     )
     let full = CocoaError(.fileWriteOutOfSpace)
     #expect(
-        ParakeetEngine.failure(for: full, model: "test")
+        ModelHolder<Int>.downloadFailure(full, model: "test")
             == .modelUnavailable(model: "test", reason: full.localizedDescription)
     )
 }

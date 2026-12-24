@@ -11,36 +11,55 @@ public actor ParakeetEngine: TranscriptionEngine {
     public enum Model: Sendable {
         case english
         case multilingual
+
+        var name: String {
+            self == .english ? "Parakeet v2 (English)" : "Parakeet v3 (multilingual)"
+        }
+
+        var version: AsrModelVersion { self == .english ? .v2 : .v3 }
+
+        var repository: Repo { self == .english ? .parakeetV2 : .parakeetV3 }
+
+        var parts: Set<String> {
+            let models =
+                self == .english
+                ? ModelNames.ASR.requiredModels : ModelNames.ASR.requiredModelsV3()
+            return models.union([ModelNames.ASR.vocabularyFile])
+        }
     }
 
     public nonisolated let tier: HardwareTier
     public nonisolated let model: Model
-    private let progress: ModelProgressHandler?
-    private var manager: AsrManager?
-    private var loading: Task<AsrManager, Error>?
-    private var lastFailure: (date: Date, error: TranscriptionError)?
+    private let holder: ModelHolder<AsrManager>
 
-    public init(tier: HardwareTier, model: Model = .english, progress: ModelProgressHandler? = nil)
-    {
+    public init(
+        tier: HardwareTier,
+        model: Model = .english,
+        repairsAtOnce: Bool = false,
+        progress: ModelProgressHandler? = nil
+    ) {
         self.tier = tier
         self.model = model
-        self.progress = progress
+        holder = ModelHolder(
+            name: model.name,
+            files: Self.files(
+                of: model,
+                in: AsrModels.defaultCacheDirectory(for: model.version),
+                progress: progress
+            ),
+            repairs: repairsAtOnce ? .atOnce : .afterThreeFailures,
+            retryDelay: .seconds(Self.retryDelay)
+        )
     }
 
-    public nonisolated var modelName: String {
-        model == .english ? "Parakeet v2 (English)" : "Parakeet v3 (multilingual)"
-    }
-
-    private nonisolated var version: AsrModelVersion {
-        model == .english ? .v2 : .v3
-    }
+    public nonisolated var modelName: String { model.name }
 
     public func prepare() async throws {
-        _ = try await loadedManager()
+        _ = try await holder.loaded()
     }
 
     public func transcribe(samples: [Float]) async throws -> [TranscriptSegment] {
-        let manager = try await loadedManager()
+        let manager = try await holder.loaded()
         guard samples.count >= Self.minimumSamples else { return [] }
 
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
@@ -54,48 +73,42 @@ public actor ParakeetEngine: TranscriptionEngine {
         return TranscriptSegmentBuilder.segments(from: words)
     }
 
-    private func loadedManager() async throws -> AsrManager {
-        if let manager {
-            return manager
-        }
-        if let lastFailure, Date().timeIntervalSince(lastFailure.date) < Self.retryDelay {
-            throw lastFailure.error
-        }
-        let task =
-            loading
-            ?? Task { [version, progress, modelName] in
-                try await Self.load(version: version, name: modelName, progress: progress)
+    static func files(
+        of model: Model,
+        in folder: URL,
+        progress: ModelProgressHandler? = nil,
+        fetch: (@Sendable (URL) async throws -> Void)? = nil
+    ) -> ModelHolder<AsrManager>.Files {
+        let version = model.version
+        let isWhole: @Sendable (URL) -> Bool = { AsrModels.modelsExist(at: $0, version: version) }
+        let download =
+            fetch ?? { folder in
+                try await ModelHub.download(
+                    model.repository,
+                    to: folder.deletingLastPathComponent(),
+                    progressHandler: downloadProgress(progress, model: model.name)
+                )
             }
-        loading = task
-        do {
-            let loaded = try await task.value
-            manager = loaded
-            loading = nil
-            return loaded
-        } catch {
-            loading = nil
-            let failure = Self.failure(for: error, model: modelName)
-            lastFailure = (Date(), failure)
-            throw failure
-        }
-    }
-
-    static func failure(for error: any Error, model: String) -> TranscriptionError {
-        let reason = error.localizedDescription
-        return ModelNetworkFailure.matches(error)
-            ? .modelUnreachable(model: model, reason: reason)
-            : .modelUnavailable(model: model, reason: reason)
-    }
-
-    private static func load(
-        version: AsrModelVersion,
-        name: String,
-        progress: ModelProgressHandler?
-    ) async throws -> AsrManager {
-        let models = try await AsrModels.downloadAndLoad(
-            version: version,
-            progressHandler: fluidProgress(progress, model: name)
+        let repair = ModelRepair(
+            folder: folder,
+            parts: model.parts,
+            isWhole: isWhole,
+            download: download,
+            check: { _ = try AsrModels.loadLocal(from: $0, version: version) }
         )
+        return ModelHolder<AsrManager>.Files(
+            areHere: { isWhole(folder) },
+            download: { try await download(folder) },
+            load: { try await load(version, from: folder) },
+            repair: { try await repair.run() },
+            tidy: { repair.tidy() }
+        )
+    }
+
+    private static func load(_ version: AsrModelVersion, from folder: URL) async throws
+        -> AsrManager
+    {
+        let models = try AsrModels.loadLocal(from: folder, version: version)
         let config = ASRConfig(
             tdtConfig: TdtConfig(blankId: version.blankId),
             encoderHiddenSize: version.encoderHiddenSize

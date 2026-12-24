@@ -16,6 +16,7 @@ private let quiet = Float(0.875)
 private let modelErrors: [TranscriptionError] = [
     .modelUnavailable(model: "test", reason: "offline"),
     .modelUnreachable(model: "test", reason: "offline"),
+    .modelNotLoaded(model: "test", reason: "short of memory"),
 ]
 
 private actor Words: TranscriptionEngine {

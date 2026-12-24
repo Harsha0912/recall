@@ -16,7 +16,7 @@ Labels used below:
 | macOS to run | 14 or newer. Meaning search needs macOS 15 or newer; on macOS 14 search is keyword only. |
 | To build | macOS 15.6 or newer with a compatible Xcode 26 or newer (Swift 6.2). To install a source build, run `scripts/install.sh`. |
 | Permissions | Accessibility, Screen & System Audio Recording and Microphone. Calendar is optional for meeting suggestions. Each one is optional, and a missing one turns off only its part. |
-| Network | None for recording or search. Speech and meaning models download once from Hugging Face, with no account. |
+| Network | None for recording or search. Speech and meaning models download once from Hugging Face, with no account. A damaged speech model is downloaded again. |
 
 Two tiers set the defaults. `auto` picks light under 16 GB of memory and heavy otherwise. The light tier has not been measured on the small Macs it is meant for.
 
@@ -135,7 +135,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 ```
 
 - **Opt-in**: `"audio": {"multilingual": true}` switches to a model for 25 European languages, weaker in English.
-- If the Mac is offline before the model has downloaded, audio stays saved and Recall tries again by itself while recording. `recall transcribe --pending` also catches up.
+- If the Mac is offline before the model has downloaded, or the model doesn't load, audio stays saved and Recall tries again by itself while recording. `recall transcribe --pending` also catches up.
 
 ## AI apps and MCP
 

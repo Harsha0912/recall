@@ -68,6 +68,7 @@ struct TranscribeCommand: AsyncParsableCommand {
         let engine = SpeechModels.engine(
             for: speech.tier.resolved(for: HardwareTier.current()),
             multilingual: speech.multilingual,
+            repairsAtOnce: true,
             progress: progress.report
         )
         let wholeFile = !pending && chunkSeconds == nil

@@ -10,6 +10,7 @@ public struct ProcessLock: Sendable {
     static let newFile = ProcessLock(fileName: "recall-new-file.lock")
     public static let schema = ProcessLock(fileName: "recall.db-schema.lock")
     package static let recordings = ProcessLock(fileName: "full-backup-recordings.lock")
+    package static let speechModel = ProcessLock(fileName: ".recall-new-speech-model.lock")
     static let purge = ProcessLock(fileName: "recall.db-purge.lock")
 
     public func isHeld(in directory: URL) -> Bool {

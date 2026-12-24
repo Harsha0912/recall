@@ -101,7 +101,7 @@ extension StreamWorker {
         } catch {
             modelFailure = Self.modelFailure(error)
             switch error {
-            case TranscriptionError.modelUnreachable:
+            case TranscriptionError.modelUnreachable, TranscriptionError.modelNotLoaded:
                 recordOnce(failure: error.localizedDescription, segment: identity)
                 modelRetry.modelUnreachable()
             case TranscriptionError.modelUnavailable:

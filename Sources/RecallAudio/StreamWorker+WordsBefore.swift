@@ -76,7 +76,7 @@ extension StreamWorker {
     static func modelFailure(_ error: any Error) -> TranscriptionError? {
         guard let error = error as? TranscriptionError else { return nil }
         switch error {
-        case .modelUnavailable, .modelUnreachable: return error
+        case .modelUnavailable, .modelUnreachable, .modelNotLoaded: return error
         default: return nil
         }
     }
