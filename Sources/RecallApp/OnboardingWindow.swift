@@ -24,6 +24,17 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var menuBarItemShown: () -> Bool? = { nil }
     var isSetupUnfinished: () -> Bool = { false }
     var present: @MainActor (NSWindow) -> Void = { AskedWindow.show($0) }
+    var frontApp: @MainActor () -> String? = {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    }
+    var putOnTop: @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() }
+    var isOpen: @MainActor (NSWindow) -> Bool = { $0.isVisible }
+    var keyWindow: @MainActor () -> NSWindow? = { NSApp.keyWindow }
+    var hasQuestion: @MainActor () -> Bool = {
+        !PermissionGuideDesktop.current(own: PermissionGuideDesktop.nobody).questions.isEmpty
+    }
+    var pause: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    private(set) var returning: Task<Void, Never>?
     var restore: (() -> Void)?
     var onClosed: () -> Void = {}
 
@@ -159,7 +170,50 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         window.delegate = self
         self.window = window
         self.model = model
+        model.answered = { [weak self] in self?.comeBack() }
+        model.leaves = { [weak self] in self?.returning?.cancel() }
         return window
+    }
+
+    @discardableResult
+    func comeBack() -> Task<Void, Never> {
+        returning?.cancel()
+        let task = Task { [weak self, pause] in
+            var waits = 40
+            while !Task.isCancelled, self?.hasQuestion() == true {
+                guard waits > 0 else { return }
+                waits -= 1
+                await pause(.milliseconds(250))
+            }
+            var hasReturned = false
+            for time in [Duration.zero, .milliseconds(300), .milliseconds(700)] {
+                if time > .zero { await pause(time) }
+                guard !Task.isCancelled, let self, self.model != nil, let window = self.window,
+                    self.isOpen(window)
+                else { return }
+                let front = self.frontApp()
+                if hasReturned, front == PermissionGuideDesktop.settingsBundle { return }
+                let key = self.keyWindow()
+                guard Self.mayComeBack(over: front),
+                    key == nil || key === window || key is PermissionGuidePanel
+                else { continue }
+                self.putOnTop(window)
+                hasReturned = true
+            }
+        }
+        returning = task
+        return task
+    }
+
+    static func mayComeBack(
+        over front: String?,
+        own: String? = Bundle.main.bundleIdentifier
+    ) -> Bool {
+        guard let front, front != own else { return true }
+        return [
+            PermissionGuideDesktop.settingsBundle, "com.apple.finder",
+            "com.apple.UserNotificationCenter", "com.apple.SecurityAgent",
+        ].contains(front)
     }
 
     private func fit(_ model: OnboardingModel?, to screen: NSScreen?) {
@@ -231,6 +285,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         }
         firstPauseSaved = true
         model.stopPolling()
+        returning?.cancel()
         self.model = nil
         onClosed()
         guard startRecording else {
