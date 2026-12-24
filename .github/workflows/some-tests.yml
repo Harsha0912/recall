@@ -1,11 +1,13 @@
 name: Some tests
+run-name: "${{ github.ref_name }}: ${{ github.event.head_commit.message }}"
 
 on:
   push:
-    branches: [test/some-tests]
+    branches: [test/some-tests-1, test/some-tests-2, test/some-tests-3]
 
 concurrency:
-  group: some-tests
+  group: ${{ github.ref }}
+  queue: max
   cancel-in-progress: false
 
 permissions:
@@ -28,7 +30,8 @@ jobs:
       - name: Read the plan
         id: plan
         run: |
-          /usr/bin/python3 -I - plan/Tests/Some/plan.json "$RUNNER_TEMP/plan.json" <<'P'
+          message="$(git -C plan log -1 --format=%B)"
+          /usr/bin/python3 -I - plan/Tests/Some/plan.json "$RUNNER_TEMP/plan.json" "$message" <<'P'
           import json, os, re, sys
 
           def once(pairs):
@@ -49,11 +52,16 @@ jobs:
 
           with open(sys.argv[1]) as file:
               plan = json.load(file, object_pairs_hook=once)
-          if type(plan) is not dict or not set(plan) <= {"commit", "groups", "names", "times"}:
+          if type(plan) is not dict or not set(plan) <= {"label", "commit", "groups", "names", "times"}:
               sys.exit("The plan has parts nobody knows.")
           commit = plan.get("commit")
           if type(commit) is not str or not re.fullmatch("[0-9a-f]{40}", commit):
               sys.exit("The plan needs a full commit ID.")
+          label = plan.get("label")
+          if type(label) is not str or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9 .-]{0,39}", label):
+              sys.exit("The plan needs a short label.")
+          if sys.argv[3] != f"{commit[:9]} {label}":
+              sys.exit(f"The plan's commit must be called '{commit[:9]} {label}', so the run's name is right.")
           groups = words(plan, "groups", "main|serial|legacy|app")
           names = words(plan, "names", "[A-Za-z_][A-Za-z0-9_]{0,199}")
           if not groups and not names:
@@ -66,6 +74,8 @@ jobs:
           with open(sys.argv[2], "w") as file:
               json.dump({"commit": commit, "groups": groups, "names": names, "times": times}, file)
           lines = [
+              f"Line: {os.environ['GITHUB_REF_NAME']}",
+              f"Label: {label}",
               "Tests from: Harsha0912/recall",
               f"Running in: {os.environ['GITHUB_REPOSITORY']}",
               f"Commit: {commit}",
