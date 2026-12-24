@@ -1,11 +1,11 @@
-name: Stress run
+name: Stress run 3
 
 on:
   push:
-    branches: [test/stress-run]
+    branches: [test/stress-run-3]
 
 concurrency:
-  group: stress-run
+  group: stress-run-3
   cancel-in-progress: false
 
 permissions:
@@ -19,36 +19,20 @@ jobs:
       matrix:
         include:
           - name: quits-1
-            seed: 109
-            look: true
-          - name: quits-2
             seed: 111
-            look: false
+          - name: quits-2
+            seed: 115
     name: ${{ matrix.name }}
     runs-on: macos-26
     timeout-minutes: 180
     env:
-      APP: c937c08780d66260ce9f98bca40b288e018e85b9
+      APP: COMMIT_ON_MAIN
       RECALL_CLOUD_JOB: "1"
       WORK: /private/tmp/recallcrash
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Look first
-        if: matrix.look
-        timeout-minutes: 60
-        run: |
-          set -o pipefail
-          CRASH_SEED=114 caffeinate -d -i Tests/CrashRun/crash.sh "$APP" smoke 8 "$WORK-look" 2>&1 | tee "$RUNNER_TEMP/look.log"
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && matrix.look }}
-        with:
-          name: look
-          path: ${{ runner.temp }}/look.log
-          retention-days: 3
 
       - name: Quit while writing
         timeout-minutes: 110
@@ -57,7 +41,6 @@ jobs:
         run: |
           set -o pipefail
           for program in Terminal TextEdit Safari; do pkill -x "$program" || true; done
-          rm -rf "$WORK-look/app"
           df -g /
           caffeinate -d -i Tests/CrashRun/crash.sh "$APP" quits 60 "$WORK" 2>&1 | tee "$RUNNER_TEMP/${{ matrix.name }}.log"
 
