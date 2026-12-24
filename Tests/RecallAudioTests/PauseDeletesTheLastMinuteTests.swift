@@ -90,7 +90,11 @@ private struct Rig {
             storedAudio: EncryptedAudioReader(mediaFiles: base.mediaFiles),
             modelRetry: .milliseconds(20)
         )
-        recent = RecentClips(wallClock: { [clockJump] in Date() + clockJump.withLock { $0 } })
+        let steady = ContinuousClock.now
+        recent = RecentClips(
+            wallClock: { [now, clockJump] in now + clockJump.withLock { $0 } },
+            steadyClock: { steady }
+        )
         recorder = AudioRecorder(
             context: context,
             chunkHandler: pipeline,
@@ -261,15 +265,13 @@ struct PauseDeletesTheLastMinuteTests {
         let rig = try Rig(.missing)
         try await rig.start()
         let whole = try rig.say(at: -90, for: 60)
-        let earliest = Date()
         await rig.pause()
-        let latest = Date()
         let part = try #require(try rig.clips().first)
         #expect(try rig.clips().count == 1)
         #expect(part.file != whole.file)
         #expect(rig.files() == [part.file])
         #expect(abs(part.startedAt.timeIntervalSince(whole.startedAt)) < 0.001)
-        #expect(part.endedAt > earliest - 60.01 && part.endedAt <= latest - 60)
+        #expect(part.endedAt > rig.now - 60.01 && part.endedAt <= rig.now - 60)
         let sound = try EncryptedAudioReader(mediaFiles: rig.context.mediaFiles).samples(of: part)
         let length = part.endedAt.timeIntervalSince(part.startedAt)
         #expect(abs(Double(sound.count) / TestAudio.rate - length) < 0.2)
@@ -572,7 +574,7 @@ struct PauseDeletesTheLastMinuteTests {
         #expect(ranges.count == 1)
         #expect(ranges.allSatisfy { abs($0.lowerBound.timeIntervalSince(part.endedAt)) < 0.01 })
         #expect(ranges.allSatisfy { abs($0.upperBound.timeIntervalSince(whole.endedAt)) < 0.01 })
-        #expect(part.endedAt <= Date() - 60)
+        #expect(part.endedAt <= rig.now - 60)
         await rig.close()
     }
 
@@ -680,7 +682,11 @@ struct PauseDeletesTheLastMinuteTests {
         await rig.pause()
         #expect(rig.files() == [spoken.file])
 
-        let recent = RecentClips()
+        let steady = ContinuousClock.now
+        let recent = RecentClips(
+            wallClock: { [now = rig.now] in now },
+            steadyClock: { steady }
+        )
         let next = AudioRecorder(
             context: rig.context,
             chunkHandler: rig.afterARestart().pipeline,

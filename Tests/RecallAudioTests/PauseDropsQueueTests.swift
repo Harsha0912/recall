@@ -15,6 +15,7 @@ import Testing
         storedAudio: FakeStoredAudio()
     )
     let mic = FakeAudioInput()
+    let (now, steady) = (Date(), ContinuousClock.now)
     let recorder = AudioRecorder(
         context: context,
         chunkHandler: pipeline,
@@ -22,12 +23,13 @@ import Testing
         options: AudioRecorderOptions(streams: [.mic]),
         timing: .fast,
         workFolder: context.dataDirectory.appendingPathComponent("work"),
-        watchesSleep: false
+        watchesSleep: false,
+        recentClips: RecentClips(wallClock: { now }, steadyClock: { steady })
     )
     let audio = context.database.audioSegments
     try await recorder.start()
 
-    mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
+    mic.push(TestAudio.syllables(seconds: 61), startingAt: now - 62)
     #expect(await eventually { await engine.waitingCount == 1 })
     #expect(
         await eventually {
@@ -45,6 +47,7 @@ import Testing
 
     let kept = try audio.segments(from: .distantPast, to: .distantFuture)
     #expect(kept.count == 1)
+    #expect(kept.allSatisfy { $0.endedAt.timeIntervalSince($0.startedAt) > 20 })
     #expect(try context.database.transcripts.count() == 1)
     let pending = try context.database.transcripts.pendingAudioSegments(
         stream: .mic,
