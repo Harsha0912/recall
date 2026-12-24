@@ -74,11 +74,19 @@ class Tested(unittest.TestCase):
         for change in (
             {"merged_at": None},
             {"merge_commit_sha": OTHER},
-            {"base": {"ref": "other", "repo": {"full_name": REPO}}},
             {"base": {"ref": "main", "repo": {"full_name": "fork/repo"}}},
         ):
             self.pulls = [{**PULL, **change}]
             self.assertIsNone(self.run_id(), change)
+
+    def test_a_stacked_pull_request_counts_only_for_the_files_tested(self):
+        self.pulls = [{**PULL, "base": {"ref": "other", "repo": {"full_name": REPO}}}]
+        self.assertEqual(self.run_id(), 7)
+        self.assertIsNone(self.run_id(tree=OTHER))
+        self.assertIsNone(self.run_id(get=self.history([(RUN, OTHER)])))
+        self.assertIsNone(self.run_id(get=self.history([({**RUN, "conclusion": "failure"}, TREE)])))
+        self.pulls = [{**self.pulls[0], "merge_commit_sha": OTHER}]
+        self.assertIsNone(self.run_id())
 
     def test_the_run_must_be_a_passing_check_of_that_head(self):
         for change in (
