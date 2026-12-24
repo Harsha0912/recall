@@ -31,7 +31,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 170
     env:
-      APP: COMMIT_ON_MAIN
+      APP: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
       RECALL_CLOUD_JOB: "1"
       WORK: /private/tmp/recallcrash
       CRASH_SEED: ${{ matrix.seed }}
