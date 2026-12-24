@@ -10,7 +10,7 @@ import os
 
 private struct NoSpace: Error {}
 
-private func productsFolder() throws -> URL {
+func productsFolder() throws -> URL {
     var info = Dl_info()
     try #require(dladdr(#dsohandle, &info) != 0)
     var bundle = URL(fileURLWithPath: String(cString: try #require(info.dli_fname)))
