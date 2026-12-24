@@ -344,7 +344,7 @@ func onlyAWorkerWithTheSameModelIsUsed(model: String, isUsed: Bool) async throws
     if isUsed {
         #expect(try await engine.embed(["text"], as: .query) == [[0.6, 0.8]])
     } else {
-        await #expect(throws: EmbeddingWorkerError.failed("the worker runs another model")) {
+        await #expect(throws: EmbeddingWorkerError.failed("the worker did not confirm the model")) {
             try await engine.embed(["text"], as: .query)
         }
         #expect(await engine.workerProcessIdentifier == nil)

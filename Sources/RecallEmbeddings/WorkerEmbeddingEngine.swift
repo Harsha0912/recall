@@ -86,7 +86,7 @@ public actor WorkerEmbeddingEngine: EmbeddingEngine {
         }
         guard reply.model == modelID else {
             drop(fresh)
-            throw EmbeddingWorkerError.failed("the worker runs another model")
+            throw EmbeddingWorkerError.failed("the worker did not confirm the model")
         }
         return fresh
     }

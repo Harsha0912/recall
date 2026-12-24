@@ -23,10 +23,9 @@ Each open AI chat has its own `recall mcp`. It kept the history open until the c
 
 The first question after five quiet minutes waits for the history to open, and a search by meaning waits for the model to start.
 
-Three rare cases where a chat that kept the history open would still have answered fully:
+Two rare cases where a chat that kept the history open would still have answered fully:
 
 - The disk is full and Recall isn't running. Opening needs a little space, so the helper says it couldn't open the history and tries again at the next question.
-- The history is on an external drive that was taken off and connected again, and macOS gives it another number. The helper says the history was moved, until the chat is started again.
 - The question comes at the moment an update replaces the program. Search then uses keywords until the next quiet time.
 
 ## Older helpers

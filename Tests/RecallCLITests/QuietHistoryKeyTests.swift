@@ -120,6 +120,7 @@ func aQuestionBehindAnUpgradeGivesUpAndIsTriedAgain() async throws {
     defer { helper.remove() }
     try await helper.waitUntilClosed()
     let lock = try #require(try ProcessLock.schema.take(in: helper.folder))
+    DispatchQueue.global().asyncAfter(deadline: .now() + 60) { lock.release() }
     #expect(try await helper.ask().contains("Ask again in a minute"))
     lock.release()
     #expect(try await helper.ask().contains("Garden"))
