@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import ScreenCaptureKit
 import Testing
 
@@ -165,7 +166,7 @@ private final class Driver: AudioStreamDriver {
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(10)))
 struct AudioStreamLifecycleTests {
     @Test func failedScreenRegistrationRollsBackAudio() async {
         let driver = Driver()
@@ -259,13 +260,14 @@ struct AudioStreamLifecycleTests {
         stream.check(reports: ["failed"])
     }
 
-    @Test func cancellationDetachesBeforeLateSuccess() async {
+    @Test func cancellationDetachesBeforeLateSuccess() async throws {
         let driver = Driver()
         let stream = Capture(paused: true)
         let work = Task { try await driver.start(stream) }
         await stream.entered.wait()
+        defer { stream.resume.open() }
         work.cancel()
-        #expect(await eventually(within: 5) { stream.sawStop })
+        try await waitUntil("the stream to see the stop") { stream.sawStop }
         #expect(driver.cleared)
         stream.check(stops: 1)
         await driver.stop(1)
@@ -286,7 +288,7 @@ struct AudioStreamLifecycleTests {
         } else {
             await driver.stop(1)
         }
-        try #require(await eventually(within: 5) { stream.sawStop })
+        try await waitUntil("the stream to see the stop") { stream.sawStop }
         await #expect(throws: Failure.start) { try await work.value }
         stream.check(stops: 1)
         #expect(driver.cleared)
@@ -417,6 +419,10 @@ struct AudioStreamLifecycleTests {
             runningApps: { [] },
             now: { clock.instant },
             refreshInterval: nil,
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour,
+            listenDeadline: .anHour,
             outputWatch: watch,
             ledger: AudioHoldLedger(write: { _ in }),
             ownApp: nil

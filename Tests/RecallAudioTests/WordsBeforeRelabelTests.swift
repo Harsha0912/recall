@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -84,7 +85,7 @@ private func savedChunk(_ database: RecallDatabase, after seconds: TimeInterval)
     for chunk in chunks {
         try await pipeline.handle(chunk)
     }
-    #expect(await eventually { await offline.waitingCount == 1 })
+    try await waitUntil("one clip in the speaker check") { await offline.waitingCount == 1 }
 
     let early = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
     #expect(early.map(\.audioSegmentID) == chunks.map(\.audioSegmentID))
@@ -122,7 +123,7 @@ private func savedChunk(_ database: RecallDatabase, after seconds: TimeInterval)
         let time = firstWords.addingTimeInterval(seconds)
         try await pipeline.handle(AudioChunk(stream: .system, startedAt: time, samples: loudSecond))
     }
-    #expect(await eventually { await offline.waitingCount == 1 })
+    try await waitUntil("one clip in the speaker check") { await offline.waitingCount == 1 }
 
     #expect(try database.transcripts.count() == 2)
     #expect(await engine.calls == 2)

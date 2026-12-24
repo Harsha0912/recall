@@ -80,6 +80,9 @@ import Testing
         runningApps: { [] },
         now: { clock.instant },
         refreshInterval: nil,
+        deadline: .anHour,
+        sourceDeadline: .anHour,
+        filterDeadline: .anHour,
         ledger: ledger,
         logSurvey: { _ in }
     )

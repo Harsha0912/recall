@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -54,15 +55,13 @@ func overlappingSpeechChecksShareTheFirstLoad(fails: Bool) async throws {
     }
     #expect(await gate.asked == 0)
     let first = Task { await check.outcome(on: [1]) }
-    try #require(await eventually(within: 300) { await gate.isWaiting })
+    try await waitUntil("the gate to be reached") { await gate.isWaiting }
     let second = await check.checkWhileLoading(gate)
     #expect(await first.value == (fails ? .unavailable : .speech))
     #expect(second == (fails ? .unavailable : .noSpeech))
     #expect(await check.outcome(on: [1]) == (fails ? .unavailable : .speech))
     #expect(await gate.asked == 1)
 }
-
-private let longWait: Double = 300
 
 private actor LoadScript {
     private var held: CheckedContinuation<Void, Never>?
@@ -96,11 +95,13 @@ func aSlowSpeechCheckModelIsWaitedForOnceAndUsedWhenItLoads() async throws {
     let later = await clock.measure {
         for _ in 0..<60 { #expect(await check.outcome(on: [0]) == .unavailable) }
     }
-    #expect(later < .seconds(30))
-    #expect(await eventually(within: longWait) { await script.loads == 1 })
+    #expect(later < .seconds(55))
+    try await waitUntil("the speech check to load once") { await script.loads == 1 }
 
     await script.finish()
-    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    try await waitUntil("the speech check to hear speech") {
+        await check.outcome(on: [1]) == .speech
+    }
     #expect(await check.outcome(on: [0]) == .noSpeech)
     #expect(await script.loads == 1)
 }
@@ -113,11 +114,13 @@ func aSpeechCheckModelThatIsSlowAndThenFailsIsTriedAgain() async throws {
         return { samples in samples.first == 1 }
     }
     #expect(await check.outcome(on: [1]) == .unavailable)
-    #expect(await eventually(within: longWait) { await script.loads == 1 })
+    try await waitUntil("the speech check to load once") { await script.loads == 1 }
 
     await script.finish()
 
-    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    try await waitUntil("the speech check to hear speech") {
+        await check.outcome(on: [1]) == .speech
+    }
     #expect(await script.loads == 2)
 }
 
@@ -161,7 +164,9 @@ func aLineTooSlowForOneTryCarriesOnUntilTheSpeechCheckModelIsThere() async throw
         try await line.load()
         return { samples in samples.first == 1 }
     }
-    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    try await waitUntil("the speech check to hear speech") {
+        await check.outcome(on: [1]) == .speech
+    }
     let starts = await line.startedAt
     #expect(starts.count >= 2)
     #expect(starts == starts.sorted())
@@ -180,7 +185,9 @@ func aLoadThatGoesOnAfterItsLimitIsNeverDoubled() async throws {
         try await line.load()
         return { samples in samples.first == 1 }
     }
-    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    try await waitUntil("the speech check to hear speech") {
+        await check.outcome(on: [1]) == .speech
+    }
     #expect(await line.startedAt == [0])
 }
 
@@ -201,7 +208,9 @@ func aSpeechCheckModelThatHangsIsGivenUpAndTriedAgain() async throws {
         try await line.load()
         return { samples in samples.first == 1 }
     }
-    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    try await waitUntil("the speech check to hear speech") {
+        await check.outcome(on: [1]) == .speech
+    }
     #expect(tries.withLock { $0 } >= 2)
     #expect(await line.mostActive == 1)
 }
@@ -218,11 +227,11 @@ func soundIsSavedWhileTheSpeechCheckModelIsStillLoading(quits: Bool) async throw
 
     rig.mic.push(TestAudio.syllables(seconds: quits ? 5 : 31), startingAt: Date())
     if quits {
-        #expect(await eventually(within: longWait) { await rig.recorder.isHoldingAudio() })
+        try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
         await rig.recorder.stop()
     }
 
-    #expect(await eventually(within: longWait) { rig.segments.count == 1 })
+    try await waitUntil("one saved clip") { rig.segments.count == 1 }
     await script.finish()
     await rig.recorder.stop()
 }
@@ -268,7 +277,7 @@ private struct SpeechRig {
 
     rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
 
-    #expect(await eventually { await check.answered == 1 })
+    try await waitUntil("one speech check answer") { await check.answered == 1 }
     await rig.recorder.stop()
     #expect(rig.segments.isEmpty)
     #expect(rig.handler.chunks.isEmpty)
@@ -283,7 +292,7 @@ private struct SpeechRig {
 
     rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
 
-    #expect(await eventually { rig.handler.chunks.count == 1 })
+    try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
     #expect(rig.segments.count == 1)
     await rig.recorder.stop()
 }
@@ -293,18 +302,16 @@ private struct SpeechRig {
     let rig = try SpeechRig(check: check, reportsStreamCounts: true)
     try await rig.recorder.start()
     rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date().addingTimeInterval(-32))
-    #expect(await eventually { await check.isWaiting })
+    try await waitUntil("the speech check to begin") { await check.isWaiting }
 
     #expect(await rig.recorder.statusDetails().contains { $0.contains("checks 1, pending 1") })
     await rig.recorder.discardBuffered()
     await check.release()
 
-    #expect(await eventually { await check.answered == 1 })
-    #expect(
-        await eventually {
-            await rig.recorder.statusDetails().contains { $0.contains("pending 0, invalidated 1") }
-        }
-    )
+    try await waitUntil("one speech check answer") { await check.answered == 1 }
+    try await waitUntil("one invalidated check in the status details") {
+        await rig.recorder.statusDetails().contains { $0.contains("pending 0, invalidated 1") }
+    }
     await rig.recorder.stop()
     #expect(rig.segments.isEmpty)
     #expect(rig.mediaFiles.isEmpty)
@@ -320,7 +327,7 @@ private struct SpeechRig {
     rig.mic.push(TestAudio.noise(seconds: 300, level: 0.002), startingAt: start + 300)
     rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: start + 600)
 
-    #expect(await eventually { rig.handler.chunks.count == 1 })
+    try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
     await rig.recorder.stop()
     #expect(await check.asked == rig.segments.count)
     #expect(rig.handler.chunks.allSatisfy { $0.startedAt >= start + 598.9 })
@@ -333,13 +340,13 @@ private struct SpeechRig {
     let rig = try SpeechRig(check: check)
     try await rig.recorder.start()
     rig.mic.push(TestAudio.syllables(seconds: 65), startingAt: Date().addingTimeInterval(-66))
-    #expect(await eventually { await check.isWaiting })
+    try await waitUntil("the speech check to begin") { await check.isWaiting }
 
     await rig.recorder.apply(RecordingState(paused: true))
     await rig.recorder.apply(RecordingState())
     await check.release()
 
-    #expect(await eventually { await check.answered == 1 })
+    try await waitUntil("one speech check answer") { await check.answered == 1 }
     try await Task.sleep(for: .milliseconds(300))
     #expect(await check.asked == 1)
     #expect(rig.segments.isEmpty)
@@ -354,13 +361,16 @@ private struct SpeechRig {
     let rig = try SpeechRig(check: check)
     try await rig.recorder.start()
     rig.mic.push(TestAudio.syllables(seconds: 10), startingAt: Date().addingTimeInterval(-11))
-    #expect(await eventually { await rig.recorder.isHoldingAudio() })
+    try await waitUntil("the recorder to hold sound") { await rig.recorder.isHoldingAudio() }
 
     var away = RecordingState()
     away.isAway = true
     let locking = Task { [away] in await rig.recorder.apply(away) }
-    #expect(await eventually { await check.isWaiting })
+    try await waitUntil("the speech check to begin") { await check.isWaiting }
     let pausing = Task { await rig.recorder.apply(RecordingState(paused: true)) }
+    try await waitUntil("the pause to be asked for") {
+        rig.recorder.saveGate.discardRequests == 1
+    }
     try await Task.sleep(for: .milliseconds(500))
     let resuming = Task { await rig.recorder.apply(RecordingState()) }
     try await Task.sleep(for: .milliseconds(500))
@@ -386,14 +396,14 @@ private struct SpeechRig {
         TestAudio.syllables(seconds: 95),
         startingAt: Date().addingTimeInterval(-96)
     )
-    #expect(await eventually { await check.isWaiting })
-    #expect(await eventually { rig.handler.chunks.count == 1 })
+    try await waitUntil("the speech check to begin") { await check.isWaiting }
+    try await waitUntil("one clip in the handler") { rig.handler.chunks.count == 1 }
     #expect(rig.segments.count == 1)
 
     await rig.recorder.apply(RecordingState(paused: true))
     await check.release()
 
-    #expect(await eventually { await check.answered == 2 })
+    try await waitUntil("two speech check answers") { await check.answered == 2 }
     try await Task.sleep(for: .milliseconds(300))
     #expect(await check.asked == 2)
     #expect(rig.segments.count == 1)

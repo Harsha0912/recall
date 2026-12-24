@@ -38,6 +38,8 @@ private let prefix = "system audio survey totals: "
         runningApps: { [] },
         refreshInterval: nil,
         deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+        sourceDeadline: .anHour,
+        filterDeadline: .anHour,
         logSurvey: { _ in }
     )
     try await input.start(onSamples: { _ in }, onStop: { _ in })
@@ -71,6 +73,8 @@ private let prefix = "system audio survey totals: "
         now: { clock.instant },
         refreshInterval: nil,
         deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+        sourceDeadline: .anHour,
+        filterDeadline: .anHour,
         ledger: AudioHoldLedger(now: { clock.instant }, write: { _ in }),
         reportsSurveyCounts: true,
         logSurvey: { _ in }

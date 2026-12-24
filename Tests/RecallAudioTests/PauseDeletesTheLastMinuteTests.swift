@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -136,7 +137,7 @@ private struct Rig {
 
     func start() async throws {
         try await recorder.start()
-        try #require(await eventually(within: 300) { !recent.missesClipsFromBefore })
+        try await waitUntil("the clips from before to be known") { !recent.missesClipsFromBefore }
     }
 
     func lostSound() -> OSAllocatedUnfairLock<[ClosedRange<Date>]> {
@@ -206,7 +207,11 @@ final class HeldDatabase: Sendable {
         }
     }
 
-    func isHeld() async -> Bool { await eventually(within: 300) { self.held.withLock { $0 } } }
+    deinit { letGo.signal() }
+
+    func waitUntilHeld() async throws {
+        try await waitUntil("the database to be held") { held.withLock { $0 } }
+    }
 
     func waitUntilHeld(atMost seconds: Double) {
         let end = Date() + seconds
@@ -227,7 +232,7 @@ struct PauseDeletesTheLastMinuteTests {
         for second in [-300.0, -100, -40, -10] { try rig.say(at: second, for: 5, stream: stream) }
         await rig.pipeline.catchUp()
         if state == .downloading {
-            #expect(await eventually { await rig.model.isHoldingAClip })
+            try await waitUntil("the model to hold a clip") { await rig.model.isHoldingAClip }
         } else {
             await rig.pipeline.waitUntilIdle()
         }
@@ -246,7 +251,7 @@ struct PauseDeletesTheLastMinuteTests {
         try await rig.start()
         try rig.say(at: -20, for: 5)
         await rig.pipeline.catchUp()
-        #expect(await eventually { await rig.model.isHoldingAClip })
+        try await waitUntil("the model to hold a clip") { await rig.model.isHoldingAClip }
         await rig.pause()
         #expect(try rig.clips().isEmpty)
         #expect(rig.files().isEmpty)
@@ -298,7 +303,7 @@ struct PauseDeletesTheLastMinuteTests {
         let rig = try Rig(state)
         try await rig.start()
         rig.mic.push(TestAudio.syllables(seconds: 155), startingAt: rig.now - 400)
-        #expect(await eventually { (try? rig.clips().count) ?? 0 >= 4 })
+        try await waitUntil("four saved clips") { (try? rig.clips().count) ?? 0 >= 4 }
         try rig.say(at: -10, for: 5)
         await rig.pause()
         let kept = try rig.clips()
@@ -331,13 +336,16 @@ struct PauseDeletesTheLastMinuteTests {
 
     @Test func theLastMinuteIsGoneBeforeAPauseWaitsForTheDatabase() async throws {
         let rig = try Rig(.missing)
-        rig.context.database.database.setBusyTimeout(milliseconds: 30_000)
+        rig.context.database.database.setBusyTimeout(milliseconds: 3_600_000)
         try await rig.start()
         let whole = try rig.say(at: -90, for: 60)
         let recent = try rig.say(at: -10, for: 5)
         try rig.writer.database.execute("BEGIN IMMEDIATE")
+        defer { try? rig.writer.database.execute("COMMIT") }
         let pausing = Task { await rig.pause() }
-        #expect(await eventually { rig.files().isDisjoint(with: [whole.file, recent.file]) })
+        try await waitUntil("both files to go") {
+            rig.files().isDisjoint(with: [whole.file, recent.file])
+        }
         #expect(try rig.clips().count == 2)
         try rig.writer.database.execute("COMMIT")
         await pausing.value
@@ -359,7 +367,7 @@ struct PauseDeletesTheLastMinuteTests {
             TestAudio.syllables(seconds: 10) + TestAudio.noise(seconds: 4, level: 0.0005),
             startingAt: rig.now - 15
         )
-        #expect(await eventually { (try? rig.clips().count) == 2 })
+        try await waitUntil("two saved clips") { (try? rig.clips().count) == 2 }
         rig.clockJump.withLock { $0 = jump }
         await rig.pause()
         #expect(try rig.clips().map(\.file) == [old.file])
@@ -374,7 +382,7 @@ struct PauseDeletesTheLastMinuteTests {
         for minute in 2...21 { try rig.say(at: Double(minute) * -60, for: 2, stream: stream) }
         try rig.say(at: -10, for: 5, stream: stream)
         await rig.pipeline.catchUp()
-        #expect(await eventually { await rig.model.tries >= 3 })
+        try await waitUntil("the model's third try") { await rig.model.tries >= 3 }
         await rig.pause()
         let older: [Double] = (2...21).map { Double($0) * -60 }.sorted()
         #expect(try rig.starts() == older)
@@ -382,7 +390,7 @@ struct PauseDeletesTheLastMinuteTests {
         #expect(try rig.texts().isEmpty)
         await rig.model.load()
         await rig.recorder.apply(RecordingState())
-        #expect(await eventually { (try? rig.texts().count) == 20 })
+        try await waitUntil("twenty transcripts") { (try? rig.texts().count) == 20 }
         #expect(try rig.texts() == Array(repeating: "2 seconds", count: 20))
         await rig.close()
     }
@@ -418,12 +426,14 @@ struct PauseDeletesTheLastMinuteTests {
                 audioSegment: recent
             )
         )
-        #expect(await eventually { await rig.model.isHoldingAClip })
+        try await waitUntil("the model to hold a clip") { await rig.model.isHoldingAClip }
         await rig.pause()
         await rig.model.load()
         await rig.pipeline.waitUntilIdle()
         await rig.recorder.apply(RecordingState())
-        #expect(await eventually { (try? rig.texts()) == ["5 seconds"] })
+        try await waitUntil("the words of the clip that stays") {
+            (try? rig.texts()) == ["5 seconds"]
+        }
         #expect(try rig.starts() == [-200])
         await rig.close()
     }
@@ -434,9 +444,9 @@ struct PauseDeletesTheLastMinuteTests {
         let old = try rig.say(at: -200, for: 5)
         try rig.say(at: -20, for: 5)
         await rig.pipeline.catchUp()
-        #expect(await eventually { await rig.model.tries >= 3 })
+        try await waitUntil("the model's third try") { await rig.model.tries >= 3 }
         await rig.model.change(to: .downloading)
-        #expect(await eventually { await rig.model.isHoldingAClip })
+        try await waitUntil("the model to hold a clip") { await rig.model.isHoldingAClip }
         await rig.pause()
         #expect(rig.files() == [old.file])
         await rig.model.load()
@@ -452,7 +462,7 @@ struct PauseDeletesTheLastMinuteTests {
         let first = try rig.say(at: -20, for: 5)
         try rig.say(at: -10, for: 3)
         await rig.pipeline.catchUp()
-        #expect(await eventually { await rig.model.isHoldingAClip })
+        try await waitUntil("the model to hold a clip") { await rig.model.isHoldingAClip }
         await rig.pause()
         #expect(rig.files() == [first.file])
         await rig.model.load()
@@ -527,11 +537,11 @@ struct PauseDeletesTheLastMinuteTests {
                 audioSegment: recent
             )
         )
-        #expect(await eventually(within: 300) { await rig.model.tries >= 1 })
+        try await waitUntil("the model's first try") { await rig.model.tries >= 1 }
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         let pausing = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { rig.files() == [old.file] })
+        try await waitUntil("only the old file to be left") { rig.files() == [old.file] }
         #expect(try rig.clips().count == 2)
 
         let restarted = rig.afterARestart()
@@ -556,9 +566,9 @@ struct PauseDeletesTheLastMinuteTests {
         let whole = try rig.hear(at: -90, for: 60)
         let lost = rig.lostSound()
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         let pausing = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { !rig.files().contains(whole.file) })
+        try await waitUntil("the whole clip's file to go") { !rig.files().contains(whole.file) }
         let more = (1..<pauses).map { _ in Task { await rig.pause() } }
         database.release()
         await pausing.value
@@ -583,11 +593,11 @@ struct PauseDeletesTheLastMinuteTests {
         let first = try rig.hear(at: -20, for: 5)
         let next = try rig.hear(at: -10, for: 3)
         await rig.pipeline.catchUp()
-        #expect(await eventually(within: 300) { await rig.model.isHoldingAClip })
+        try await waitUntil("the model to hold a clip") { await rig.model.isHoldingAClip }
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         let pausing = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { !rig.files().contains(next.file) })
+        try await waitUntil("the next clip's file to go") { !rig.files().contains(next.file) }
         #expect(rig.files() == [first.file])
         await rig.model.load()
         database.release()
@@ -605,15 +615,15 @@ struct PauseDeletesTheLastMinuteTests {
         let old = try rig.hear(at: -200, for: 5)
         try rig.hear(at: -10, for: 3)
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         let first = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { rig.files() == [old.file] })
+        try await waitUntil("only the old file to be left") { rig.files() == [old.file] }
         let resuming = Task { await rig.resume() }
-        #expect(await eventually(within: 300) { rig.mic.startCount == 2 })
+        try await waitUntil("the microphone's second start") { rig.mic.startCount == 2 }
         try rig.hear(at: -3, for: 2)
         #expect(rig.files().count == 2)
         let second = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { rig.files() == [old.file] })
+        try await waitUntil("only the old file to be left") { rig.files() == [old.file] }
         database.release()
         await first.value
         await resuming.value
@@ -628,15 +638,13 @@ struct PauseDeletesTheLastMinuteTests {
         let old = try rig.say(at: -200, for: 5)
         let recent = try rig.say(at: -10, for: 3)
         try await rig.start()
-        #expect(
-            await eventually(within: 300) {
-                rig.recent.pausedSpeech().saved.map(\.file) == [recent.file]
-            }
-        )
+        try await waitUntil("the recent clip to be known as saved") {
+            rig.recent.pausedSpeech().saved.map(\.file) == [recent.file]
+        }
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         let pausing = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { rig.files() == [old.file] })
+        try await waitUntil("only the old file to be left") { rig.files() == [old.file] }
         database.release()
         await pausing.value
         #expect(try rig.clips().map(\.file) == [old.file])
@@ -651,12 +659,12 @@ struct PauseDeletesTheLastMinuteTests {
         let old = try rig.say(at: -200, for: 5, stream: stream)
         try rig.say(at: -10, for: 3, stream: stream)
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         try await rig.recorder.start()
         let fresh = try rig.hear(at: -4, for: 2, stream: stream)
         #expect(rig.files().contains(fresh.file))
         let pausing = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { rig.files() == [old.file] })
+        try await waitUntil("only the old file to be left") { rig.files() == [old.file] }
         #expect(try rig.clips().count == 3)
 
         let restarted = rig.afterARestart()
@@ -692,10 +700,10 @@ struct PauseDeletesTheLastMinuteTests {
             recentClips: recent
         )
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         await next.apply(RecordingState(paused: true))
         let starting = Task { try await next.start() }
-        #expect(await eventually(within: 300) { recent.missesClipsFromBefore })
+        try await waitUntil("clips from before to be missing") { recent.missesClipsFromBefore }
         try await Task.sleep(for: .milliseconds(200))
         #expect(rig.files() == [spoken.file])
         database.release()
@@ -733,9 +741,9 @@ struct PauseDeletesTheLastMinuteTests {
         await rig.pipeline.waitUntilIdle()
         #expect(await rig.pipeline.counts().failed >= 1)
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         let pausing = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { rig.files() == [old.file] })
+        try await waitUntil("only the old file to be left") { rig.files() == [old.file] }
         database.release()
         await pausing.value
         #expect(try rig.clips().map(\.file) == [old.file])
@@ -759,7 +767,7 @@ struct PauseDeletesTheLastMinuteTests {
             samples: TestAudio.tone(seconds: 5, level: 0.3)
         )
         let database = HeldDatabase(rig.context.database)
-        try #require(await database.isHeld())
+        try await database.waitUntilHeld()
         let wasRefused = OSAllocatedUnfairLock<Bool?>(initialState: nil)
         Thread.detachNewThread {
             let permission = AudioSavePermission(automatic: false) {
@@ -768,17 +776,17 @@ struct PauseDeletesTheLastMinuteTests {
             let saved = try? saver.save(chunk, permission: permission)
             wasRefused.withLock { $0 = saved == nil }
         }
-        #expect(
-            await eventually(within: 300) { rig.recent.pausedSpeech().beingSaved.count == 1 }
-        )
+        try await waitUntil("one clip being saved") {
+            rig.recent.pausedSpeech().beingSaved.count == 1
+        }
         #expect(rig.files().count == 1)
         rig.clockJump.withLock { $0 = clockJump }
         isPaused.withLock { $0 = true }
         let pausing = Task { await rig.pause() }
-        #expect(await eventually(within: 300) { rig.files().isEmpty })
+        try await waitUntil("every file to go") { rig.files().isEmpty }
         database.release()
         await pausing.value
-        #expect(await eventually(within: 300) { wasRefused.withLock { $0 } == true })
+        try await waitUntil("the save to be refused") { wasRefused.withLock { $0 } == true }
         #expect(try rig.clips().isEmpty)
         #expect(rig.files().isEmpty)
         await rig.close()

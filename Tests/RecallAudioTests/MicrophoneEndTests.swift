@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallAudio
@@ -102,11 +103,11 @@ struct MicrophoneEndTests {
             startingAt: start
         )
         if fails {
-            #expect(
-                await eventually { await recorder.statusLine().contains("last save failed") }
-            )
+            try await waitUntil("the failed save in the status line") {
+                await recorder.statusLine().contains("last save failed")
+            }
         } else {
-            #expect(await eventually { (try? Self.clips(in: writer).count) == 2 })
+            try await waitUntil("two saved clips") { (try? Self.clips(in: writer).count) == 2 }
         }
         var second = 0.0
         let settled = await recorder.writesMicrophone(
@@ -176,16 +177,14 @@ struct MicrophoneEndTests {
                 guard ticks == 1 else { return }
                 try writer.database.execute("BEGIN IMMEDIATE")
                 mic.push(speech, startingAt: start)
-                let failed = await eventually {
+                await waitUntilOrRecord("the failed save in the status line") {
                     await recorder.statusLine().contains("last save failed")
                 }
                 try writer.database.execute("COMMIT")
-                try #require(failed)
                 mic.push(speech, startingAt: start.addingTimeInterval(10))
-                let saved = await eventually {
+                await waitUntilOrRecord("a save that works") {
                     await !recorder.statusLine().contains("last save failed")
                 }
-                try #require(saved)
             }
         )
         #expect(!settled)
@@ -234,7 +233,7 @@ struct MicrophoneEndTests {
             TestAudio.syllables(seconds: 29) + TestAudio.silence(seconds: 5),
             startingAt: start
         )
-        try #require(await eventually { await check.isWaiting })
+        try await waitUntil("the speech check to begin") { await check.isWaiting }
         #expect(await recorder.holdsMicrophoneClip(startedBy: end))
         #expect(await !recorder.holdsMicrophoneClip(startedBy: start - 1))
         if discards {
@@ -257,11 +256,9 @@ struct MicrophoneEndTests {
                 #expect(try Self.clips(in: context.database).isEmpty)
                 releasedAt = second
                 await check.release()
-                try #require(
-                    await eventually {
-                        (try? Self.clips(in: context.database).isEmpty) == false
-                    }
-                )
+                await waitUntilOrRecord("a saved clip") {
+                    (try? Self.clips(in: context.database).isEmpty) == false
+                }
                 for clip in try Self.clips(in: context.database) {
                     try context.database.transcripts.insert(
                         TranscriptRecord(

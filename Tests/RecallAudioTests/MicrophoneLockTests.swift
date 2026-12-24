@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallAudio
@@ -24,7 +25,8 @@ import Testing
                 _ = input.savingNothing()
                 done.signal()
             }.start()
-            continuation.resume(returning: done.wait(timeout: .now() + 20) == .success)
+            let limit = DispatchTime.now() + .seconds(longestWait)
+            continuation.resume(returning: done.wait(timeout: limit) == .success)
         }
     }
     #expect(answered)

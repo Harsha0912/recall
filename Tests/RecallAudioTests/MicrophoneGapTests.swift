@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -143,6 +144,9 @@ private func expect(_ gap: ClosedRange<Date>?, from: Date, to: Date) {
             runningApps: { source.listed },
             now: { clock.instant },
             refreshInterval: nil,
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour,
             ledger: AudioHoldLedger(write: { _ in })
         )
         let handler = CollectingHandler()
@@ -158,11 +162,13 @@ private func expect(_ gap: ClosedRange<Date>?, from: Date, to: Date) {
         )
         await recorder.apply(RecordingState(callMode: true))
         let start = Task { try await recorder.start() }
-        #expect(await eventually { mic.isLookingForDevice && source.isRunning })
+        try await waitUntil("the device lookup and the capture") {
+            mic.isLookingForDevice && source.isRunning
+        }
         source.push(TestAudio.syllables(seconds: 3), startingAt: clock.now)
         clock.set(clock.now + 3)
         await system.refreshFilter()
-        #expect(await eventually { await recorder.isHoldingAudio() })
+        try await waitUntil("the recorder to hold sound") { await recorder.isHoldingAudio() }
 
         let isDone = OSAllocatedUnfairLock(initialState: false)
         let stopping = Task {
@@ -173,7 +179,7 @@ private func expect(_ gap: ClosedRange<Date>?, from: Date, to: Date) {
             }
             isDone.withLock { $0 = true }
         }
-        #expect(await eventually { isDone.withLock { $0 } })
+        try await waitUntil("the work to end") { isDone.withLock { $0 } }
         #expect(mic.isLookingForDevice)
         #expect(await !recorder.isHoldingAudio())
         mic.finishDeviceLookup()

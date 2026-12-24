@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallAudio
@@ -39,7 +40,8 @@ private struct Signal: Sendable {
             pair.continuation.yield(false)
             pair.continuation.finish()
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(5), execute: timeout)
+        DispatchQueue.global()
+            .asyncAfter(deadline: .now() + .seconds(longestWait), execute: timeout)
         defer { timeout.cancel() }
         for await signaled in pair.stream {
             if !signaled { Issue.record("Timed out waiting for a synthetic filter event") }
@@ -196,6 +198,9 @@ private struct FilterRace {
             now: { clock.instant },
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await Signal().wait() }),
+            sourceDeadline: .anHour,
+            filterDeadline: .anHour,
+            waitForBlockedUpdate: { try? await Task.sleep(for: .seconds(3_600)) },
             outputWatch: watch,
             ledger: AudioHoldLedger(now: { clock.instant }, write: { _ in }),
             logSurvey: { [cleanSurvey] line in
@@ -228,7 +233,7 @@ private struct FilterRace {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct SystemAudioFilterRaceTests {
+@Suite(.timeLimit(.minutes(10))) struct SystemAudioFilterRaceTests {
     @Test(arguments: [false, true])
     func recoveryReleasesOnlyPacketsCoveredByTheSurvey(playbackReturns: Bool) async throws {
         let rig = FilterRace(playing: true)
@@ -448,11 +453,9 @@ private struct FilterRace {
         )
         defer { publish.send() }
         let replacement = Task { try await rig.start() }
-        try #require(
-            await eventually(within: 2) {
-                rig.input.lock.withLock { rig.input.surveyWaiter != nil }
-            }
-        )
+        try await waitUntil("a caller to wait for the privacy check") {
+            rig.input.lock.withLock { rig.input.surveyWaiter != nil }
+        }
         #expect(await rig.source.current == nil)
         rig.survey.onNextAnswer { Issue.record("A stale list reached the new privacy check") }
         resume.send()

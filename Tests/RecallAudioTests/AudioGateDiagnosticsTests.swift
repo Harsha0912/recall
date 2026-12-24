@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -83,11 +84,9 @@ private func frames(_ count: Int, level: Float = 0) -> [Float] {
     )
     try await recorder.start()
     mic.pushInOnePiece(frames(10) + frames(8, level: 0.2) + frames(100), startingAt: Date())
-    #expect(
-        await eventually {
-            await recorder.statusDetails().contains { $0.hasSuffix("save failures 1") }
-        }
-    )
+    try await waitUntil("one failed save in the status details") {
+        await recorder.statusDetails().contains { $0.hasSuffix("save failures 1") }
+    }
     let details = await recorder.statusDetails()
     await recorder.stop()
     #expect(details.contains { $0.contains("skipped for no speech 0, saved clips 0") })
@@ -139,7 +138,9 @@ func audioGatesReportWhyClipsWereSavedWithoutChangingSavePolicy(
     try await recorder.start()
     mic.pushInOnePiece(frames(10) + frames(8, level: 0.2) + frames(100), startingAt: Date())
 
-    #expect(await eventually { await recorder.statusLine().contains(expectedStatus) })
+    try await waitUntil("the expected status line") {
+        await recorder.statusLine().contains(expectedStatus)
+    }
     let details = await recorder.statusDetails()
     await recorder.stop()
 

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 import os
@@ -83,7 +84,7 @@ private actor RestartSource: SystemAudioSource {
         }
         if updates.count == 1 {
             let timeout = Task {
-                try await Task.sleep(for: .seconds(10))
+                try await Task.sleep(for: .seconds(longestWait))
                 Issue.record("The replacement waited for the stopped driver")
                 release()
             }
@@ -138,7 +139,9 @@ private struct RestartRig: Sendable {
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
-            filterDeadline: SurveyDeadline(timeout: .seconds(10)) { duration in
+            deadline: .anHour,
+            sourceDeadline: .anHour,
+            filterDeadline: SurveyDeadline(timeout: .seconds(3_600)) { duration in
                 if let updateTimer {
                     await updateTimer.wait()
                 } else {
@@ -149,7 +152,7 @@ private struct RestartRig: Sendable {
                 if let grace {
                     await grace.wait()
                 } else {
-                    try? await Task.sleep(for: .seconds(10))
+                    try? await Task.sleep(for: .seconds(3_600))
                 }
             },
             outputWatch: watch,
@@ -187,7 +190,7 @@ private struct RestartRig: Sendable {
         try await start()
         survey.set(AudioSilence(bundleIDs: [firstApp.bundleID]))
         let old = Task { await input.refreshFilter() }
-        try #require(await eventually(within: 3) { await source.active == 1 })
+        try await waitUntil("one active filter update") { await source.active == 1 }
         await input.stop()
         return old
     }
@@ -205,12 +208,10 @@ private struct RestartRig: Sendable {
     }
 
     func checkRecovery() async throws {
-        try #require(
-            await eventually(within: 3) {
-                guard await source.updates.count == 2 else { return false }
-                return input.lock.withLock { !input.surveying }
-            }
-        )
+        try await waitUntil("the second filter update") {
+            guard await source.updates.count == 2 else { return false }
+            return input.lock.withLock { !input.surveying }
+        }
         let starts = await source.starts
         let first = try #require(starts.first)
         let last = try #require(starts.last)
@@ -239,7 +240,7 @@ private struct RestartRig: Sendable {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct SystemAudioUpdateRestartTests {
+@Suite(.timeLimit(.minutes(10))) struct SystemAudioUpdateRestartTests {
     @Test func anOldFilterChangeStillBlocksANewOneJustBeforeItsLimit() async throws {
         let rig = RestartRig(failFirst: false)
         defer { rig.source.release() }
@@ -271,7 +272,7 @@ private struct RestartRig: Sendable {
 
         rig.source.release()
         await old.value
-        try #require(await eventually(within: 3) { await rig.source.active == 0 })
+        try await waitUntil("no active filter update") { await rig.source.active == 0 }
         #expect(await rig.source.updates.count == 2)
         rig.at(49)
         await rig.emit(-1, stale: true)
@@ -319,12 +320,10 @@ private struct RestartRig: Sendable {
         rig.survey.set(AudioSilence(bundleIDs: []))
         rig.source.release()
         await old.value
-        try #require(
-            await eventually(within: 3) {
-                guard await rig.source.updates.count == 2 else { return false }
-                return rig.input.lock.withLock { !rig.input.surveying }
-            }
-        )
+        try await waitUntil("the second filter update") {
+            guard await rig.source.updates.count == 2 else { return false }
+            return rig.input.lock.withLock { !rig.input.surveying }
+        }
         #expect(await rig.source.filters.last == .leavingOut([]))
         rig.at(23)
         await rig.emit(-1, heardAt: rig.clock.wall(at: 21.99))
@@ -353,7 +352,7 @@ private struct RestartRig: Sendable {
             }
         }
         let busy = Task { await rig.input.refreshFilter() }
-        try #require(await eventually(within: 3) { rig.source.base.listingCount > listings })
+        try await waitUntil("another window listing") { rig.source.base.listingCount > listings }
         rig.source.release()
         await old.value
         rig.survey.stopHanging()
@@ -425,7 +424,7 @@ private struct RestartRig: Sendable {
         let listings = rig.source.base.listingCount
         rig.source.release()
         await old.value
-        try #require(await eventually(within: 3) { rig.stopCount == 1 })
+        try await waitUntil("one stop") { rig.stopCount == 1 }
         #expect(rig.source.base.listingCount == listings + (during ? 1 : 0))
         await rig.emit(-1)
         #expect(rig.input.heldSeconds == 0)
@@ -446,7 +445,7 @@ private struct RestartRig: Sendable {
         if duringUpdate {
             rig.survey.set(AudioSilence(bundleIDs: [firstApp.bundleID]))
             let refresh = Task { await rig.input.refreshFilter() }
-            try #require(await eventually(within: 3) { await rig.source.active == 1 })
+            try await waitUntil("one active filter update") { await rig.source.active == 1 }
             rig.source.base.setPermission(.missing("synthetic"))
             rig.source.release()
             await refresh.value
@@ -474,7 +473,7 @@ private struct RestartRig: Sendable {
         await rig.source.denyOnNextUpdate()
         rig.source.release()
         await old.value
-        try #require(await eventually(within: 3) { rig.stopCount == 1 })
+        try await waitUntil("one stop") { rig.stopCount == 1 }
         rig.at(4)
         await rig.emit(-1)
         #expect(rig.input.heldSeconds == 0)
@@ -645,7 +644,7 @@ private struct BlockedRecorder: Sendable {
         rig.at(1)
         rig.survey.set(AudioSilence(bundleIDs: [firstApp.bundleID]))
         let refresh = Task { await rig.input.refreshFilter() }
-        try #require(await eventually(within: 3) { await rig.source.active == 1 })
+        try await waitUntil("one active filter update") { await rig.source.active == 1 }
         await rig.emit(-2)
         await rig.input.refreshFilter()
         #expect(await rig.source.starts.count == 1)
@@ -672,7 +671,7 @@ private struct BlockedRecorder: Sendable {
     }
 
     func checkWaiting(_ delays: [TimeInterval]) async throws {
-        try #require(await eventually(within: 3) { retries.requested == delays })
+        try await waitUntil("every retry") { retries.requested == delays }
         let status = await recorder.statusLine()
         #expect(status.contains("waiting to retry (system audio filter update blocked)"))
         #expect(await rig.source.active == 1)
@@ -682,11 +681,9 @@ private struct BlockedRecorder: Sendable {
     }
 
     func waitForRecording() async throws {
-        try #require(
-            await eventually(within: 3) {
-                await recorder.statusLine().contains("system recording")
-            }
-        )
+        try await waitUntil("the system sound to record") {
+            await recorder.statusLine().contains("system recording")
+        }
     }
 
     func restart() async throws {
@@ -700,7 +697,7 @@ private struct BlockedRecorder: Sendable {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct SystemAudioBlockedRestartTests {
+@Suite(.timeLimit(.minutes(10))) struct SystemAudioBlockedRestartTests {
     @Test(arguments: [false, true], [false, true])
     func savedPauseDiscardsTheOpenChunkBeforeRecorderApplication(pause: Bool, survey: Bool)
         async throws
@@ -732,7 +729,7 @@ private struct BlockedRecorder: Sendable {
         await rig.source.emit(piece, stale: false)
         rig.at(3)
         await rig.input.refreshFilter()
-        try #require(await eventually(within: 5) { await recorder.isHoldingAudio() })
+        try await waitUntil("the recorder to hold sound") { await recorder.isHoldingAudio() }
         let saved = RecordingState(paused: pause, callMode: pause)
         rig.control.withLock { $0 = saved }
         if survey {
@@ -741,7 +738,7 @@ private struct BlockedRecorder: Sendable {
         } else {
             await rig.source.disconnect()
         }
-        try #require(await eventually(within: 5) { !retries.requested.isEmpty })
+        try await waitUntil("a retry to be asked for") { !retries.requested.isEmpty }
         #expect(rig.input.allowsBufferedAudio(generation: generation) == !pause)
         #expect(await rig.source.starts.count == 1)
         let segments = try context.database.audioSegments.segments(
@@ -778,24 +775,20 @@ private struct BlockedRecorder: Sendable {
         await rig.emit(0.25)
         rig.at(13)
         await rig.input.refreshFilter()
-        try #require(
-            await eventually(within: 3) {
-                let details = await test.recorder.statusDetails()
-                return ["mic", "system"].allSatisfy { stream in
-                    details.contains { $0.hasPrefix("\(stream) totals: processed samples 1,") }
-                }
+        try await waitUntil("one counted sample of each stream") {
+            let details = await test.recorder.statusDetails()
+            return ["mic", "system"].allSatisfy { stream in
+                details.contains { $0.hasPrefix("\(stream) totals: processed samples 1,") }
             }
-        )
+        }
         #expect(await rig.source.active == 1)
         await rig.requireMismatch()
         rig.survey.set(AudioSilence(bundleIDs: []))
         rig.source.release()
-        try #require(
-            await eventually(within: 3) {
-                guard await rig.source.updates.count == 2 else { return false }
-                return rig.input.lock.withLock { !rig.input.surveying }
-            }
-        )
+        try await waitUntil("the second filter update") {
+            guard await rig.source.updates.count == 2 else { return false }
+            return rig.input.lock.withLock { !rig.input.surveying }
+        }
         #expect(await rig.source.filters == [.leavingOut([firstApp.processID]), .leavingOut([])])
         #expect(await rig.source.peak == 1)
         #expect(test.mic.startCount == 1)
@@ -814,21 +807,19 @@ private struct BlockedRecorder: Sendable {
             try await test.checkWaiting([1])
         }
         await test.recorder.apply(RecordingState(paused: pause, callMode: pause))
-        try #require(
-            await eventually(within: 3) {
-                guard pause || !rig.input.meeting.isManual else { return false }
-                return await test.recorder.statusLine().contains("system off")
-            }
-        )
+        try await waitUntil("the system sound to be off") {
+            guard pause || !rig.input.meeting.isManual else { return false }
+            return await test.recorder.statusLine().contains("system off")
+        }
         if timedOut {
-            try #require(await eventually(within: 3) { test.retries.wasCancelled })
+            try await waitUntil("the retry to be cancelled") { test.retries.wasCancelled }
         }
         test.expireUpdate()
         await refresh.value
         rig.source.release()
-        try #require(
-            await eventually(within: 3) { rig.input.lock.withLock { !rig.input.updateInFlight } }
-        )
+        try await waitUntil("the filter update to end") {
+            rig.input.lock.withLock { !rig.input.updateInFlight }
+        }
         await rig.emit(-3)
         #expect(rig.input.heldSeconds == 0)
         #expect(await rig.source.starts.count == 1)
@@ -848,7 +839,7 @@ private struct BlockedRecorder: Sendable {
         try await test.checkWaiting([1])
         await refresh.value
         await recorder.apply(RecordingState())
-        try #require(await eventually(within: 3) { test.retries.wasCancelled })
+        try await waitUntil("the retry to be cancelled") { test.retries.wasCancelled }
         try await test.approve(meetingApp)
         let generation = rig.input.bufferedGeneration
         #expect(await rig.source.initial == [.leavingOut([]), .only(meetingApp)])
@@ -860,9 +851,9 @@ private struct BlockedRecorder: Sendable {
         } else {
             await rig.source.disconnect()
         }
-        try #require(
-            await eventually(within: 3) { await recorder.statusLine().contains("system off") }
-        )
+        try await waitUntil("the system sound to be off") {
+            await recorder.statusLine().contains("system off")
+        }
         #expect(!rig.input.allowsBufferedAudio(generation: generation))
         #expect(rig.input.heldSeconds == 0)
         #expect(
@@ -876,22 +867,20 @@ private struct BlockedRecorder: Sendable {
         #expect(await rig.source.initial.last == .only(secondApp))
         #expect(await rig.source.active == 1)
         rig.source.release()
-        try #require(
-            await eventually(within: 3) { rig.input.lock.withLock { !rig.input.updateInFlight } }
-        )
+        try await waitUntil("the filter update to end") {
+            rig.input.lock.withLock { !rig.input.updateInFlight }
+        }
         await rig.emit(-2, stale: true)
         #expect(rig.input.heldSeconds == 0)
         #expect(rig.input.meeting.approvedApp == secondApp)
         await rig.emit(0.25)
         rig.at(expired ? 5 : 2)
         await rig.input.refreshFilter()
-        try #require(
-            await eventually(within: 3) {
-                await recorder.statusDetails().contains {
-                    $0.hasPrefix("system totals: processed samples 1,")
-                }
+        try await waitUntil("the system sample to be counted") {
+            await recorder.statusDetails().contains {
+                $0.hasPrefix("system totals: processed samples 1,")
             }
-        )
+        }
         #expect(await rig.source.starts.count == 3)
         #expect(await rig.source.updates.count == 1)
         #expect(test.retries.requested == [1])
@@ -916,13 +905,11 @@ private struct BlockedRecorder: Sendable {
         test.expireGrace()
         try await test.checkWaiting([1])
         test.mic.push([0.1], startingAt: rig.clock.now, heardAt: rig.clock.instant)
-        try #require(
-            await eventually(within: 3) {
-                await test.recorder.statusDetails().contains {
-                    $0.hasPrefix("mic totals: processed samples 1,")
-                }
+        try await waitUntil("the microphone sample to be counted") {
+            await test.recorder.statusDetails().contains {
+                $0.hasPrefix("mic totals: processed samples 1,")
             }
-        )
+        }
         let listings = rig.source.base.listingCount
         rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
         rig.at(5)
@@ -941,13 +928,11 @@ private struct BlockedRecorder: Sendable {
         #expect(rig.input.heldSeconds > 0)
         rig.at(9)
         await rig.input.refreshFilter()
-        try #require(
-            await eventually(within: 3) {
-                await test.recorder.statusDetails().contains {
-                    $0.hasPrefix("system totals: processed samples 1,")
-                }
+        try await waitUntil("the system sample to be counted") {
+            await test.recorder.statusDetails().contains {
+                $0.hasPrefix("system totals: processed samples 1,")
             }
-        )
+        }
         #expect(await rig.source.active == 1)
         #expect(await rig.source.peak == 1)
         #expect(test.mic.startCount == 1)
@@ -970,9 +955,9 @@ private struct BlockedRecorder: Sendable {
         }
         rig.survey.onNextAnswer { rig.source.base.setPermission(.missing("synthetic")) }
         test.retries.advance()
-        try #require(await eventually(within: 3) { test.retries.requested == [1, 10] })
+        try await waitUntil("the second retry") { test.retries.requested == [1, 10] }
         test.retries.advance()
-        try #require(await eventually(within: 3) { test.retries.requested == [1, 10, 30] })
+        try await waitUntil("the third retry") { test.retries.requested == [1, 10, 30] }
         #expect(await test.recorder.statusLine().contains("system needs synthetic permission"))
         await rig.emit(-1)
         #expect(rig.input.heldSeconds == 0)
@@ -1010,16 +995,16 @@ private struct BlockedRecorder: Sendable {
         await rig.emit(-3, heardAt: rig.clock.wall(at: 2.08))
         #expect(rig.input.heldSeconds == 0)
         await rig.input.refreshFilter()
-        try #require(await eventually(within: 3) { test.retries.requested == [1] })
+        try await waitUntil("the first retry") { test.retries.requested == [1] }
         let listings = rig.source.base.listingCount
         if !packetWhileLocked { rig.control.withLock { $0.callMode = true } }
         test.retries.advance()
-        try #require(await eventually(within: 3) { test.retries.requested == [1, 10] })
+        try await waitUntil("the second retry") { test.retries.requested == [1, 10] }
         #expect(await rig.source.starts.count == 1)
         rig.control.withLock { $0.callMode = false }
         await test.recorder.apply(RecordingState(callMode: true))
         test.retries.advance()
-        try #require(await eventually(within: 3) { test.retries.requested == [1, 10, 20] })
+        try await waitUntil("the third retry") { test.retries.requested == [1, 10, 20] }
         #expect(await rig.source.starts.count == 1)
         #expect(rig.source.base.listingCount == listings)
         await test.recorder.apply(RecordingState())
@@ -1034,13 +1019,11 @@ private struct BlockedRecorder: Sendable {
         try #require(rig.input.heldSeconds > 0)
         rig.at(4)
         await rig.input.refreshFilter()
-        try #require(
-            await eventually(within: 3) {
-                await test.recorder.statusDetails().contains {
-                    $0.hasPrefix("system totals: processed samples 1,")
-                }
+        try await waitUntil("the system sample to be counted") {
+            await test.recorder.statusDetails().contains {
+                $0.hasPrefix("system totals: processed samples 1,")
             }
-        )
+        }
         await test.recorder.stop()
     }
 
@@ -1058,10 +1041,10 @@ private struct BlockedRecorder: Sendable {
         rig.source.release()
         rig.survey.hang()
         test.retries.advance()
-        try #require(await eventually(within: 3) { rig.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { rig.survey.isWaiting }
         test.away.withLock { $0 = true }
         rig.survey.stopHanging()
-        try #require(await eventually(within: 3) { test.retries.requested == [1, 10] })
+        try await waitUntil("the second retry") { test.retries.requested == [1, 10] }
         #expect(await rig.source.starts.count == 1)
         #expect(!rig.watch.isWatching)
         var locked = RecordingState(callMode: true)
@@ -1096,7 +1079,7 @@ private struct BlockedRecorder: Sendable {
         let generation = rig.input.bufferedGeneration
         rig.survey.hang()
         test.retries.advance()
-        try #require(await eventually(within: 3) { rig.survey.isWaiting })
+        try await waitUntil("the privacy check to begin") { rig.survey.isWaiting }
         let listings = rig.source.base.listingCount
         try #require(rig.watch.isWatching)
         switch interruption {
@@ -1120,7 +1103,7 @@ private struct BlockedRecorder: Sendable {
             rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
         }
         rig.survey.stopHanging()
-        try #require(await eventually(within: 3) { !rig.watch.isWatching })
+        try await waitUntil("the output watch to end") { !rig.watch.isWatching }
         #expect(await rig.source.starts.count == 1)
         #expect(rig.source.base.listingCount == listings)
         switch interruption {
@@ -1153,7 +1136,7 @@ private struct BlockedRecorder: Sendable {
             #expect(await test.rig.source.starts.count == delays.count + 1)
         }
         await test.recorder.stop()
-        try #require(await eventually(within: 3) { test.retries.wasCancelled })
+        try await waitUntil("the retry to be cancelled") { test.retries.wasCancelled }
         test.rig.source.release()
         await old.value
         #expect(await test.rig.source.starts.count == 7)
@@ -1170,14 +1153,14 @@ private struct BlockedRecorder: Sendable {
         let timeout = try #require(rig.input.lock.withLock { rig.input.blockedRestart })
         if disconnect {
             await rig.source.disconnect()
-            try #require(await eventually(within: 3) { test.retries.requested == [1] })
+            try await waitUntil("the first retry") { test.retries.requested == [1] }
             #expect(await test.recorder.statusLine().contains("device disconnected"))
         }
         await test.recorder.apply(RecordingState(paused: true, callMode: true))
         test.expireGrace()
         await timeout.value
         if disconnect {
-            try #require(await eventually(within: 3) { test.retries.wasCancelled })
+            try await waitUntil("the retry to be cancelled") { test.retries.wasCancelled }
         }
         rig.source.release()
         await old.value

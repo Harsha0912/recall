@@ -64,6 +64,9 @@ func audioSampleBalanceOnlyAppearsDuringMarkedCapture(marked: Bool) async throws
         runningApps: { [] },
         now: { clock.instant },
         refreshInterval: nil,
+        deadline: .anHour,
+        sourceDeadline: .anHour,
+        filterDeadline: .anHour,
         ledger: AudioHoldLedger(now: { clock.instant }, write: { _ in }),
         reportsSurveyCounts: marked,
         logSurvey: { _ in }

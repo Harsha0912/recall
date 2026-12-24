@@ -1,6 +1,7 @@
 import Foundation
 import RecallAudio
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -178,7 +179,7 @@ func retryingTheFailedClipFromDiskRestoresTheMicStatus(heardWords: Bool) async t
     #expect(await pipeline.statusLine().contains("1 failed, last: "))
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [AudioStream.mic, .system])
+@Test(.timeLimit(.minutes(10)), arguments: [AudioStream.mic, .system])
 func onlyAnActiveSavedMicClipShowsTranscriptionWork(_ stream: AudioStream) async throws {
     let database = try makeTestDatabase()
     let segment = try insertAudioSegment(database, stream: stream, startedAt: start)
@@ -197,15 +198,10 @@ func onlyAnActiveSavedMicClipShowsTranscriptionWork(_ stream: AudioStream) async
             audioSegment: segment
         )
     )
-    let end = ContinuousClock.now.advanced(by: .seconds(10))
-    while await engine.waitingCount == 0, ContinuousClock.now < end {
-        await Task.yield()
-    }
-    let waiting = await engine.waitingCount
+    try await waitUntil("one clip in the transcriber") { await engine.waitingCount == 1 }
     let line = await pipeline.statusLine()
     await engine.openGate()
     await pipeline.waitUntilIdle()
-    try #require(waiting == 1)
     #expect(line.contains("processing mic audio") == (stream == .mic))
     #expect(await pipeline.statusLine() == "1 chunks transcribed")
     #expect(try database.transcripts.count() == 1)

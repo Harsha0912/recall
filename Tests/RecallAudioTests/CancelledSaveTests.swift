@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -50,7 +51,7 @@ struct CancelledSaveTests {
         )
         try await recorder.start()
         mic.push(TestAudio.syllables(seconds: 5), startingAt: Date() - 5)
-        try #require(await eventually { await recorder.isHoldingAudio() })
+        try await waitUntil("the recorder to hold sound") { await recorder.isHoldingAudio() }
         try writer.database.execute("BEGIN IMMEDIATE")
         var state = RecordingState(paused: pause)
         state.isAway = !pause
