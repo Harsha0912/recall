@@ -32,7 +32,7 @@ If the installer warns about an ad hoc signature, read [Why the signing step mat
 
 ## 2. Grant permissions
 
-Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel: drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
+Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel: drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so. On macOS 27.3 and later, the panel shows steps with **+** instead, because macOS doesn’t take dragged apps there. For Accessibility, choose **Override System Protections**. With **Choose Apps**, Recall can read only the apps you pick.
 
 The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and **Settings → Recording → Save Screen Video**.
 
