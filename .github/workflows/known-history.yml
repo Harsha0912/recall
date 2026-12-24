@@ -2,27 +2,37 @@ name: Known history
 
 on:
   push:
-    branches: [trial/known-history-5]
+    branches: [trial/known-history-6]
 
 permissions:
   contents: read
 
 jobs:
   known-history:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: now
+            pin: ""
+          - name: before
+            pin: 885d8390443780bb51d48c4e1b26803803fd7a0c
     runs-on: macos-26
-    timeout-minutes: 170
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Build and run on made-up data
-        timeout-minutes: 160
+        timeout-minutes: 50
+        env:
+          KNOWN_PIN: ${{ matrix.pin }}
         run: bash Tests/KnownHistory/hosted.sh
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: sealed
+          name: sealed-${{ matrix.name }}
           path: ${{ runner.temp }}/sealed
           retention-days: 3

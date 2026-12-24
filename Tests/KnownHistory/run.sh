@@ -20,10 +20,12 @@ config() { printf '{"visualRecord":{"retentionDays":%s},"audio":{"retentionDays"
 turn() {
   echo "TURN $1" >> "$d/app.out"; open "$stage"
   KNOWN_STEPS="$2" "$a/MacOS/RecallApp" >> "$d/app.out" 2>&1 & app=$!
-  for i in $(seq $most); do kill -0 $app 2>/dev/null || break; sleep 1; done
+  rm -f "$d/status.json"
+  for i in $(seq $most); do kill -0 $app 2>/dev/null || break; grep -q '"retention"' "$home/app-status.json" 2>/dev/null && cp "$home/app-status.json" "$d/status.json"; sleep 1; done
   kill -0 $app 2>/dev/null && { echo "TURN TIMED OUT" >> "$d/app.out"; kill $app; sleep 5; kill -9 $app 2>/dev/null; }
   sed -n "$((shown + 1)),\$p" "$d/app.out" | grep -E '^(KNOWN|TURN)|rror' | cut -c1-900 | head -80 >> "$p/night.log"
   shown=$(wc -l < "$d/app.out"); sleep 3
+  { echo "CLEANUP SAID $(grep '"retention"' "$d/status.json" 2>/dev/null | cut -c1-900)"; echo "DATES $(tr -d '\n' < "$home/cleanup-dates.json" 2>/dev/null) NOW $(date -u +%FT%TZ)"; echo "FILES $(ls "$home" | tr '\n' ' ')"; } >> "$p/night.log"
 }
 shown=0; : > "$d/app.out"
 caffeinate -d -i -t 7200 &
@@ -47,6 +49,11 @@ turn "make" "seed,fill,files"
 config 300 300 300 1 false
 turn "storage limit" "budget,files"
 turn "after a restart" "same,files";;
+full)
+echo '{"paused":true,"callMode":false,"visualRecordEnabled":true}' > "$home/control.json"
+turn "make, fill with text" "seed,text,files"
+config 300 300 300 1 true
+turn "full, with old text allowed to go" "textbudget,files";;
 last)
 echo "WITH FIX ${fix:-no}" >> "$p/night.log"
 echo '{"paused":true,"callMode":false,"visualRecordEnabled":true}' > "$home/control.json"
