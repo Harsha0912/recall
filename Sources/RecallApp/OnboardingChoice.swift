@@ -34,18 +34,6 @@ enum OnboardingChoice {
     }
 
     static func skip(
-        skipped: [Permission],
-        firstPauseSaved: Bool,
-        in dataDirectory: URL
-    ) throws {
-        try skip(
-            leaving: OnboardingRecord(skipped: skipped),
-            firstPauseSaved: firstPauseSaved,
-            in: dataDirectory
-        )
-    }
-
-    static func skip(
         leaving record: OnboardingRecord?,
         firstPauseSaved: Bool,
         in dataDirectory: URL
