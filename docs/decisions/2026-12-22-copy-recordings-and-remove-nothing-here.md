@@ -11,7 +11,7 @@ The older setting, "Keep old video and audio on Google Drive", works the other w
 1. It checks the Google account and lists this history's folder, `recordings/<keys>/<line>/`.
 2. It removes the copies whose entry is no longer in the database. It doesn't matter why the entry went: a person, a time limit or a pause. Nothing has to be written down at the moment of the delete, so a crash can't lose it.
 3. It uploads finished recordings that aren't there, the newest first. A copy with another size or checksum is replaced. A file on this Mac that is shorter than its entry says is damaged, so it never replaces a copy. A recording whose end lies more than 5 minutes ahead was made while the clock was wrong. It is sent too.
-4. If Drive holds a name twice, it keeps the newest once that one matches the file here.
+4. If Drive holds a name twice, it keeps the newest once that one matches the file here. Two entries with the same ID in Google's list are one copy, not two: the list comes in pages, and a file could be on two of them.
 5. It counts what is still waiting and what can't be found anywhere. Both have to be shown, because "backed up through" says nothing about recordings that are missing.
 
 Before removing anything, a run checks that this database made every backup in its line on Drive. If an older `recall.db` was put back and a newer backup or deletion was sent since, it didn't. The run then removes nothing and asks for a new backup, which starts a new line.

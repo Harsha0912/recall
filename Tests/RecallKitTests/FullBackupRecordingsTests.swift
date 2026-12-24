@@ -923,6 +923,25 @@ private final class Mac: @unchecked Sendable {
         #expect(!copy.isEmpty && still.map(\.id) == copy.map(\.id))
     }
 
+    @Test func aCopyThatDriveNamesTwiceIsNeverRemoved() async throws {
+        let mac = try Mac()
+        for index in 0..<8 { try mac.addSound(index) }
+        try await mac.turnOn()
+        #expect(try await mac.copy().uploaded == 8)
+        let ids = Set(mac.drive.files().map(\.id))
+        mac.drive.repeatFilesOnTheNextPage()
+        for _ in 0..<2 {
+            #expect(try await mac.copy() == RecordingsReport())
+        }
+        #expect(Set(mac.drive.files().map(\.id)) == ids)
+
+        let name = try #require(mac.drive.names().first { RecordingName($0) != nil })
+        let older = mac.drive.add(name, Data("wrong".utf8), isOldest: true)
+        #expect(mac.drive.files().contains { $0.id == older })
+        #expect(try await mac.copy() == RecordingsReport())
+        #expect(Set(mac.drive.files().map(\.id)) == ids)
+    }
+
     @Test func theNewestOfTwoCopiesIsPlayedAndTheOtherGoes() async throws {
         let mac = try Mac()
         let file = try mac.addSound(0)
