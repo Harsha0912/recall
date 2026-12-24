@@ -42,7 +42,7 @@ The TextEdit exercise below requires Accessibility and an active recording. If y
 
 ## 3. Start recording
 
-Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
+Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. macOS 15 and later may then ask if Recall can “bypass the system private window picker”. Choose **Allow**, or Recall can’t record your screen. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
 
 When you see **Recording requested**, check the Recall menu for active sources. If the window shows **Access needed**, choose **Review Permissions…**. After allowing screen recording, quit Recall and open it again. Choose **Open search** to search saved history on this Mac without AI. **Check your first answer** takes you straight to a guided search. Opening the guide gives no app access.
 
@@ -58,7 +58,7 @@ Use made-up words so nothing private is involved.
 
 ## 5. Find it
 
-Click the Recall icon and choose **Search Recall…** or press Option-F. Type `purple harbor`. Select the TextEdit result and press Return.
+Click the Recall icon and choose **Search Recall…** or press Option-F. The last page of setup names the shortcut as soon as it works. Type `purple harbor`. Select the TextEdit result and press Return.
 
 To change the shortcut, open **Settings… > Shortcuts**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
 

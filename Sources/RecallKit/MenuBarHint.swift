@@ -7,5 +7,6 @@ public enum MenuBarHint {
 
     public static let welcomeLine =
         "Recall's menu bar icon is not showing right now. " + whereToLook
-        + " You can also control Recall with the recall command."
+        + " If you can’t see it once Recall is recording, close this window and open Recall again. "
+        + "The Recall button at the bottom of its search window opens the same menu."
 }
