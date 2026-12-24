@@ -44,13 +44,19 @@ func scriptsPassShellcheck() async throws {
     #expect(!sandbox.exists(sandbox.installedApp))
 }
 
-@Test(arguments: [
-    "upgrade", "force", "running", "cli", "unknown", "team", "older", "same", "marked", "invalid",
-    "link", "alias", "mapped", "warning", "schema", "appRequirement", "cliRequirement",
-    "cliSignature", "sameSchema", "recover", "recoverReversed", "recoverShort", "recoverWrong",
-    "recoverOlder", "recoverNewer", "recoverActive", "recoverMarked", "recoverForce",
-    "recoverLaunch", "recoverMixed", "recoverSame",
-])
+@Test(
+    .enabled(
+        if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
+        "It makes a Recall.app with the real app ID, so it only runs on GitHub"
+    ),
+    arguments: [
+        "upgrade", "force", "running", "cli", "unknown", "team", "older", "same", "marked",
+        "invalid", "link", "alias", "mapped", "warning", "schema", "appRequirement",
+        "cliRequirement", "cliSignature", "sameSchema", "recover", "recoverReversed",
+        "recoverShort", "recoverWrong", "recoverOlder", "recoverNewer", "recoverActive",
+        "recoverMarked", "recoverForce", "recoverLaunch", "recoverMixed", "recoverSame",
+    ]
+)
 func attendedUpgradePreservesTheStoppedSignedInstall(scenario: String) async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }

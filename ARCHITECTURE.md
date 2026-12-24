@@ -486,7 +486,7 @@ The scripts and app pieces that put Recall on a Mac and start it.
 - `LoginItem` (RecallKit) turns Start at login on and off through the `LoginItemService` protocol. `SystemLoginItemService` is the real one on `SMAppService.mainApp`; tests use a fake. Both the menu and `recall login-item` use it.
 - `LoginItemMenuItem.make()` (RecallApp) builds the "Start at login" menu item with its checkmark.
 - The onboarding window is five small files in RecallApp. `OnboardingStep` turns a `PermissionReport` into one row per permission. `OnboardingRecord` decides whether the window opens and saves what was skipped in `onboarding.json`. `OnboardingModel` checks the permissions once a second while the window is open. `OnboardingView` is the SwiftUI layout, and `OnboardingWindow` opens and closes it. `AppDelegate` calls `OnboardingWindow.shared(for:).showIfNeeded()` once at launch.
-- The tests in `Tests/RecallCLITests/InstallScriptTests.swift` run both scripts with `/bin/bash` against a fake Recall.app in a temporary folder, with HOME, the data folder and a fake `security` command all inside it.
+- The tests in `Tests/RecallCLITests/InstallScriptTests.swift` run both scripts with `/bin/bash` against a fake Recall.app in a temporary folder, with HOME, the data folder and a fake `security` command all inside it. `attendedUpgradePreservesTheStoppedSignedInstall` runs only on GitHub, because its fake app has the real app ID.
 
 ### Milestone 2: Review fixes, capture and privacy
 
