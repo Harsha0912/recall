@@ -8,4 +8,4 @@ The attended path requires two signed, stamped builds with matching teams, uncha
 
 The retained bundle is only for recovery before migration. Never run or restore it if the new build may have opened the database. The installer neither inspects nor restores data. Launch the reviewed new app manually when ready. Verify migration, retained history and benchmark intervals, capture, search, MCP and Drive before removing the retained bundle. If validation fails, keep both builds stopped and review recovery separately.
 
-See `scripts/install.sh` and `attendedUpgradePreservesTheStoppedSignedInstall` in `Tests/RecallAppTests/InstallScriptTests.swift`.
+See `scripts/install.sh` and `attendedUpgradePreservesTheStoppedSignedInstall` in `Tests/RecallCLITests/InstallScriptTests.swift`.

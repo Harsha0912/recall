@@ -4,4 +4,4 @@ After migration, the pre-migration bundle may be incompatible. Use a separately 
 
 Run `scripts/install.sh --app "$STANDBY_APP" --attended-recovery "$CURRENT_REVISION" "$STANDBY_REVISION"` with the reviewed full revisions in order. The installer compares both signed revision stamps and reuses the attended signature, command link, process and atomic exchange checks. It retains the displaced bundle without launching either build or restoring data. Confirm both identities after interruption. Process probes cannot exclude a concurrent launch.
 
-See `attendedUpgradePreservesTheStoppedSignedInstall` in `Tests/RecallAppTests/InstallScriptTests.swift` and the earlier decision on attended signed schema upgrades.
+See `attendedUpgradePreservesTheStoppedSignedInstall` in `Tests/RecallCLITests/InstallScriptTests.swift` and the earlier decision on attended signed schema upgrades.
