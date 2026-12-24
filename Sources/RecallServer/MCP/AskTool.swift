@@ -793,8 +793,8 @@ enum AskTool {
         let end = record.time.addingTimeInterval(0.001)
         switch record {
         case .screen(let moment):
-            return try database.moments.moments(from: moment.timestamp, to: end)
-                .first { $0.id == moment.id }.map { .screen($0) }
+            return try database.moments.moment(id: moment.id, from: moment.timestamp, to: end)
+                .map { .screen($0) }
         case .audio(let segment):
             guard let id = segment.id else { return nil }
             return try database.transcripts.segments(

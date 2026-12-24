@@ -77,6 +77,22 @@ extension MomentStore {
         }
     }
 
+    package func moment(id: UUID, from start: Date, to end: Date) throws -> Moment? {
+        try database.locked {
+            let shown = try shownSQL("m.")
+            let statement = try database.prepare(
+                """
+                SELECT \(Self.columns)
+                FROM moments AS m
+                WHERE m.id = ?3 AND \(Self.overlapsSQL) AND \(shown)
+                """
+            )
+            try TimeRange.bind(start, end, to: statement)
+            try statement.bind(id.uuidString, at: 3)
+            return try statement.step() ? Self.moment(from: statement) : nil
+        }
+    }
+
     package func windowObservations(during intervals: [DateInterval], limit: Int) throws -> [Moment]
     {
         guard let first = intervals.first, let last = intervals.last, intervals.count <= 128 else {
