@@ -1,5 +1,5 @@
 {
-  "app": "0a60703bc1586d42ec1bb04ad6fdffe162e77121",
+  "app": "55a474b7c5b2cced007c7b243f969b26bd56581d",
   "parts": ["day", "call", "message", "delete"],
-  "built": "51636954368"
+  "built": "51632600591"
 }
