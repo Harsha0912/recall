@@ -77,9 +77,11 @@ final class Call: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
         self.window = window
-        let device = number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice)
-        AudioDeviceCreateIOProcIDWithBlock(&reader, device, nil) { _, _, _, _, _ in }
-        let began = AudioDeviceStart(device, reader)
+        let speaker = number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+        AudioDeviceCreateIOProcIDWithBlock(&silence, speaker, nil) { _, _, _, output, _ in
+            for buffer in UnsafeMutableAudioBufferListPointer(output) { if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) } }
+        }
+        AudioDeviceStart(speaker, silence)
         let names = ["teams": "Microsoft Teams Call in progress", "teamsquit": "Microsoft Teams Call in progress", "webex": "On a call", "meet": "WebRTC has active PeerConnections", "meetbar": "WebRTC has active PeerConnections"]
         if let name = names[kind] {
             IOPMAssertionCreateWithName((kind.hasPrefix("meet") ? "PreventUserIdleSystemSleep" : "PreventUserIdleDisplaySleep") as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), name as CFString, &held)
@@ -91,11 +93,9 @@ final class Call: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
             try? helper.run()
             self.helper = helper
         }
-        let speaker = number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
-        AudioDeviceCreateIOProcIDWithBlock(&silence, speaker, nil) { _, _, _, output, _ in
-            for buffer in UnsafeMutableAudioBufferListPointer(output) { if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) } }
-        }
-        AudioDeviceStart(speaker, silence)
+        let device = number(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice)
+        AudioDeviceCreateIOProcIDWithBlock(&reader, device, nil) { _, _, _, _, _ in }
+        let began = AudioDeviceStart(device, reader)
         print("JOINED \(kind) \(Bundle.main.bundleIdentifier ?? "none") input status \(began) helper \(helper?.isRunning ?? false)")
         next()
     }
