@@ -931,6 +931,95 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
         #expect(!lines.contains("No backup has finished for"))
     }
 
+    @Test func threeDaysOfTryingAreSaidAlsoWhileABackupRuns() {
+        func running(tryingFor hours: Double, awayBefore: Double = 0) -> (FullBackupStatus, Date) {
+            let started = day.addingTimeInterval((24 + awayBefore) * hour)
+            let now = started.addingTimeInterval(hours * hour)
+            let status = FullBackupStatus(
+                state { state in
+                    state.lastFinishedAt = day
+                    state.recordingsThrough = day
+                    state.tryingSince = started
+                    state.problem = "An earlier try failed."
+                },
+                isRunning: true,
+                needsSignIn: false,
+                now: now
+            )
+            return (status, now)
+        }
+        for (status, now) in [running(tryingFor: 72), running(tryingFor: 1, awayBefore: 500)] {
+            #expect(status.menuWarning == nil && status.firstLine(now: now) == nil)
+        }
+        let (late, now) = running(tryingFor: 73)
+        #expect(late.menuWarning == "Backup Has Stopped")
+        let lines = late.lines(now: now)
+        #expect(
+            lines.first
+                == "No backup has finished for 4 days. "
+                + "Last complete backup: what Recall had saved by \(shown(day))."
+        )
+        #expect(lines.contains("Backing up now…"))
+        #expect(!lines.joined().contains("An earlier try failed."))
+    }
+
+    @Test func aFirstBackupThatTakesMoreThanThreeDaysIsSaid() {
+        let now = day.addingTimeInterval(73 * hour)
+        let status = FullBackupStatus(
+            state { $0.tryingSince = day },
+            isRunning: true,
+            needsSignIn: false,
+            now: now
+        )
+        #expect(status.menuWarning == "Backup Has Stopped")
+        #expect(
+            status.firstLine(now: now)
+                == "No backup has finished for 3 days. There’s no complete backup yet."
+        )
+    }
+
+    @Test func theDaysCountFromTheEndOfALongBackup() {
+        func status(hours: Double, trying: Double? = nil) -> (FullBackupStatus, Date) {
+            let now = day.addingTimeInterval(hours * hour)
+            let status = FullBackupStatus(
+                state { state in
+                    state.lastFinishedAt = day
+                    state.lastDoneAt = day.addingTimeInterval(96 * hour)
+                    state.tryingSince = trying.map { day.addingTimeInterval($0 * hour) }
+                },
+                isRunning: trying != nil,
+                needsSignIn: false,
+                now: now
+            )
+            return (status, now)
+        }
+        #expect(status(hours: 97).0.menuWarning == nil)
+        #expect(status(hours: 168, trying: 97).0.menuWarning == nil)
+        let (late, now) = status(hours: 170, trying: 97)
+        #expect(late.firstLine(now: now)?.hasPrefix("No backup has finished for 3 days.") == true)
+        #expect(status(hours: 169).0.menuWarning == "Backup Has Stopped")
+    }
+
+    @Test func aWrongClockNeverCountsAsThreeDaysOfTrying() {
+        var state = state { $0.tryingSince = day.addingTimeInterval(500 * hour) }
+        #expect(!state.hasTriedTooLong(now: day))
+        state.noteTry(at: day)
+        #expect(state.tryingSince == day)
+        state.noteTry(at: day.addingTimeInterval(hour))
+        #expect(state.tryingSince == day)
+        state.lastFinishedAt = day
+        let ahead = day.addingTimeInterval(500 * hour)
+        let now = day.addingTimeInterval(80 * hour)
+        state.lastDoneAt = ahead
+        state.tryingSince = ahead
+        #expect(state.isStale(now: now) && state.doneAt(now: now) == day)
+        #expect(status(of: state, now: now).isFinishDateUnknown == false)
+        state.forgetDatesAhead(now: now)
+        #expect(state.lastDoneAt == now && state.tryingSince == now)
+        #expect(state.lastFinishedAt == day && state.datesClearedAt == nil)
+        #expect(!state.isStale(now: now) && state.isStale(now: ahead))
+    }
+
     @Test func aBackupThatStoppedOrADriveThatFillsUpIsSaid() {
         let stopped = on { $0.isStale = true }
         #expect(stopped.menuWarning == "Backup Has Stopped")
