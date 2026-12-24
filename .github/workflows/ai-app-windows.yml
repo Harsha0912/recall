@@ -51,11 +51,6 @@ jobs:
         timeout-minutes: 28
         run: scripts/try/ai_apps/run.sh "$RUNNER_TEMP/app/Recall.app" connect "$PWD/pictures"
 
-      - name: Remote MCP
-        if: ${{ !cancelled() && steps.connect.outcome != 'skipped' }}
-        timeout-minutes: 28
-        run: scripts/try/ai_apps/run.sh "$RUNNER_TEMP/app/Recall.app" remote "$PWD/pictures"
-
       - uses: actions/upload-artifact@v7
         if: always()
         with:

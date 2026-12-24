@@ -301,9 +301,22 @@ if mode.hasPrefix("btn") {
     }
     func openRows() -> Bool { guard fresh(), row(0) != nil else { return false }; return true }
 
+    func reveal(_ e: AXUIElement) {
+        var up = element(e, "AXParent")
+        while let now = up, role(now) != "AXScrollArea" { up = element(now, "AXParent") }
+        guard let up, let area = frame(up) else { return }
+        for _ in 0..<60 {
+            guard let f = frame(e), f.minY < area.minY + 2 || f.maxY > area.maxY - 2 else { return }
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: center(area), mouseButton: .left)?.post(tap: .cghidEventTap); spin(0.05)
+            let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: f.midY > area.midY ? -40 : 40, wheel2: 0, wheel3: 0)
+            turn?.location = center(area); turn?.post(tap: .cghidEventTap); spin(0.2)
+        }
+        say("NOTE still out of view: \(short(e))")
+    }
     func tap(_ start: String, _ kinds: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXSwitch", "AXRadioButton", "AXLink", "AXDisclosureTriangle"]) -> Bool {
         guard let e = byName(start, kinds) else { return false }
         AXUIElementPerformAction(e, "AXScrollToVisible" as CFString); spin(0.3)
+        reveal(e)
         return hit(e)
     }
     func flip(_ title: String) -> Bool {
