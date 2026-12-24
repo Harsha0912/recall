@@ -128,7 +128,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .copyContext: "clipboard paste prompt"
         case .screenImages: "picture pictures screenshot screenshots share mcp"
         case .remoteMCP:
-            "cloud grok xai chatgpt openai gemini claude web online internet phone iphone server url tailscale funnel connector pairing access public revoke stop"
+            "cloud grok xai web online internet phone iphone server url tailscale funnel connector pairing access public revoke stop"
         case .firstAnswer: "test try help setup guide"
         case .agentInstructions: "help setup save guide"
         case .hiddenApps: "exclude hide block privacy private secret apps"
