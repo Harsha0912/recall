@@ -55,6 +55,28 @@ struct FillCommand: ParsableCommand {
     }
 }
 
+struct CallSoundCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "call-sound")
+
+    @OptionGroup var data: DataOptions
+    @Argument var from: Double
+    @Argument var to: Double
+
+    func run() throws {
+        let directory = data.directory
+        try TestHooksGate.check(directory)
+        guard let database = try RecallDatabase.openExisting(in: directory) else {
+            throw ValidationError("No history yet.")
+        }
+        let clips = try database.audioSegments.segments(
+            from: Date(timeIntervalSince1970: from),
+            to: Date(timeIntervalSince1970: to)
+        ).filter { $0.stream == .system }
+        let last = clips.map(\.endedAt.timeIntervalSince1970).max() ?? 0
+        print("CLIPS \(clips.count) LAST \(last)")
+    }
+}
+
 struct CrashCheckCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "crash-check")
 

@@ -135,6 +135,7 @@ class Recall:
             state = self.state()
             if state.get("pid") == self.process.pid and state.get("databaseOpen"):
                 self.check_old()
+                look_again_after_start(self)
                 return
             time.sleep(0.5)
         if not self.alive():
@@ -197,7 +198,7 @@ class Recall:
         if not self.alive():
             self.ended(False)
             return
-        began, asked, delivered, sampler = time.time(), None, True, None
+        began, asked, delivered, sampler, stopping = time.time(), None, True, None, []
         if how == "quit":
             asked = subprocess.Popen([CLI, "quit"], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         elif how == "menu":
@@ -212,6 +213,7 @@ class Recall:
                 continue
             if sampled is None and time.time() - began > 5:
                 sampled = work / f"slow-quit-{self.process.pid}.txt"
+                stopping = self.state().get("sources") or []
                 sampler = spawn("/usr/bin/sample", str(self.process.pid), "1", "-file", str(sampled))
             time.sleep(0.1)
         took = time.time() - began
@@ -255,6 +257,9 @@ class Recall:
         if how != "kill" and code < 0 and code not in (-signal.SIGKILL, -signal.SIGTERM):
             problem("CRASHED WHILE QUITTING", f"{how} signal {-code}")
         quits.append(took)
+        for line in stopping if took > 5 else []:
+            say("    AT 5 S", line.replace("\n", " ")[:200])
+        quit_after_call(self, how, began, took)
 
     def state(self):
         try:
@@ -281,7 +286,77 @@ class Recall:
         return len(files), media, max(0, len(run("/bin/ps", "-M", "-p", pid)[1].splitlines()) - 1)
 
 
-quits = []
+quits, calls, after_calls = [], [], collections.Counter()
+DROPS = ("pause", "delete while open", "delete cut short")
+
+
+def close_safari():
+    run("/usr/bin/pkill", "-x", "Safari")
+    for _ in range(20):
+        if run("/usr/bin/pgrep", "-x", "Safari")[0] == 1:
+            return
+        time.sleep(0.25)
+    counts["Safari stayed open in a call"] += 1
+
+
+def audio_line(recall):
+    return next((line for line in recall.state().get("sources") or [] if line.startswith("Audio:")), "no audio line")
+
+
+def call_sound(recall, call):
+    code, text = recall.cli("debug", "call-sound", str(call["on"]), str(call["off"] + 1))
+    found = re.search(r"CLIPS (\d+) LAST ([\d.]+)", text)
+    return (int(found[1]), float(found[2])) if code == 0 and found else None
+
+
+def judge_call(recall, call, when):
+    found = call_sound(recall, call)
+    if found is None:
+        verdict = "not readable"
+    elif not found[0]:
+        verdict = "no clip, computer sound was off" if "system off" in call["audio"] else "NO CLIP"
+    elif found[1] >= call["closed"] - 1:
+        verdict = "last clip saved"
+    else:
+        verdict = "LAST CLIP ENDS EARLY"
+    dropped = [name for name in call["since"] if name in DROPS]
+    if dropped and verdict in ("NO CLIP", "LAST CLIP ENDS EARLY"):
+        verdict += ", maybe because of " + dropped[0]
+    after = f", last clip ends {found[1] - call['closed']:+.1f} s from the end of the sound" if found and found[0] else ""
+    say(f"  CALL SOUND {when}: {verdict}{after}, call open {call['closed'] - call['opened']:.0f} s, player {call['player']}, status in the call: {call['audio'][:120]}")
+    return verdict
+
+
+def quit_after_call(recall, how, began, took):
+    if took > 5:
+        say(f"  QUIT OVER 5 S by {how} {took:.1f} s, call mode off {began - calls[-1]['off']:.0f} s before" if calls else f"  QUIT OVER 5 S by {how} {took:.1f} s, no call before")
+    if not calls:
+        return
+    call = calls[-1]
+    near, slow = began - call["off"] <= 30, took > 5
+    kind = "kill" if how == "kill" else "quit"
+    if near:
+        after_calls[f"{kind} within 30 s"] += 1
+        if slow:
+            after_calls[f"{kind} within 30 s over 5 s"] += 1
+    if call.get("judged"):
+        return
+    call["judged"] = call["seen"] = True
+    if not near and not slow:
+        return
+    call["asked"] = f"{how}, {began - call['off']:.0f} s after call mode"
+    if kind == "kill" or recall.process.returncode < 0:
+        call["again"], call["kind"] = True, "kill"
+        return
+    call["kind"] = "quit"
+    verdict = judge_call(recall, call, f"after {how} {took:.1f} s, call mode off {began - call['off']:.1f} s before")
+    after_calls[f"{kind} {verdict}"] += 1
+    call["again"] = verdict != "last clip saved"
+
+
+def look_again_after_start(recall):
+    if calls and calls[-1].pop("again", False):
+        after_calls[f"{calls[-1]['kind']}, next start: " + judge_call(recall, calls[-1], "at the start after " + calls[-1]["asked"])] += 1
 
 
 def menu(recall, title, pressed=False):
@@ -364,6 +439,11 @@ def search(recall):
 
 
 def act(recall, name):
+    if calls:
+        if not calls[-1].get("seen") and time.time() - calls[-1]["off"] > 10 and not name.startswith("quit") and name != "delete cut short":
+            calls[-1]["seen"] = True
+            after_calls["no quit: " + judge_call(recall, calls[-1], f"before {name}, no quit yet")] += 1
+        calls[-1]["since"].append(name)
     if name == "pause":
         recall.cli("pause")
         time.sleep(pick.choice([0, 0.05, 1, 4]))
@@ -386,11 +466,26 @@ def act(recall, name):
     elif name == "resolution":
         counts[run(DISPLAY, "mode", str(pick.randrange(100)))[1][:40]] += 1
     elif name == "call mode":
-        recall.cli("call-mode", "on")
-        run("/usr/bin/open", str(work / "Meeting.app"))
-        time.sleep(pick.uniform(3, 25))
-        run("/usr/bin/pkill", "-x", "Meeting")
-        recall.cli("call-mode", "off")
+        call, player = {"since": []}, work / "meeting.log"
+        player.unlink(missing_ok=True)
+        run("/usr/bin/pkill", "-STOP", "-f", WORK + " drive")
+        try:
+            close_safari()
+            call["on"] = time.time()
+            recall.cli("call-mode", "on")
+            run("/usr/bin/open", str(work / "Meeting.app"))
+            call["opened"] = time.time()
+            time.sleep(8 + pick.uniform(3, 25))
+            call["audio"] = audio_line(recall)
+            call["player"] = player.read_text().strip() if player.exists() else "no note"
+            run("/usr/bin/pkill", "-x", "Meeting")
+            call["closed"] = time.time()
+            recall.cli("call-mode", "off")
+            call["off"] = time.time()
+        finally:
+            run("/usr/bin/pkill", "-CONT", "-f", WORK + " drive")
+        calls.append(call)
+        counts["call: " + ("system recording" if "system recording" in call["audio"] else "system not recording")] += 1
     elif name == "search":
         search(recall)
         time.sleep(pick.uniform(0.5, 3))
@@ -547,6 +642,8 @@ def session(name, settings, fill, steady, length):
     driver = None
     while time.time() < end:
         if driver is None or driver.poll() is not None:
+            if run("/usr/bin/pgrep", "-x", "Safari")[0] == 1:
+                spawn("/usr/bin/open", "-a", "Safari", stage_base + "/page0.html")
             driver = spawn(WORK, "drive", pick.choice(["write", "web", "switch"]), "60", stage_base, str(work / "print-now"), str(work / "Meeting.app"))
         if crowd.poll() is not None:
             counts["crowd restarted"] += 1
@@ -564,6 +661,7 @@ def session(name, settings, fill, steady, length):
         read_hangs()
         if number % 40 == 0:
             for child in (driver, crowd):
+                child.send_signal(signal.SIGCONT)
                 child.terminate()
                 child.wait()
             time.sleep(3)
@@ -734,5 +832,6 @@ finally:
     display = work / "display.log"
     say("DISPLAY", display.read_text().strip()[-200:] if display.exists() else "never tried")
     say("DID", json.dumps(dict(counts)))
+    say("QUITS AFTER A CALL", json.dumps(dict(after_calls)))
     say(f"QUITS {len(quits)} slowest {max(quits, default=0):.1f} s, slowest answer {max(worst, default=0):.2f} s, limit {LIMIT} s")
     say("PROBLEMS", len(problems), json.dumps(dict(collections.Counter(problems))))
