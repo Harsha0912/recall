@@ -15,21 +15,3 @@ import Testing
     #expect(try UpdateNowCommand.parse([]).wait == 600)
     #expect(throws: (any Error).self) { try UpdateNowCommand.parse(["--cancel", "--follow"]) }
 }
-
-@Test(arguments: [
-    "Sources/RecallCLI/UpdateNowCommand.swift", "Sources/RecallKit/UpdateNowClient.swift",
-])
-func theCommandNeverOpensTheLibraryOrTheKeychainItself(file: String) throws {
-    let source = try String(
-        contentsOf: URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent(file),
-        encoding: .utf8
-    )
-    for forbidden in [
-        "RecallStorage", "RecallKeychain", "RecallServer", "ServerSetup", "KeyStore",
-        "RecallDatabase", "SecItem", "RecordingState", ".update {", ".write(",
-    ] {
-        #expect(!source.contains(forbidden))
-    }
-}

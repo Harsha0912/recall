@@ -1101,10 +1101,13 @@ func aFollowOrSecondUpdateNeverRevivesACanceledUpdate(scenario name: String) thr
     #expect(partial.answer(to: id)?.readiness?.isComplete == false)
 }
 
-@Test func updateNowNeverRewritesTheControlFileEvenAcrossARestart() throws {
+@Test func updateNowNeverTouchesTheControlFileOrLibraryEvenAcrossARestart() throws {
     let folder = try Folder()
     defer { folder.remove() }
     let app = FakeApp(folder)
+    let library = folder.data.appendingPathComponent("recall.db")
+    let libraryBytes = Data("library bytes the command must leave alone".utf8)
+    try libraryBytes.write(to: library)
     let raw = Data(
         #"{"callMode":true,"futureSwitch":{"kept":[1,2]},"paused":true,"visualRecordEnabled":false}"#
             .utf8
@@ -1135,6 +1138,10 @@ func aFollowOrSecondUpdateNeverRevivesACanceledUpdate(scenario name: String) thr
         ]
     )
     #expect(app.launches[1] == [.check, .cancel, .check, .start])
+    #expect(try Data(contentsOf: library) == libraryBytes)
+    let libraryFiles = try FileManager.default.contentsOfDirectory(atPath: folder.data.path)
+        .filter { $0.hasPrefix("recall.db") }
+    #expect(libraryFiles == ["recall.db"])
 }
 
 @Test(arguments: [false, true])
