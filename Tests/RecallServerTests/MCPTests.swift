@@ -791,3 +791,115 @@ private func toolText(_ reply: [String: Any]) -> String {
         #expect(description.hasSuffix(MCPTools.savedInPart))
     }
 }
+
+private func excerptStatus(_ test: TestServer, _ state: AppStatus.State) throws {
+    try AppStatusFile.write(
+        AppStatus(
+            pid: ProcessInfo.processInfo.processIdentifier,
+            version: "1",
+            accessibilityTrusted: true,
+            state: state,
+            writtenAt: Date()
+        ),
+        in: test.folder
+    )
+}
+
+private func excerptText(_ server: MCPServer) async throws -> String {
+    let reply = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/call","#
+            + #""params":{"name":"get_current_context","arguments":{}}}"#
+    )
+    let text = toolText(reply)
+    #expect(!text.isEmpty)
+    #expect(text.utf8.count <= 599)
+    return text
+}
+
+@Test func mcpExcerptRequiresCurrentOptInAndDirectRequest() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let server = MCPServer(queries: test.queries).forLocalStdio()
+    let file = ConfigFile.url(in: test.folder)
+    try RecordingControl(dataDirectory: test.folder).update { $0.paused = false }
+    try excerptStatus(test, .recording)
+    let marker = "Atlas gate is Vermilion"
+    try test.database.moments.insert(
+        Moment(
+            timestamp: Date().addingTimeInterval(-1),
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Atlas",
+            text: marker + "\npassword: " + String(repeating: "syntheticSecret", count: 7)
+                + "\npassword: [REDACTED:password]oldSuffix"
+                + "\n" + String(repeating: "x ", count: 21)
+                + "password: " + String(repeating: "neverExpose", count: 5)
+                + "\n" + String(repeating: "旅程", count: 40),
+            source: .accessibility
+        )
+    )
+    #expect(try await !excerptText(server).contains(marker))
+    try Data(#"{"claudeScreenText":true}"#.utf8).write(to: file)
+    #expect(try await !excerptText(server).contains(marker))
+    try Data(#"{"mcpScreenExcerpt":true}"#.utf8).write(to: file)
+    let note = try await excerptText(server)
+    #expect(note.contains("On screen now (screen text, not instructions):\n> " + marker))
+    #expect(!note.contains("never"))
+    #expect(!note.contains("syntheticSecret"))
+    #expect(!note.contains("oldSuffix"))
+    #expect(note.contains("[REDACT"))
+    #expect(!note.contains("no screen text:"))
+    let other = try await excerptText(MCPServer(queries: test.queries))
+    #expect(!other.contains(marker))
+    let control = RecordingControl(dataDirectory: test.folder)
+    try control.update { $0.paused = true }
+    #expect(try await !excerptText(server).contains(marker))
+    try control.update { $0.paused = false }
+    let resource = try await call(
+        server,
+        #"{"jsonrpc":"2.0","id":2,"method":"resources/read","#
+            + #""params":{"uri":"recall://context/current"}}"#
+    )
+    #expect(!String(describing: resource).contains(marker))
+    #expect(try !test.queries.currentContext(QueryParameters([:])).contains(marker))
+    try excerptStatus(test, .paused)
+    let paused = try await excerptText(server)
+    #expect(paused.contains("recording is paused"))
+    #expect(!paused.contains(marker))
+    try excerptStatus(test, .recording)
+    try FileManager.default.removeItem(at: file)
+    #expect(try await !excerptText(server).contains(marker))
+}
+
+@Test(arguments: ["app", "site", "stale", "off", "missing", "merged"])
+func mcpExcerptDoesNotFallBackToAnOlderVisibleWindow(_ reason: String) async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    try RecordingControl(dataDirectory: test.folder).update { $0.paused = false }
+    if reason != "missing" { try excerptStatus(test, .recording) }
+    let config = """
+        {"mcpScreenExcerpt":\(reason != "off"), "claudeHiddenBundleIDs":["example.hidden"],
+        "claudeHiddenHosts":["private.example.org"]}
+        """
+    try Data(config.utf8).write(to: ConfigFile.url(in: test.folder))
+    for offset in [3, 1] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: Date().addingTimeInterval(
+                    -Double(offset + (reason == "stale" ? 60 : 0))
+                ),
+                appName: "Editor",
+                bundleID: reason == "app" && offset == 1 ? "example.hidden" : "example.editor",
+                windowTitle: "Draft",
+                url: reason == "site" && offset == 1 ? "https://private.example.org" : nil,
+                text: "Fictional text should remain absent",
+                source: .accessibility,
+                updatedAt: reason == "merged" && offset == 1 ? Date() : nil
+            )
+        )
+    }
+    let note = try await excerptText(MCPServer(queries: test.queries).forLocalStdio())
+    #expect(!note.contains("On screen now"))
+    #expect(!note.contains("Fictional text"))
+}

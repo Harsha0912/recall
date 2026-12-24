@@ -17,6 +17,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
     public var server: ServerSettings?
     public var alwaysBrowserBundleIDs: [String]
     public var neverBrowserBundleIDs: [String]
+    public var mcpScreenExcerpt: Bool?
     public var claudeHiddenBundleIDs: [String] = []
     public var aiHiddenIntervals: [AppHideInterval] = []
     public var claudeHiddenHosts: [String] = []
@@ -81,6 +82,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
             try container.decodeIfPresent([String].self, forKey: .alwaysBrowserBundleIDs) ?? []
         neverBrowserBundleIDs =
             try container.decodeIfPresent([String].self, forKey: .neverBrowserBundleIDs) ?? []
+        mcpScreenExcerpt = try container.decodeIfPresent(Bool.self, forKey: .mcpScreenExcerpt)
         claudeHiddenBundleIDs =
             try container.decodeIfPresent([String].self, forKey: .claudeHiddenBundleIDs) ?? []
         aiHiddenIntervals =
@@ -251,6 +253,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         case hotKeys
         case alwaysBrowserBundleIDs
         case neverBrowserBundleIDs
+        case mcpScreenExcerpt
         case claudeHiddenBundleIDs
         case aiHiddenIntervals
         case claudeHiddenHosts
