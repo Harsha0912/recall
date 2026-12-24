@@ -7,6 +7,7 @@ import RecallStorage
 
 extension AppDelegate {
     nonisolated static let fullBackupRetry: TimeInterval = 15 * 60
+    nonisolated static let runningBackupInterval: TimeInterval = 60 * 60
     nonisolated static let deletionRetry: TimeInterval = 60
     nonisolated static let recordingsInterval: TimeInterval = 15 * 60
     nonisolated static let recordingsPerRun = 100
@@ -146,6 +147,12 @@ extension AppDelegate {
             try? await signOutIfUnused(session)
             await refreshFullBackup()
         }
+    }
+
+    func checkRunningBackupIfDue(now: Date = Date()) {
+        guard isBackingUp, runningBackupChecks.isDue(now: now) else { return }
+        runningBackupChecks.markRun(at: now)
+        Task { await refreshFullBackup(now: now) }
     }
 
     func sendDeletionsIfDue(now: Date = Date()) {
@@ -309,6 +316,10 @@ extension AppDelegate {
 
     nonisolated static var recordingsSchedule: RetentionSchedule {
         RetentionSchedule(interval: recordingsInterval)
+    }
+
+    nonisolated static var runningBackupSchedule: RetentionSchedule {
+        RetentionSchedule(interval: runningBackupInterval)
     }
 
     nonisolated static var deletionSchedule: RetentionSchedule {

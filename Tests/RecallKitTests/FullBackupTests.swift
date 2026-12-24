@@ -631,6 +631,57 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(FullBackupState.wait(after: 5_000) == 24 * hour)
     }
 
+    @Test func tryingCountsFromTheFirstTryUntilABackupFinishes() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        #expect(try mac.state()?.tryingSince == nil)
+        let dayLong: TimeInterval = 24 * 60 * 60
+        func warning(_ now: Date) throws -> String? {
+            FullBackupStatus(try mac.state(), isRunning: true, needsSignIn: false, now: now)
+                .menuWarning
+        }
+        let first = day.addingTimeInterval(dayLong)
+        mac.drive.onRequest { _, what in what.hasPrefix("PUT") ? .offline : nil }
+        for days in [0.0, 1, 2, 3.5] {
+            let now = first.addingTimeInterval(days * dayLong)
+            await #expect(throws: URLError.self) { _ = try await mac.backup().run(now: now) }
+            #expect(try mac.state()?.tryingSince == first)
+            #expect(try warning(now) == (days > 3 ? "Backup Has Stopped" : nil))
+        }
+        mac.drive.onRequest { _, _ in nil }
+        let last = first.addingTimeInterval(4 * dayLong)
+        var backup = try mac.backup()
+        backup.timeSince = { _ in .seconds(4 * dayLong) }
+        _ = try await backup.run(now: last)
+        let state = try #require(try mac.state())
+        #expect(state.tryingSince == nil && state.lastFinishedAt == last)
+        let done = last.addingTimeInterval(4 * dayLong)
+        #expect(state.doneAt(now: done) == done)
+        #expect(!state.isStale(now: last.addingTimeInterval(5 * dayLong)))
+        #expect(state.isStale(now: last.addingTimeInterval(7.5 * dayLong)))
+        #expect(try mac.backup().isDue(now: last.addingTimeInterval(4 * dayLong)))
+    }
+
+    @Test func aWrongEndOrFirstTryIsCorrectedInTheFileOnce() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let ahead = day.addingTimeInterval(1_000_000)
+        let now = day.addingTimeInterval(60)
+        try FullBackupState.change(in: mac.folder) { state in
+            state?.lastDoneAt = ahead
+            state?.tryingSince = ahead
+        }
+        let noticed = try FullBackupState.noticingDatesAhead(in: mac.folder, now: now)
+        let saved = try #require(try mac.state())
+        #expect(noticed == saved && saved.lastDoneAt == now && saved.tryingSince == now)
+        #expect(saved.lastFinishedAt == day && saved.datesClearedAt == nil)
+        let later = now.addingTimeInterval(60)
+        #expect(try FullBackupState.noticingDatesAhead(in: mac.folder, now: later) == saved)
+        #expect(try mac.state() == saved)
+    }
+
     @Test func aDriveWithoutRoomIsNoticedBeforeEveryCopy() async throws {
         let mac = try BackedUpMac()
         try await mac.backup().turnOn(code: mac.code, now: day)

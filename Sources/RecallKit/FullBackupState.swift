@@ -15,6 +15,8 @@ public struct FullBackupState: Codable, Equatable, Sendable {
     public var lockedKeys: Data
     public var turnedOnAt: Date
     public var lastFinishedAt: Date?
+    var lastDoneAt: Date?
+    var tryingSince: Date?
     public var failedAt: Date?
     var failures: Int?
     public var olderBackups: [UUID]?
@@ -73,9 +75,22 @@ public struct FullBackupState: Codable, Equatable, Sendable {
 
     public func isStale(now: Date) -> Bool {
         if lastFinishedAt == nil, datesClearedAt != nil { return true }
-        guard let last = Self.past(lastFinishedAt ?? missingSince ?? turnedOnAt, now: now)
+        guard let last = Self.past(doneAt(now: now) ?? missingSince ?? turnedOnAt, now: now)
         else { return true }
         return now.timeIntervalSince(last) > Self.staleAfter
+    }
+
+    func doneAt(now: Date) -> Date? {
+        lastFinishedAt.map { max($0, Self.past(lastDoneAt, now: now) ?? $0) }
+    }
+
+    func hasTriedTooLong(now: Date) -> Bool {
+        guard let since = Self.past(tryingSince, now: now) else { return false }
+        return now.timeIntervalSince(since) > Self.staleAfter
+    }
+
+    mutating func noteTry(at now: Date) {
+        tryingSince = Self.past(tryingSince, now: now) ?? now
     }
 
     static func past(_ date: Date?, now: Date) -> Date? {
@@ -96,7 +111,13 @@ public struct FullBackupState: Codable, Equatable, Sendable {
         [lastFinishedAt, recordingsThrough, datesClearedAt].contains { isAhead($0, now: now) }
     }
 
+    func hasCountsAhead(now: Date) -> Bool {
+        isAhead(lastDoneAt, now: now) || isAhead(tryingSince, now: now)
+    }
+
     mutating func forgetDatesAhead(now: Date) {
+        if isAhead(lastDoneAt, now: now) { lastDoneAt = now }
+        if isAhead(tryingSince, now: now) { tryingSince = now }
         guard hasDatesAhead(now: now) else { return }
         datesClearedAt = Self.past(datesClearedAt, now: now) ?? now
         lastFinishedAt = Self.past(lastFinishedAt, now: now)
@@ -111,7 +132,8 @@ public struct FullBackupState: Codable, Equatable, Sendable {
         -> FullBackupState?
     {
         let state = try load(in: dataDirectory)
-        guard let state, state.hasDatesAhead(now: now) else { return state }
+        guard let state, state.hasDatesAhead(now: now) || state.hasCountsAhead(now: now)
+        else { return state }
         let changed = try? change(in: dataDirectory) { state in
             state?.forgetDatesAhead(now: now)
             return state

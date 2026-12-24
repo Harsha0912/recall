@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var recordingsRoundAt: Date?
     var couldNotCheckRecordings = false
     var isBackingUp = false
+    var runningBackupChecks = AppDelegate.runningBackupSchedule
     var isRemovingOlderBackup = false
     var backupRemovals = 0
     var backupRefresh = 0
