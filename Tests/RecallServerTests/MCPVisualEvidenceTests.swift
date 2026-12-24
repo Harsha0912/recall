@@ -115,6 +115,15 @@ struct MCPVisualEvidenceTests {
                     )
                 ]
             },
+            SourceCase(name: "password app", expected: .protected) { start in
+                [
+                    VisualFixture.moment(
+                        at: start.addingTimeInterval(-1),
+                        until: start.addingTimeInterval(9),
+                        bundleID: "com.lastpass.lastpassmacdesktop"
+                    )
+                ]
+            },
             SourceCase(
                 name: "private window",
                 expected: .protected,
