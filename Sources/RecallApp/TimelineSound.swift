@@ -37,6 +37,7 @@ struct TimelineChanged: Error {}
 struct TimelineClip: Sendable {
     let source: TimelineSource
     let data: Data?
+    var isUnreached = false
 
     @concurrent
     static func load(
@@ -53,10 +54,15 @@ struct TimelineClip: Sendable {
             guard try TimelineEvidence.stored(item.source, database: database) == item.source
             else { throw TimelineChanged() }
             guard let wanted = speech[source] else { continue }
-            let data = try await clip(wanted, files: &files, context: context, offloaded: offloaded)
+            let (data, isUnreached) = try await clip(
+                wanted,
+                files: &files,
+                context: context,
+                offloaded: offloaded
+            )
             guard try TimelineEvidence.stored(item.source, database: database) == item.source
             else { throw TimelineChanged() }
-            clips.append(TimelineClip(source: source, data: data))
+            clips.append(TimelineClip(source: source, data: data, isUnreached: isUnreached))
         }
         return clips
     }
@@ -66,13 +72,13 @@ struct TimelineClip: Sendable {
         files: inout [String: Data],
         context: CaptureContext,
         offloaded: OffloadedMedia?
-    ) async throws -> Data? {
+    ) async throws -> (Data?, isUnreached: Bool) {
         let database = context.database
         let segment = wanted.segment
         do {
             guard let id = segment.id,
                 try wanted.isCurrent(in: database)
-            else { return nil }
+            else { return (nil, false) }
             if files[segment.file] == nil {
                 try await offloaded?.ensure(segment.file) {
                     try database.audioSegments.segment(id: id) == segment
@@ -80,15 +86,15 @@ struct TimelineClip: Sendable {
                 try Task.checkCancellation()
                 files[segment.file] = try context.mediaFiles.store().read(segment.file)
             }
-            guard let bytes = files[segment.file] else { return nil }
+            guard let bytes = files[segment.file] else { return (nil, false) }
             let clip = try await BoundedAudio.clip(data: bytes, range: wanted.range)
             guard try wanted.isCurrent(in: database)
-            else { return nil }
-            return clip
+            else { return (nil, false) }
+            return (clip, false)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            return nil
+            return (nil, DriveProblem.isOffline(error))
         }
     }
 }

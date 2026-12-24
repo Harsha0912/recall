@@ -237,7 +237,7 @@ func anOpenPageDropsItsPictureWhenOnlyThePictureIsDeleted() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
-func aPictureThatCouldNotBeFetchedIsNotCalledGone() async throws {
+func aPictureThatNeedsTheInternetSaysSo() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
     try fixture.screen(0)
@@ -265,5 +265,5 @@ func aPictureThatCouldNotBeFetchedIsNotCalledGone() async throws {
     #expect(asked.withLock { $0 } == [segment.file])
     #expect(again.canShowDetails)
     #expect(again.image == nil)
-    #expect(again.previewMessage == "Recall couldn’t load this frame.")
+    #expect(again.previewMessage == OpeningProblem.unreachedVideo(.openAgain))
 }

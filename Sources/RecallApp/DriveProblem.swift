@@ -67,10 +67,14 @@ struct DriveProblem: Equatable {
             "config.json is missing from Recall’s data folder, but Recall still uses time or space limits from it. Put the file back, then try again."
         case StorageError.keychain, StorageError.keyNotSaved:
             "Recall couldn’t use its Google sign-in in this Mac’s Keychain. Try again, and unlock the Keychain if macOS asks."
-        case let error as URLError where offline.contains(error.code):
+        case _ where isOffline(error):
             "Recall couldn’t reach Google. Check your internet connection, then try again."
         default: ProblemAlert.advice(for: error)
         }
+    }
+
+    static func isOffline(_ error: any Error) -> Bool {
+        (error as? URLError).map { offline.contains($0.code) } ?? false
     }
 
     private static let offline: Set<URLError.Code> = [
