@@ -312,7 +312,7 @@ extension AppDelegate {
         alert.messageText = "Turn off Google Drive anyway?"
         alert.informativeText = question
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Turn Off Anyway").hasDestructiveAction = true
+        alert.addButton(withTitle: "Turn Off Anyway").markDestructive()
         NSApp.activate()
         return alert.runModal() == .alertSecondButtonReturn
     }
