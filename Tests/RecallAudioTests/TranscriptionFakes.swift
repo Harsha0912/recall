@@ -7,20 +7,34 @@ actor ScriptedEngine: TranscriptionEngine {
     nonisolated let tier = HardwareTier.light
     private let script: @Sendable ([Float]) throws -> [TranscriptSegment]
     private(set) var calls = 0
+    private var held: Bool
+    private var waiting: [CheckedContinuation<Void, Never>] = []
     let log: CallLog
 
     init(
         log: CallLog = CallLog(),
+        held: Bool = false,
         script: @escaping @Sendable ([Float]) throws -> [TranscriptSegment]
     ) {
         self.log = log
+        self.held = held
         self.script = script
     }
 
     func prepare() async throws {}
 
+    func letGo() {
+        held = false
+        let all = waiting
+        waiting = []
+        all.forEach { $0.resume() }
+    }
+
     func transcribe(samples: [Float]) async throws -> [TranscriptSegment] {
         calls += 1
+        if held {
+            await withCheckedContinuation { waiting.append($0) }
+        }
         await log.add("engine")
         return try script(samples)
     }

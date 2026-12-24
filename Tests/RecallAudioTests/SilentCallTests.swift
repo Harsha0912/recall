@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -46,6 +47,18 @@ private func peak(_ samples: [Float]) -> Float {
     samples.reduce(0) { max($0, abs($1)) }
 }
 
+private func letGo(_ engine: ScriptedEngine, onceAsked clips: Int) async throws {
+    do {
+        try await waitUntil("every kept clip to be listened to") {
+            await engine.calls >= clips
+        }
+    } catch {
+        await engine.letGo()
+        throw error
+    }
+    await engine.letGo()
+}
+
 @Test(arguments: SilentCall.allCases)
 private func aCallFedThroughFakeInputsKeepsEachRouteApartThroughToSearch(
     call: SilentCall
@@ -56,7 +69,7 @@ private func aCallFedThroughFakeInputsKeepsEachRouteApartThroughToSearch(
     let near = TestAudio.syllables(seconds: Double(seconds))
     let far = near.map { $0 / 2 }
     let loud = (peak(near) + peak(far)) / 2
-    let engine = ScriptedEngine { samples in
+    let engine = ScriptedEngine(held: true) { samples in
         let text = peak(samples) > loud ? "saffron harbour" : "cobalt lantern"
         return [TranscriptSegment(start: 1, end: 3, text: text)]
     }
@@ -85,8 +98,10 @@ private func aCallFedThroughFakeInputsKeepsEachRouteApartThroughToSearch(
     let start = Date()
     mic.push(near, startingAt: start)
     system.push(far, startingAt: start)
+    async let answers: Void = letGo(engine, onceAsked: call.kept.count)
     await recorder.stop()
     await recorder.waitForChunkHandler()
+    try await answers
     await pipeline.waitUntilIdle()
 
     #expect(check.asked == call.heard.count)
