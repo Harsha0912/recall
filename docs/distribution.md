@@ -2,12 +2,12 @@
 
 ## Install from the download
 
-Recall 1.0.1 runs on Apple Silicon Macs with macOS 14 or later. You won’t need the App Store, Terminal or Xcode. The app is signed with a Developer ID and notarized by Apple, and it can update itself.
+Recall runs on Apple Silicon Macs with macOS 14 or later. You won’t need the App Store, Terminal or Xcode. The app is signed with a Developer ID and notarized by Apple, and it can update itself.
 
 **Already using Recall?** Follow [Upgrade an existing copy](#upgrade-an-existing-copy) instead.
 
-1. Download `Recall-1.0.1.dmg` from the [latest release](https://github.com/Harsha0912/recall/releases/latest). The automatic **Source code** archives are for [building with Xcode](../README.md#build-from-source).
-2. Double-click the DMG in Downloads. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
+1. Download `Recall.dmg` from the [latest release](https://github.com/Harsha0912/recall/releases/latest). The automatic **Source code** archives are for [building with Xcode](../README.md#build-from-source).
+2. Double-click the DMG you just downloaded. An older one in Downloads can have almost the same name. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
 3. In Finder, eject the Recall disk. Open the Applications folder you used and double-click **Recall**.
 4. macOS asks whether you want to open an app downloaded from the internet. Choose **Open**. If macOS says it can’t verify the developer, or reports damage or malware, stop and don’t open it. The download may be damaged or not ours. Delete it and download it again from the link above.
 5. Look for **Welcome to Recall** and the Recall icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
@@ -19,7 +19,7 @@ If you see **Open Recall from Applications**, choose **Close This Copy**. Open t
 
 RC4 and copies you built yourself can’t update to the signed download on their own. Move by hand once, with these steps. To keep building from source, follow the [source upgrade steps](../README.md#upgrade).
 
-1. In Finder, check **Applications**, then choose **Go → Home** and check the **Applications** folder there too. The source installer normally uses the second one. Installing in a different folder leaves two copies. If both exist or you chose a custom folder, identify the copy you use before continuing. If you built Recall from code newer than 1.0.1, keep your copy.
+1. In Finder, check **Applications**, then choose **Go → Home** and check the **Applications** folder there too. The source installer normally uses the second one. Installing in a different folder leaves two copies. If both exist or you chose a custom folder, identify the copy you use before continuing. If you built Recall from code newer than the latest release, keep your copy.
 2. Choose **Quit Recall** from the Recall menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
 3. The download has a different signer than RC4 or your own build. macOS asks for your Mac login password so the new copy can read **Recall database key** in your Keychain, and then again for **Recall media key**: choose **Always Allow** both times. You also allow the permissions again: choose **Allow…** next to Accessibility and Screen & System Audio Recording in Recall, even if the switch in System Settings already looks on. That switch can belong to the old copy. For the microphone, use the button next to it. If Recall still says access is missing, turn the switch off and on, then reopen Recall. If you choose **Deny** for the Keychain, nothing is deleted. Quit Recall, open it again and choose **Always Allow**.
 4. If you use the command line or an AI connection, check which copy it opens. The source installer's default link at `~/.local/bin/recall` continues to point at the original location. Keep that location, or update your connections before using a moved copy.
@@ -36,6 +36,8 @@ The rest of this guide is for making a release. The release tools require a sign
 | `updates/Recall-<version>.zip` | Sparkle updates. The same stapled app as in the disk image. |
 | `SHA256SUMS` | SHA-256 of both archives, in `shasum -a 256` format. |
 | `release.json` | Version, build, revision, schema, minimum macOS, architectures, team, designated requirement, cdhash, sizes and checksums. |
+
+When you publish a release, also upload a copy of the disk image named `Recall.dmg`. Make the copy outside the release folder, because `verify` refuses extra files. Then [one address](https://github.com/Harsha0912/recall/releases/latest/download/Recall.dmg) gives the newest version.
 
 Recall runs on Apple Silicon Macs with macOS 14 or newer. The release step refuses any code that has no arm64 slice or that needs a newer macOS than the app's `LSMinimumSystemVersion`.
 
@@ -116,7 +118,7 @@ Run it from the revision the release was made from. This needs no credentials. I
 
 ## Optional command-line tools
 
-To check the disk image, run `shasum -a 256 Recall-<version>.dmg` in its folder and compare the result with the line in `SHA256SUMS`.
+To check the disk image, download `Recall.dmg` and `SHA256SUMS` from the same release. Run `shasum -a 256 Recall.dmg` in the download's folder. If your browser gave the file another name, such as `Recall (1).dmg`, use that name in quotes. The result must match the line for `Recall-<version>.dmg` in `SHA256SUMS`. It is the same file under two names.
 
 To use the `recall` command, link it onto your PATH.
 
