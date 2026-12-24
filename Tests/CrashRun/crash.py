@@ -94,6 +94,23 @@ def read_hangs(final=False):
         show_sample(path)
 
 
+def threads(path, most=170):
+    text = path.read_text(errors="replace").split("Call graph:", 1)[-1].split("Total number in stack", 1)[0]
+    groups, shown = [], 0
+    for line in text.splitlines():
+        if " Thread_" in line:
+            groups.append([line])
+        elif groups:
+            groups[-1].append(line)
+    for group in groups:
+        ours = [line for line in group if "(in RecallApp)" in line]
+        for line in [group[0], *ours[:3], *ours[3:][-5:], *group[1:][-3:]]:
+            shown += 1
+            if shown <= most:
+                say("     ", line.strip(" +!:|")[:170])
+    say(f"      {len(groups)} threads, {shown} lines")
+
+
 def show_sample(path):
     lines = path.read_text(errors="replace").split("Call graph:", 1)[-1].splitlines()[1:]
     main = lines[: next((n for n, line in enumerate(lines[1:], 1) if " Thread_" in line), len(lines))]
@@ -117,6 +134,7 @@ class Recall:
             file.write_text(json.dumps(settings))
             file.chmod(0o600)
         self.process, self.memory, self.starts, self.old = None, [], 0, None
+        self.held = False
 
     def start(self, wait=8, welcome=False):
         self.starts += 1
@@ -205,7 +223,7 @@ class Recall:
             delivered = menu(self, "Quit Recall", pressed=True)
         else:
             self.process.send_signal(signal.SIGKILL if how == "kill" else signal.SIGTERM)
-        sampled = None
+        sampled, looks = None, [20, 40]
         while self.process.poll() is None and time.time() - began < limit and delivered:
             if asked and asked.poll() is not None and time.time() - began > 3:
                 delivered = "not running" not in asked.stdout.read()
@@ -215,6 +233,8 @@ class Recall:
                 sampled = work / f"slow-quit-{self.process.pid}.txt"
                 stopping = self.state().get("sources") or []
                 sampler = spawn("/usr/bin/sample", str(self.process.pid), "1", "-file", str(sampled))
+            if looks and time.time() - began > looks[0]:
+                self.look(f"{how} after {looks.pop(0)} s")
             time.sleep(0.1)
         took = time.time() - began
         if sampler:
@@ -235,8 +255,8 @@ class Recall:
             problem("DID NOT QUIT", f"{how} after {limit} s")
             if sampled and sampled.exists():
                 show_sample(sampled)
-            self.process.kill()
-            self.process.wait()
+            self.look(f"{how}, before the force-quit")
+            self.force()
         elif took > 5:
             counts[f"slow quit by {how}"] += 1
             if took > 20:
@@ -253,13 +273,66 @@ class Recall:
             except subprocess.TimeoutExpired:
                 problem("NO ANSWER", "recall quit")
                 asked.kill()
-        code = self.process.returncode
+        code = self.process.returncode or 0
         if how != "kill" and code < 0 and code not in (-signal.SIGKILL, -signal.SIGTERM):
             problem("CRASHED WHILE QUITTING", f"{how} signal {-code}")
         quits.append(took)
         for line in stopping if took > 5 else []:
             say("    AT 5 S", line.replace("\n", " ")[:200])
         quit_after_call(self, how, began, took)
+
+    def processes(self, moment):
+        pid = str(self.process.pid)
+        for line in run("/bin/ps", "-axo", "pid,ppid,stat,wchan,etime,command")[1].splitlines():
+            if pid in line.split()[:2] or any(name in line for name in ("index worker", "recall quit", "replayd", "WindowServer", "VTEncoder", "VTDecoder", "coreaudiod")):
+                say(f"    PROCESS {moment}", line.strip()[:170])
+
+    def look(self, label):
+        folder = work / "stuck"
+        folder.mkdir(exist_ok=True)
+        pid, name = str(self.process.pid), f"{len(quits)}-{int(time.time())}"
+        counts["looked at a stuck quit"] += 1
+        say(f"  LOOK {label}, at {time.time():.1f}, {len(quits)} quits and kills before, pid {pid}, load {os.getloadavg()[0]:.1f}")
+        self.processes("now")
+        file = self.data / "app-status.json"
+        if file.exists():
+            say(f"    STATE written {time.time() - file.stat().st_mtime:.0f} s ago")
+        for line in self.state().get("sources") or []:
+            say("     ", line.replace("\n", " ")[:170])
+        for line in [line for line in self.log.read_text(errors="replace").splitlines() if "QUITLOG" in line][-32:]:
+            say("     ", line[:170])
+        path = folder / f"sample-{name}.txt"
+        run("/usr/bin/sample", pid, "1", "-file", str(path), limit=25)
+        if path.exists():
+            threads(path)
+        for other in ("replayd", "WindowServer", "VTEncoderXPCService"):
+            found = run("/usr/bin/pgrep", "-x", other)[1].split()
+            if found:
+                path = folder / f"{other}-{name}.txt"
+                run("/usr/bin/sudo", "-n", "/usr/bin/sample", found[0], "1", "-file", str(path), limit=25)
+        self.kernel(name)
+
+    def kernel(self, name):
+        dump = work / "stuck" / f"spindump-{name}.txt"
+        code, text = run("/usr/bin/sudo", "-n", "/usr/sbin/spindump", str(self.process.pid), "1", "10", "-onlyTarget", "-file", str(dump), limit=60)
+        say(f"    SPINDUMP {code} {dump.name if dump.exists() else text[-200:]}")
+        return dump
+
+    def force(self):
+        self.process.kill()
+        began = time.time()
+        for moment in (1, 5, 30, 60):
+            try:
+                self.process.wait(max(0.1, moment - (time.time() - began)))
+                say(f"  FORCE-QUIT worked after {time.time() - began:.1f} s")
+                return
+            except subprocess.TimeoutExpired:
+                self.processes(f"{moment} s after the force-quit")
+        self.held = True
+        problem("FORCE-QUIT DID NOT END IT", "60 s")
+        dump = self.kernel("held")
+        for line in dump.read_text(errors="replace").splitlines()[:260] if dump.exists() else []:
+            say("     ", line[:170])
 
     def state(self):
         try:
@@ -732,6 +805,9 @@ def quits_while_writing(recall, length):
         total = checked(recall, total)
         if total is None:
             say("THE HISTORY CANNOT BE CHECKED, stopping this session")
+            return
+        if recall.held:
+            say(f"RECALL IS STILL THERE, stopping this session, history rows {total}")
             return
     go.unlink(missing_ok=True)
     recall.env.pop("CRASH_WRITER")

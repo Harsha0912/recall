@@ -1,11 +1,11 @@
-name: Stress run 3
+name: Stuck quit
 
 on:
   push:
-    branches: [test/stress-run-3]
+    branches: [test/stuck-quit]
 
 concurrency:
-  group: stress-run-3
+  group: stuck-quit
   cancel-in-progress: false
 
 permissions:
@@ -14,19 +14,26 @@ permissions:
 jobs:
   quits:
     strategy:
-      max-parallel: 2
       fail-fast: false
       matrix:
         include:
-          - name: quits-1
+          - name: old-111
             seed: 111
-          - name: quits-2
+            app: c937c08780d66260ce9f98bca40b288e018e85b9
+          - name: new-111
+            seed: 111
+            app: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
+          - name: old-115
             seed: 115
+            app: c937c08780d66260ce9f98bca40b288e018e85b9
+          - name: new-115
+            seed: 115
+            app: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
     name: ${{ matrix.name }}
     runs-on: macos-26
     timeout-minutes: 180
     env:
-      APP: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
+      APP: ${{ matrix.app }}
       RECALL_CLOUD_JOB: "1"
       WORK: /private/tmp/recallcrash
     steps:
@@ -48,5 +55,7 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: ${{ matrix.name }}
-          path: ${{ runner.temp }}/${{ matrix.name }}.log
+          path: |
+            ${{ runner.temp }}/${{ matrix.name }}.log
+            /private/tmp/recallcrash/stuck
           retention-days: 3

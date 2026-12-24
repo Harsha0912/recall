@@ -46,6 +46,7 @@ once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand
 line = "                self.context = context\n"
 once("Sources/RecallApp/AppDelegate.swift", line, line + "                CrashWriter.start(context.database, in: directory)\n")
 P
+/usr/bin/python3 -I "$here/quit_log.py" || finish 28
 build test
 app="$work/app/build/Recall.app"
 /usr/bin/plutil -replace CFBundleIdentifier -string test.example.recall-crash "$app/Contents/Info.plist"
