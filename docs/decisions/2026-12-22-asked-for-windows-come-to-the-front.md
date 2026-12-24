@@ -40,5 +40,20 @@ follows by itself.
 If Recall's history can't be reached after Try Again, or the Mac is locked by then, the message stays
 as it was before: polite, with nothing given back.
 
+**Setup comes back after a permission.** After macOS's microphone question Finder covered the setup
+window, and after the Accessibility switch System Settings did. People had to look for it. When a
+permission arrives that someone asked for in setup, or they say no to the microphone question, the
+window goes on top again, without making Recall the active app. It does so at once and, unless
+System Settings is in front by then, twice more within about a second, because macOS can put Finder in
+front just after the answer. While System Settings runs and a question from macOS is still open, it
+waits. After about 10 seconds it gives up. It stays back if an app other than Finder,
+System Settings or macOS's own questions is in front, or if another Recall window has the keyboard. It
+stops as soon as someone presses another **Allow…** or opens System Settings. It does nothing at login,
+after an update, or when a permission only flickers. If macOS goes back to another app by itself after
+the question, the window stays behind too: Recall can't tell that from someone who went there. Screen
+recording is left out, because macOS then asks to **Quit & Reopen**, and that brings setup back as
+before. macOS doesn't tell Recall when its window picker question is answered, so nothing
+changes there.
+
 The meeting notes window still uses the polite call. It's being redesigned, and coming to the front
 would need the same way back when it closes.

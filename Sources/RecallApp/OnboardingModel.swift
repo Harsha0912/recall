@@ -25,7 +25,10 @@ final class OnboardingModel {
     @ObservationIgnored private let checkPause: () -> Bool
     @ObservationIgnored private let checkUnfinished: () -> Bool
     @ObservationIgnored private var changedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var asked: Set<Permission> = []
     @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
+    @ObservationIgnored var answered: @MainActor () -> Void = {}
+    @ObservationIgnored var leaves: @MainActor () -> Void = {}
 
     init(
         loginItem: LoginItem = .system,
@@ -109,6 +112,9 @@ final class OnboardingModel {
     func refresh() {
         let kept = keepsRecording
         steps = OnboardingStep.steps(for: check(), permissions: permissions)
+        let arrived = asked.subtracting(missing)
+        asked.subtract(arrived)
+        if !arrived.isEmpty { answered() }
         let hidden = menuBarItemShown() == false
         if hidden != menuBarIconHidden {
             menuBarIconHidden = hidden
@@ -216,14 +222,19 @@ final class OnboardingModel {
 
     func allow(_ permission: Permission) async {
         guard permissions.contains(permission) else { return }
+        leaves()
+        let before = check().state(of: permission)
+        if before != .granted, permission != .screenRecording { asked.insert(permission) }
         guard !PermissionGuide.guided.contains(permission) else { return guide(permission) }
         endGuide()
-        let before = check().state(of: permission)
         await ask(permission)
         refresh()
         let after = check().state(of: permission)
-        if before == .denied, after != .granted, let url = permission.settingsURL {
+        guard after != .granted else { return }
+        if before == .denied, let url = permission.settingsURL {
             openSettings(url)
+        } else if before == .notAsked, after == .denied {
+            answered()
         }
     }
 

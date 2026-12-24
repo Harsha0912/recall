@@ -16,6 +16,8 @@ struct PermissionGuideDesktop: Equatable {
         "com.apple.appkit.xpc.openAndSavePanelService",
     ]
 
+    static let nobody: pid_t = -1
+
     static let ownLayers: Set<Int> = [
         Int(CGWindowLevelForKey(.normalWindow)), Int(CGWindowLevelForKey(.floatingWindow)),
     ]
@@ -67,12 +69,12 @@ struct PermissionGuideDesktop: Equatable {
     }
 
     @MainActor
-    static func current() -> Self {
+    static func current(own: pid_t = getpid()) -> Self {
         let settings = NSRunningApplication.runningApplications(
             withBundleIdentifier: settingsBundle
         ).first { !$0.isTerminated }
         guard let settings else {
-            return read(windows: [], settingsProcess: nil, frontmost: nil, own: getpid())
+            return read(windows: [], settingsProcess: nil, frontmost: nil, own: own)
         }
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let list =
@@ -103,7 +105,7 @@ struct PermissionGuideDesktop: Equatable {
             windows: windows,
             settingsProcess: settings.processIdentifier,
             frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            own: getpid()
+            own: own
         )
     }
 }
