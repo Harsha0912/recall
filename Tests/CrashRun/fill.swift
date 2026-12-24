@@ -1,0 +1,93 @@
+import ArgumentParser
+import Foundation
+import RecallCore
+import RecallKit
+import RecallStorage
+
+struct FillCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "fill")
+
+    @OptionGroup var data: DataOptions
+    @Argument var count: Int
+
+    func run() throws {
+        let directory = data.directory
+        try TestHooksGate.check(directory)
+        guard let database = try RecallDatabase.openExisting(in: directory) else {
+            throw ValidationError("No history yet.")
+        }
+        let words = [
+            "plan", "garden", "budget", "supplier", "delivery", "office", "travel", "repair",
+            "contract", "design", "launch", "meeting", "invoice", "survey", "hotel", "training",
+            "schedule", "customer", "report", "price",
+        ]
+        let apps = [
+            ("Notes", "com.apple.Notes"), ("Safari", "com.apple.Safari"),
+            ("Terminal", "com.apple.Terminal"), ("Mail", "com.apple.mail"),
+            ("Chat", "test.example.hidden"), ("Preview", "com.apple.Preview"),
+        ]
+        var seed: UInt64 = 11
+        func next(_ limit: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(limit))
+        }
+        let end = Date().addingTimeInterval(-1_800)
+        let step = 60.0 * 86_400 / Double(count)
+        for index in 0..<count {
+            let app = apps[(index / 9) % apps.count]
+            let lines = (0..<12).map { _ in
+                (0..<9).map { _ in words[next(words.count)] }.joined(separator: " ")
+            }
+            let host = index % 20 == 0 ? "hidden.example" : "site\(next(40)).example"
+            try database.moments.insert(
+                Moment(
+                    timestamp: end.addingTimeInterval(-step * Double(count - index)),
+                    appName: app.0,
+                    bundleID: app.1,
+                    windowTitle: "\(words[next(20)]) \(words[next(20)]) \(index / 9)",
+                    url: app.0 == "Safari" ? "https://\(host)/page\(next(300))" : nil,
+                    text: lines.joined(separator: "\n") + "\nitem \(index)",
+                    source: .accessibility
+                )
+            )
+        }
+        print("FILLED \(count)")
+    }
+}
+
+struct CallSoundCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "call-sound")
+
+    @OptionGroup var data: DataOptions
+    @Argument var from: Double
+    @Argument var to: Double
+
+    func run() throws {
+        let directory = data.directory
+        try TestHooksGate.check(directory)
+        guard let database = try RecallDatabase.openExisting(in: directory) else {
+            throw ValidationError("No history yet.")
+        }
+        let clips = try database.audioSegments.segments(
+            from: Date(timeIntervalSince1970: from),
+            to: Date(timeIntervalSince1970: to)
+        ).filter { $0.stream == .system }
+        let last = clips.map(\.endedAt.timeIntervalSince1970).max() ?? 0
+        print("CLIPS \(clips.count) LAST \(last)")
+    }
+}
+
+struct CrashCheckCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "crash-check")
+
+    @OptionGroup var data: DataOptions
+
+    func run() throws {
+        let directory = data.directory
+        try TestHooksGate.check(directory)
+        guard let database = try RecallDatabase.openExisting(in: directory) else {
+            throw ValidationError("No history yet.")
+        }
+        print(try crashCheck(database))
+    }
+}

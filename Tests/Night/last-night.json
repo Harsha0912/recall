@@ -1,0 +1,51 @@
+{
+ "fresh": {
+  "plan": "fresh",
+  "quits": 109,
+  "over 5 s": 7,
+  "slowest": 14.2,
+  "slowest without stuck": 14.2,
+  "hangs": 32,
+  "slowest answer": 13.41
+ },
+ "big": {
+  "plan": "big",
+  "quits": 128,
+  "over 5 s": 13,
+  "slowest": 28.5,
+  "slowest without stuck": 28.5,
+  "hangs": 59,
+  "slowest answer": 13.98
+ },
+ "permissions": {
+  "plan": "permissions",
+  "quits": 48,
+  "over 5 s": 4,
+  "slowest": 9.0,
+  "slowest without stuck": 9.0,
+  "hangs": 18,
+  "slowest answer": 15.21
+ },
+ "quits-1": {
+  "plan": "quits",
+  "quits": 722,
+  "over 5 s": 0,
+  "slowest": 1.9,
+  "slowest without stuck": 1.9,
+  "hangs": 1,
+  "slowest answer": 13.86,
+  "history checks": 721,
+  "saves": 120962
+ },
+ "quits-2": {
+  "plan": "quits",
+  "quits": 429,
+  "over 5 s": 1,
+  "slowest": 45.7,
+  "slowest without stuck": 5.0,
+  "hangs": 0,
+  "slowest answer": 1.41,
+  "history checks": 428,
+  "saves": 86940
+ }
+}
