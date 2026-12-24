@@ -102,3 +102,25 @@ private func seededDatabase() throws -> RecallDatabase {
     #expect(plain.results.first?.snippet.contains("**") == true)
     #expect(lines.results.map(\.snippet) == ["Menu / Hotel Arts in Porto / EUR 212 a night"])
 }
+
+@Test(.enabled(if: EmbeddingEngines.isSupported))
+func aSearchModelThatWasRemovedIsNotUsed() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("models-" + UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let setup = MeaningSetup(
+        tier: .light,
+        folder: ModelFolder(root: root) { _ in throw CancellationError() },
+        worker: URL(fileURLWithPath: "/usr/bin/true")
+    )
+    let model = setup.folder.url(for: setup.model)
+    try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+    let search = ServiceSearch.installed(database: try seededDatabase(), setup: setup)
+    #expect(search.supportedModes.contains(.meaning))
+    #expect(search.meaningNote == nil)
+
+    try FileManager.default.removeItem(at: model)
+
+    #expect(!search.supportedModes.contains(.meaning))
+    #expect(search.meaningNote?.contains("is not downloaded yet") == true)
+}

@@ -3,14 +3,19 @@ import Foundation
 import RecallStorage
 
 enum HistoryPlace: Sendable {
-    case database(RecallDatabase)
+    case database(HistoryFileID?)
     case folder(HistoryFileID)
 
     func holds(_ directory: URL) -> Bool {
         switch self {
-        case .database(let database): database.isInPlace
+        case .database(let identity):
+            identity != nil && HistoryFileID(path: Self.path(in: directory)) == identity
         case .folder(let identity): HistoryFileID(path: directory.path) == identity
         }
+    }
+
+    private static func path(in directory: URL) -> String {
+        directory.appendingPathComponent(RecallDatabase.fileName).path
     }
 
     func replace(_ name: String, with data: Data, in directory: URL) throws {
@@ -18,8 +23,10 @@ enum HistoryPlace: Sendable {
         guard folder >= 0 else { throw HistoryMoved() }
         defer { close(folder) }
         switch self {
-        case .database(let database):
-            guard database.isStored(in: folder) else { throw HistoryMoved() }
+        case .database(let identity):
+            guard identity != nil,
+                HistoryFileID(RecallDatabase.fileName, in: folder) == identity
+            else { throw HistoryMoved() }
         case .folder(let identity):
             guard HistoryFileID(".", in: folder) == identity else { throw HistoryMoved() }
         }

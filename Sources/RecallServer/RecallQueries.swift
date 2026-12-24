@@ -10,6 +10,10 @@ package struct ClaudeSharing: Sendable {
 
     package init() {}
 
+    init(startingWith filter: ShareFilter) {
+        lastFilter.withLock { $0 = filter }
+    }
+
     func current(in directory: URL, keeping: @Sendable () -> Bool) throws -> ShareFilter? {
         try lastFilter.withLock { previous in
             let current = try ConfigFile.claudeFilter(in: directory)
@@ -35,7 +39,7 @@ public struct RecallQueries: Sendable {
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
     private var followsSharing = false
-    private let sharing = ClaudeSharing()
+    private var sharing = ClaudeSharing()
     let frameCache = DecryptedSegmentCache()
 
     public init(
@@ -53,6 +57,12 @@ public struct RecallQueries: Sendable {
     }
 
     static let defaultSpan: TimeInterval = 3_600
+
+    func sharing(with session: ClaudeSharing) -> RecallQueries {
+        var shared = self
+        shared.sharing = session
+        return shared
+    }
 
     package func refreshingClaudeFilter(using session: ClaudeSharing? = nil) throws -> RecallQueries
     {

@@ -10,7 +10,8 @@ public struct MCPServer: Sendable {
         case findings(FindingSession)
     }
 
-    private let mode: Mode
+    private var mode: Mode
+    private var held: HeldHistory?
     private let visual: VisualChannel?
     let activity: MCPActivity?
     private let pendingClient = OSAllocatedUnfairLock(initialState: Optional<String>.none)
@@ -19,7 +20,15 @@ public struct MCPServer: Sendable {
         mode = .history(MCPTools(queries: queries, dataFolder: ""))
         visual = nil
         self.activity = activity
-        activity?.follow(queries.database)
+        activity?.follow(queries.database.fileID)
+    }
+
+    package init(holding history: HeldHistory, activity: MCPActivity? = nil) {
+        mode = .history(MCPTools(queries: nil, dataFolder: ""))
+        held = history
+        visual = nil
+        self.activity = activity
+        activity?.follow(history.fileID)
     }
 
     package static func releasedScreenAttempt(in reply: Data) -> UUID? {
@@ -30,7 +39,7 @@ public struct MCPServer: Sendable {
         mode = .history(MCPTools(queries: queries, dataFolder: ""))
         self.visual = visual
         self.activity = activity
-        activity?.follow(queries.database)
+        activity?.follow(queries.database.fileID)
     }
 
     public init(nothingRecordedIn folder: URL, activity: MCPActivity? = nil) {
@@ -51,6 +60,31 @@ public struct MCPServer: Sendable {
         case .finished(let response): return response
         case .request(let parsed): request = parsed
         }
+        guard let held, Self.readsHistory(request) else { return await reply(to: request) }
+        switch held.take() {
+        case .failure(let refusal): return encode(refused(request, refusal))
+        case .success(let queries):
+            defer { held.putBack() }
+            return await reading(queries).reply(to: request)
+        }
+    }
+
+    private static func readsHistory(_ request: Request) -> Bool {
+        ["tools/call", "prompts/get", "resources/read"].contains(request.method)
+    }
+
+    private func reading(_ queries: RecallQueries) -> MCPServer {
+        var server = self
+        server.mode = .history(MCPTools(queries: queries, dataFolder: ""))
+        server.held = nil
+        return server
+    }
+
+    private func refused(_ request: Request, _ refusal: HeldHistory.Refusal) -> JSONRPCReply {
+        .failure(id: request.id, code: -32_603, message: refusal.message)
+    }
+
+    private func reply(to request: Request) async -> Data? {
         switch answer(request) {
         case .ready(let reply):
             return finish(request, reply)
@@ -73,6 +107,16 @@ public struct MCPServer: Sendable {
         case .finished(let response): return response
         case .request(let parsed): request = parsed
         }
+        guard let held, Self.readsHistory(request) else { return replyNow(to: request) }
+        switch held.take() {
+        case .failure(let refusal): return encode(refused(request, refusal))
+        case .success(let queries):
+            defer { held.putBack() }
+            return reading(queries).replyNow(to: request)
+        }
+    }
+
+    private func replyNow(to request: Request) -> Data? {
         switch answer(request) {
         case .ready(let reply):
             return finish(request, reply)
@@ -159,7 +203,7 @@ public struct MCPServer: Sendable {
     }
 
     private func movedReply(to request: Request) -> JSONRPCReply? {
-        guard ["tools/call", "prompts/get", "resources/read"].contains(request.method),
+        guard Self.readsHistory(request),
             case .history(let tools) = mode, let queries = tools.queries,
             !queries.database.isInPlace
         else { return nil }

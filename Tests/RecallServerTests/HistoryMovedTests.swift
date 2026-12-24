@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import RecallStorage
 import RecallTestSupport
@@ -431,4 +432,216 @@ func theRemoteLinkSaysItsHistoryChanged(duringTheRequest: Bool) async throws {
     #expect(MCPServer.releasedScreenAttempt(in: reply.raw) == nil)
     #expect(await user.eventually { $0.statuses.value.values.contains(.failed) })
     #expect(!user.statuses.value.values.contains(.delivered))
+}
+
+private func openFiles(of history: MovableHistory) -> [String] {
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    return (0..<getdtablesize()).compactMap { descriptor in
+        guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
+        let path = String(cString: buffer)
+        return path.contains(history.root.lastPathComponent) ? path : nil
+    }
+}
+
+private func waitUntilClosed(_ held: HeldHistory) async throws {
+    let deadline = ContinuousClock.now + .seconds(60)
+    while held.isOpen, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(!held.isOpen)
+}
+
+extension MovableHistory {
+    fileprivate func held(
+        limit: TimeInterval = 0.02,
+        reopen: (@Sendable () throws -> RecallQueries?)? = nil
+    ) throws -> HeldHistory {
+        HeldHistory(try queries(), limit: limit, reopen: reopen ?? { try queries() })
+    }
+}
+
+@Test func aQuietConnectionClosesItsHistoryAndOpensItForTheNextQuestion() async throws {
+    let history = try MovableHistory()
+    defer { history.remove() }
+    let held = try history.held()
+    let server = MCPServer(
+        holding: held,
+        activity: MCPActivity(dataDirectory: history.folder)
+    )
+    for request in historyRequests {
+        try await waitUntilClosed(held)
+        #expect(openFiles(of: history).isEmpty)
+        let reply = try await ask(server, request)
+        #expect(reply.code == nil && reply.text.contains("Garden"))
+    }
+    #expect(history.hasStatus)
+}
+
+@Test(arguments: HistoryChange.allCases, [false, true])
+func aHistoryThatChangesWhileItIsClosedIsNotAnswered(
+    change: HistoryChange,
+    whileOpening: Bool
+) async throws {
+    let history = try MovableHistory(linked: change == .relinked)
+    defer { history.remove() }
+    let held = try history.held {
+        if whileOpening { try history.apply(change) }
+        let files = FileManager.default
+        guard files.fileExists(atPath: history.folder.path) else { return nil }
+        return try history.queries()
+    }
+    let server = MCPServer(holding: held, activity: MCPActivity(dataDirectory: history.folder))
+    try await waitUntilClosed(held)
+    if !whileOpening { try history.apply(change) }
+    expectMoved(try await ask(server, historyRequests[0]), "\(change)")
+    #expect(!held.isOpen)
+    #expect(!history.hasStatus)
+    if change == .deleted || change == .moved {
+        #expect(!FileManager.default.fileExists(atPath: history.folder.path))
+    }
+}
+
+@Test func theSameHistoryBackInPlaceOpensAgain() async throws {
+    let history = try MovableHistory()
+    defer { history.remove() }
+    let held = try history.held()
+    let server = MCPServer(holding: held)
+    try await waitUntilClosed(held)
+    try history.apply(.moved)
+    expectMoved(try await ask(server, historyRequests[0]), "moved")
+    try FileManager.default.moveItem(at: history.aside, to: history.folder)
+    #expect(try await ask(server, historyRequests[0]).text.contains("Garden"))
+}
+
+@Test func whatWasHiddenOrDeletedWhileTheHistoryWasClosedIsNotShown() async throws {
+    let history = try MovableHistory()
+    defer { history.remove() }
+    try history.save("Vault", app: "example.vault", in: history.open(history.folder))
+    try history.save("Cedar", app: "example.cedar", in: history.open(history.folder))
+    let held = try history.held()
+    let server = MCPServer(holding: held)
+    let before = try await ask(server, historyRequests[0]).text
+    try #require(before.contains("Vault") && before.contains("Cedar"))
+
+    try await waitUntilClosed(held)
+    try history.hide("example.vault", in: history.folder)
+    let hidden = try await ask(server, historyRequests[0]).text
+    #expect(!hidden.contains("Vault") && hidden.contains("Cedar"))
+
+    try await waitUntilClosed(held)
+    try FileManager.default.removeItem(
+        at: history.folder.appendingPathComponent(UserSettings.fileName)
+    )
+    let kept = try await ask(server, historyRequests[0]).text
+    #expect(!kept.contains("Vault") && kept.contains("Cedar"))
+
+    try await waitUntilClosed(held)
+    _ = try history.open(history.folder).deleteRecords(from: .distantPast, to: Date())
+    let deleted = try await ask(server, historyRequests[0]).text
+    #expect(!deleted.contains("Garden") && !deleted.contains("Cedar"))
+}
+
+@Test func rulesFromTheStartStayWhenTheSettingsAreGoneBeforeTheFirstQuestion() async throws {
+    let history = try MovableHistory()
+    defer { history.remove() }
+    try history.save("Vault", app: "example.vault", in: history.open(history.folder))
+    let hidden = ShareFilter(bundleIDs: ["example.vault"])
+    let held = HeldHistory(try history.queries().hiding(hidden), limit: 0.02) {
+        try history.queries()
+    }
+    try await waitUntilClosed(held)
+    try FileManager.default.removeItem(
+        at: history.folder.appendingPathComponent(UserSettings.fileName)
+    )
+    let reply = try await ask(MCPServer(holding: held), historyRequests[0]).text
+    #expect(reply.contains("Garden") && !reply.contains("Vault"))
+}
+
+@Test func aHistoryInUseIsNeverClosed() async throws {
+    let history = try MovableHistory()
+    defer { history.remove() }
+    let held = try history.held()
+    let queries = try held.take().get()
+    _ = try held.take().get()
+    held.putBack()
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(held.isOpen)
+    #expect(try queries.database.moments.moments(from: .distantPast, to: Date()).count == 1)
+    held.putBack()
+    try await waitUntilClosed(held)
+}
+
+@Test(arguments: [
+    #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+    #"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+    #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+    #"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#,
+])
+func whatNeedsNoHistoryDoesNotOpenIt(request: String) async throws {
+    let history = try MovableHistory()
+    defer { history.remove() }
+    let held = try history.held(limit: 0.02) {
+        Issue.record("opened")
+        return nil
+    }
+    let server = MCPServer(holding: held)
+    try await waitUntilClosed(held)
+    #expect(try await ask(server, request).code == nil)
+    #expect(!held.isOpen)
+}
+
+@Test(arguments: [
+    (StorageError.unknownSchemaVersion(99), "newer format"),
+    (.lockWaitTimedOut(path: "/private/place", seconds: 10), "Ask again in a minute"),
+    (.sqlite(code: 5, message: "busy"), "Ask again in a minute"),
+    (.wrongKey, "could not open"),
+])
+func aHistoryThatDoesNotOpenSaysWhyAndIsTriedAgain(error: StorageError, says: String) async throws
+{
+    let history = try MovableHistory()
+    defer { history.remove() }
+    let fails = VisualLocks(true)
+    let held = try history.held {
+        if fails.value { throw error }
+        return try history.queries()
+    }
+    let server = MCPServer(holding: held)
+    try await waitUntilClosed(held)
+    let refused = try await ask(server, historyRequests[0])
+    #expect(refused.code == -32_603 && refused.text.contains(says))
+    #expect(!refused.text.contains("Garden") && !refused.text.contains("/private/place"))
+    fails.update { $0 = false }
+    #expect(try await ask(server, historyRequests[0]).text.contains("Garden"))
+}
+
+@Test func theSearchModelsProcessEndsWithTheHistory() async throws {
+    let history = try MovableHistory()
+    defer { history.remove() }
+    let script = history.root.appendingPathComponent("worker.sh")
+    try "#!/bin/sh\nwhile IFS= read -r line; do echo '{\"ready\":true}'; done\n"
+        .write(to: script, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755],
+        ofItemAtPath: script.path
+    )
+    func start() async throws -> (HeldHistory, Int32) {
+        let engine = WorkerEmbeddingEngine(
+            modelID: "fake",
+            dimensions: 2,
+            maxCharacters: 200,
+            launch: EmbeddingWorkerLaunch(executable: script)
+        )
+        try await engine.prepare()
+        let worker = try #require(await engine.workerProcessIdentifier)
+        var queries = try history.queries()
+        queries.searcher = ServiceSearch(database: queries.database, engine: engine)
+        return (HeldHistory(queries, limit: 0.02) { nil }, worker)
+    }
+    let (held, worker) = try await start()
+    try await waitUntilClosed(held)
+    let deadline = ContinuousClock.now + .seconds(60)
+    while kill(worker, 0) == 0, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(kill(worker, 0) != 0)
 }

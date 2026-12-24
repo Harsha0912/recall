@@ -131,11 +131,18 @@ public struct ServiceSearch: SearchProviding {
 
 extension ServiceSearch {
     public static func installed(database: RecallDatabase, dataDirectory: URL) -> ServiceSearch {
-        let setup = try? MeaningSetup.load(dataDirectory: dataDirectory)
-        return ServiceSearch(
+        guard let setup = try? MeaningSetup.load(dataDirectory: dataDirectory) else {
+            return ServiceSearch(database: database, engine: nil)
+        }
+        return installed(database: database, setup: setup)
+    }
+
+    static func installed(database: RecallDatabase, setup: MeaningSetup) -> ServiceSearch {
+        ServiceSearch(
             database: database,
-            engine: setup?.installedEngine(),
-            unavailableReason: { setup?.unavailableReason ?? "Meaning search is off." }
+            engine: setup.installedEngine(),
+            isReady: { setup.folder.isDownloaded(setup.model) },
+            unavailableReason: { setup.unavailableReason }
         )
     }
 }
