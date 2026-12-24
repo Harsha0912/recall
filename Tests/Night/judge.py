@@ -21,7 +21,7 @@ KNOWN_CAUSES = {
     },
 }
 NIGHT = ["build-use", "quits-1", "quits-2", "fresh", "big", "permissions", "opens-macos-15", "opens-xcode-27", "storage"]
-PLANS = {"quits-1": ("quits", 60, 500), "quits-2": ("quits", 60, 500), "fresh": ("fresh", 60, 55), "big": ("big", 80, 64), "permissions": ("permissions", 30, 24)}
+PLANS = {"quits-1": ("quits", 60, 500), "quits-2": ("quits", 60, 500), "quits-3": ("quits", 60, 500), "fresh": ("fresh", 60, 55), "big": ("big", 80, 64), "permissions": ("permissions", 30, 24)}
 HELD = "RECALL IS STILL THERE"
 PARTS = ("first", "picture", "timeline", "delete", "spoken", "stay")
 
@@ -306,7 +306,7 @@ def compare(verdicts, base):
     print("\nNEXT TO 1.0.1 (0a60703bc, last night)")
     print(f"  {'job':<12} {'quits over 5 s':<24} {'slowest quit':<18} {'hangs over 2 s':<18} slowest answer")
     for name, numbers in now.items():
-        then = base.get(name)
+        then = base.get("quits-1" if name == "quits-3" else name)
         pair = lambda key, unit="": f"{numbers[key]}{unit}, was {then[key]}{unit}" if then else f"{numbers[key]}{unit}"
         both = lambda one: f"{one['over 5 s']} of {one['quits']}"
         print(f"  {name:<12} {both(numbers) + (', was ' + both(then) if then else ''):<24} {pair('slowest without stuck', ' s'):<18} {pair('hangs'):<18} {pair('slowest answer', ' s')}")
@@ -359,10 +359,10 @@ built = next((one.program for one in verdicts if one.job == "build-use"), None)
 for one in verdicts:
     if not options.old and one.job in PLANS and (not one.program or built and one.program != built or not built and "build-use" in (options.jobs or NIGHT)):
         one.stops.append("it did not run the program that was built")
-pair = [one for one in verdicts if one.job in ("quits-1", "quits-2")]
+pair = [one for one in verdicts if one.job in ("quits-1", "quits-2", "quits-3")]
 done = sum(one.numbers.get("quits", 0) for one in pair)
-if not options.old and not options.short and len(pair) == 2 and done < 600:
-    pair[-1].open.append(f"both quit jobs together only did {done} quits, at least 600 are needed")
+if not options.old and not options.short and len(pair) >= 2 and done < 600:
+    pair[-1].open.append(f"the quit jobs together only did {done} quits, at least 600 are needed")
 counts = [(sum("stuck quit" in text or "video driver hang" in text for text in one.named + one.open if "quits" in one.numbers), one.numbers["quits"]) for one in verdicts if one.numbers.get("plan") == "quits"]
 stuck, all_quits = (sum(column) for column in zip(*counts)) if counts else (0, 0)
 left_out = [name for name in NIGHT if name not in options.jobs] if options.jobs else []
@@ -377,6 +377,8 @@ if all_quits:
     before, among = KNOWN_CAUSES["video driver hang"]["before"]
     chance = rarer(stuck, all_quits, before, among) if stuck else 1
     print(f"  stuck quits in the quit jobs: {stuck} in {all_quits} quits, 1.0.1 had {before} in about {among}; chance of so many without a change {chance:.0%}")
+    if not options.old and len(pair) >= 2 and 600 <= done < 1000:
+        print("  under 1,000 quits: start one more quit job, quits-3, if it can end by 8:30 PM. This doesn't hold the result back")
     if chance < 0.05:
         tell = True
         print("  TELL HUNTERS AT ONCE: more stuck quits than on 1.0.1")
