@@ -1,0 +1,224 @@
+name: Some tests
+
+on:
+  push:
+    branches: [test/some-tests]
+
+concurrency:
+  group: some-tests
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  some-tests:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: plan
+
+      - name: Read the plan
+        id: plan
+        run: |
+          /usr/bin/python3 -I - plan/Tests/Some/plan.json "$RUNNER_TEMP/plan.json" <<'P'
+          import json, os, re, sys
+
+          def once(pairs):
+              if len({key for key, _ in pairs}) != len(pairs):
+                  sys.exit("The plan names something twice.")
+              return dict(pairs)
+
+          def words(plan, key, pattern):
+              value = plan.get(key, [])
+              if type(value) is not list or not all(type(word) is str for word in value):
+                  sys.exit(f"'{key}' must be a list of texts.")
+              if len(set(value)) != len(value):
+                  sys.exit(f"'{key}' names something twice.")
+              for word in value:
+                  if not re.fullmatch(pattern, word):
+                      sys.exit(f"'{key}' can't contain {word!r}.")
+              return value
+
+          with open(sys.argv[1]) as file:
+              plan = json.load(file, object_pairs_hook=once)
+          if type(plan) is not dict or not set(plan) <= {"commit", "groups", "names", "times"}:
+              sys.exit("The plan has parts nobody knows.")
+          commit = plan.get("commit")
+          if type(commit) is not str or not re.fullmatch("[0-9a-f]{40}", commit):
+              sys.exit("The plan needs a full commit ID.")
+          groups = words(plan, "groups", "main|serial|legacy|app")
+          names = words(plan, "names", "[A-Za-z_][A-Za-z0-9_]{0,199}")
+          if not groups and not names:
+              sys.exit("The plan names no tests.")
+          if len(names) > 40:
+              sys.exit("The plan names more than 40 tests.")
+          times = plan.get("times", 1)
+          if type(times) is not int or not 1 <= times <= 20:
+              sys.exit("'times' must be 1 to 20.")
+          with open(sys.argv[2], "w") as file:
+              json.dump({"commit": commit, "groups": groups, "names": names, "times": times}, file)
+          lines = [
+              "Tests from: Harsha0912/recall",
+              f"Running in: {os.environ['GITHUB_REPOSITORY']}",
+              f"Commit: {commit}",
+              f"Groups: {', '.join(groups) or 'none'}",
+              f"Names: {', '.join(names) or 'none'}",
+              f"Times: {times}",
+          ]
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
+              file.write("".join(f"- {line}\n" for line in lines))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as file:
+              file.write(f"commit={commit}\n")
+          P
+
+      - name: Get exactly that commit
+        env:
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          git init -q src
+          git -C src fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$COMMIT"
+          git -C src checkout -q --detach "$COMMIT"
+          test "$(git -C src rev-parse HEAD)" = "$COMMIT"
+          test -z "$(git -C src status --porcelain)"
+          xcodebuild -version
+          swift --version
+
+      - name: Restore the build folder
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: src/.build
+          key: spm-${{ runner.os }}-${{ hashFiles('src/Package.resolved', 'src/Package.swift') }}-${{ steps.plan.outputs.commit }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('src/Package.resolved', 'src/Package.swift') }}-
+
+      - name: Build
+        timeout-minutes: 40
+        working-directory: src
+        run: scripts/ci.sh build
+
+      - name: Save the build folder
+        if: steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/save@v6
+        with:
+          path: src/.build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Run the tests
+        working-directory: src
+        run: |
+          /usr/bin/python3 -I - "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/results.jsonl" <<'P'
+          import json, re, subprocess, sys
+
+          total = re.compile(r"^\S+ Test run with (\d+) tests? .*?\b(passed|failed) after ")
+          single = re.compile(r'^\S+ Test ((?:[A-Za-z_]\w*\(|").*?) (passed|failed) after ')
+          skip = re.compile(r'^\S+ (Test|Suite) (?!run with |case passing ).*? skipped(?:[.:]|$)')
+
+          with open(sys.argv[1]) as file:
+              plan = json.load(file)
+          jobs = [(group, ["scripts/ci.sh", group]) for group in plan["groups"]]
+          for name in plan["names"]:
+              command = ["swift", "test", "--skip-build", "--no-parallel", "--filter", f"[./]{name}[(/]"]
+              jobs.append((name, command))
+          red = False
+          for turn in range(1, plan["times"] + 1):
+              for name, command in jobs:
+                  print(f"::group::{name}, {turn} of {plan['times']}", flush=True)
+                  ran, ends, passed, failed, skipped, left = 0, [], set(), set(), 0, False
+                  process = subprocess.Popen(
+                      command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                  )
+                  for raw in process.stdout:
+                      line = raw.decode("utf-8", "replace")
+                      sys.stdout.write(line)
+                      sys.stdout.flush()
+                      if found := total.match(line):
+                          ran += int(found[1])
+                          ends.append(found[2])
+                      elif found := single.match(line):
+                          (passed if found[2] == "passed" else failed).add(line)
+                      elif found := skip.match(line.rstrip()):
+                          skipped += found[1] == "Test"
+                          left = True
+                  code = process.wait()
+                  ran = max(ran - skipped, 0)
+                  good = code == 0 and ends == ["passed"] and ran > 0 and bool(passed) and not failed
+                  if left and name in plan["names"]:
+                      good = False
+                      print(f"::error::A test of {name} was skipped.", flush=True)
+                  red = red or not good
+                  print("::endgroup::", flush=True)
+                  if not passed and not failed:
+                      print(f"::error::No test ran for {name}.", flush=True)
+                  result = {
+                      "name": name, "turn": turn, "ran": ran, "failed": len(failed), "skipped": skipped,
+                      "code": code, "good": good,
+                  }
+                  with open(sys.argv[2], "a") as file:
+                      file.write(json.dumps(result) + "\n")
+          sys.exit(1 if red else 0)
+          P
+
+      - name: Check that the tested files are unchanged
+        id: same
+        if: ${{ !cancelled() && steps.plan.outputs.commit != '' }}
+        env:
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          test "$(git -C src rev-parse HEAD)" = "$COMMIT"
+          git -C src diff --exit-code --stat "$COMMIT"
+
+      - name: How many ran and failed
+        if: always()
+        env:
+          SAME: ${{ steps.same.outcome }}
+        run: |
+          /usr/bin/python3 -I - "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/results.jsonl" <<'P'
+          import json, os, sys
+
+          try:
+              with open(sys.argv[1]) as file:
+                  plan = json.load(file)
+              wanted = (len(plan["groups"]) + len(plan["names"])) * plan["times"]
+              commit = plan["commit"]
+          except OSError:
+              wanted, commit = 0, "none"
+          try:
+              with open(sys.argv[2]) as file:
+                  results = [json.loads(line) for line in file]
+          except OSError:
+              results = []
+          lines = [
+              f"{result['name']}, time {result['turn']}: {result['ran']} ran, {result['failed']} failed, "
+              f"{result['skipped']} skipped, "
+              + ("passed" if result["good"] else f"RED, ended with {result['code']}")
+              for result in results
+          ]
+          ran = sum(result["ran"] for result in results)
+          failed = sum(result["failed"] for result in results)
+          skipped = sum(result["skipped"] for result in results)
+          same = os.environ["SAME"] == "success"
+          good = same and 0 < wanted == len(results) and all(result["good"] for result in results)
+          lines += [
+              f"Commit: {commit}",
+              f"Finished: {len(results)} of {wanted} runs",
+              f"Total: {ran} tests ran, {failed} failed, {skipped} skipped",
+              f"Tested files unchanged: {'yes' if same else 'NO'}",
+              "Result: " + ("PASSED" if good else "RED"),
+          ]
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
+              file.write("".join(f"- {line}\n" for line in lines))
+          sys.exit(0 if good else 1)
+          P
