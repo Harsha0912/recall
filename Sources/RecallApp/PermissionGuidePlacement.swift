@@ -23,6 +23,7 @@ struct PermissionGuidePlacement: Equatable {
     static func fit(
         settings: CGRect,
         screen: CGRect,
+        besideFirst: Bool = false,
         height: (CGFloat) -> CGFloat,
         tallest: ((CGFloat) -> CGFloat)? = nil
     ) -> Self {
@@ -36,12 +37,13 @@ struct PermissionGuidePlacement: Equatable {
         )
         let under = CGPoint(x: x, y: settings.minY - gap - long.height)
         let y = clamp(settings.maxY - tall.height - 60, screen.minY, screen.maxY - tall.height)
-        let options: [(Side, CGRect)] = [
+        var options: [(Side, CGRect)] = [
             (.below, CGRect(origin: under, size: long)),
             (.right, CGRect(origin: CGPoint(x: settings.maxX + gap, y: y), size: tall)),
             (.left, CGRect(origin: CGPoint(x: settings.minX - gap - tall.width, y: y), size: tall)),
             (.above, CGRect(origin: CGPoint(x: x, y: settings.maxY + gap), size: long)),
         ]
+        if besideFirst { options.append(options.removeFirst()) }
         let tallestLong = max(long.height, tallest?(wide) ?? 0)
         let fits = { (side: Side, frame: CGRect) -> Bool in
             let extra = tallestLong - long.height

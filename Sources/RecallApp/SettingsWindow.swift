@@ -61,7 +61,7 @@ final class SettingsModel {
 
     init(
         login: LoginItem = .system,
-        check: @escaping () -> PermissionReport = Permissions.current,
+        check: @escaping () -> PermissionReport = Permissions.currentWithChosenApps,
         dataDirectory: URL,
         storage: (@Sendable () async throws -> StorageSnapshot)? = nil,
         usage: @escaping () -> String?,
@@ -514,30 +514,36 @@ struct SettingsView: View {
                 ForEach(OnboardingStep.steps(for: permissions)) { step in
                     LabeledContent {
                         Label {
-                            Text(step.isDone ? "Granted" : "Not granted")
+                            Text(
+                                step.isPartial
+                                    ? OverrideWords.some : step.isDone ? "Granted" : "Not granted"
+                            )
                         } icon: {
                             Image(
-                                systemName: step.isDone
+                                systemName: step.isComplete
                                     ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                             )
-                            .foregroundStyle(step.isDone ? .green : .orange)
+                            .foregroundStyle(step.isComplete ? .green : .orange)
                             .accessibilityHidden(true)
                         }
-                        if step.isDone || !PermissionGuide.guided.contains(step.permission) {
+                        if step.isComplete || !PermissionGuide.guided.contains(step.permission) {
                             Button("Review…") {
                                 PermissionGuide.shared.open(step.permission)
                             }
                             .accessibilityLabel("Review \(step.title) in System Settings")
                         } else {
-                            Button("Allow…") {
+                            Button(step.buttonTitle) {
                                 Task { await PermissionGuide.shared.begin(step.permission) }
                             }
-                            .accessibilityLabel("Allow \(step.title)")
+                            .accessibilityLabel(
+                                step.isPartial
+                                    ? "Allow all apps, \(step.title)" : "Allow \(step.title)"
+                            )
                         }
                     } label: {
                         Text(step.title)
                         Text(step.why)
-                        if !step.isDone, let note = step.note { Text(note) }
+                        if !step.isComplete, let note = step.note { Text(note) }
                     }
                     .marked(SettingsItem(permission: step.permission), model.mark)
                 }

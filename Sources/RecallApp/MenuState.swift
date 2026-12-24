@@ -73,6 +73,7 @@ struct MenuState: Equatable {
     var screenImagesOffered = false
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
+    var readsOnlyChosenApps = false
     var claudeLine: String?
     var googleDrive: GoogleDriveStatus?
     var driveCopiesNote: String?

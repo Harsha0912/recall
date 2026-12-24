@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
     let awayGate = AwayGate()
     lazy var quietWatch = makeQuietWatch()
+    let chosenAppsWatch = ChosenAppsWatch()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
@@ -417,10 +418,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lastSourceRefresh = now
             lifecycleCoordinator.sourceLinesRead(lines, from: sources)
             let isHeld = context?.exclusions.isChanging == true
-            if lines != controller.state.sourceLines || isHeld != controller.state.screenIsHeld {
+            let isPartial = chosenAppsWatch.current()
+            if lines != controller.state.sourceLines || isHeld != controller.state.screenIsHeld
+                || isPartial != controller.state.readsOnlyChosenApps
+            {
                 controller.update {
                     $0.sourceLines = lines
                     $0.screenIsHeld = isHeld
+                    $0.readsOnlyChosenApps = isPartial
                 }
             }
         }

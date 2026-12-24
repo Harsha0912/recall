@@ -9,25 +9,54 @@ final class PermissionGuideModel {
         case drag, dragging, dropped, steps, moveFirst, removeFirst, reopen, openFromFinder
     }
 
+    enum Way: Equatable {
+        case list, override, add
+
+        nonisolated static func into(
+            _ permission: Permission,
+            on version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+        ) -> Way {
+            let isNew = (version.majorVersion, version.minorVersion) >= (27, 3)
+            guard isNew else { return .list }
+            return switch permission {
+            case .accessibility: .override
+            case .screenRecording: .add
+            case .microphone: .list
+            }
+        }
+    }
+
     let permission: Permission
+    let way: Way
     let name: String
     let bundle: URL
     var side = PermissionGuidePlacement.Side.below
     var hasTriedClearing = false
     private(set) var stage: Stage
-    private var start = Stage.drag
+    private(set) var removesFirst = false
+    private var start: Stage
 
-    init(permission: Permission, bundle: URL, name: String, isTemporary: Bool) {
+    init(
+        permission: Permission,
+        bundle: URL,
+        name: String,
+        isTemporary: Bool,
+        way: Way = .list
+    ) {
         self.permission = permission
+        self.way = way
         self.bundle = bundle
         self.name = name
-        stage = isTemporary ? .moveFirst : .drag
+        let first = way == .list ? Stage.drag : .steps
+        start = first
+        stage = isTemporary ? .moveFirst : first
     }
 
     var stages: [Stage] {
-        stage == .moveFirst
-            ? [.moveFirst]
-            : [.drag, .dragging, .dropped, .steps, .removeFirst, .reopen, .openFromFinder]
+        if stage == .moveFirst { return [.moveFirst] }
+        return way == .list
+            ? [.drag, .dragging, .dropped, .steps, .removeFirst, .reopen, .openFromFinder]
+            : [.steps, .reopen, .openFromFinder]
     }
 
     func sample(at stage: Stage) -> PermissionGuideModel {
@@ -35,9 +64,11 @@ final class PermissionGuideModel {
             permission: permission,
             bundle: bundle,
             name: name,
-            isTemporary: stage == .moveFirst
+            isTemporary: stage == .moveFirst,
+            way: way
         )
         sample.stage = stage
+        sample.removesFirst = removesFirst
         return sample
     }
 
@@ -48,6 +79,7 @@ final class PermissionGuideModel {
         }
     }
     var showsArrow: Bool { stage == .drag }
+    var offersDragging: Bool { stage == .steps && way == .list }
 
     func dragBegan() {
         guard showsTile else { return }
@@ -74,18 +106,23 @@ final class PermissionGuideModel {
     }
 
     func askToRemove() {
+        guard way == .list else {
+            removesFirst = true
+            if stage != .moveFirst { stage = .steps }
+            return
+        }
         guard stage == .drag else { return }
         start = .removeFirst
         stage = start
     }
 
     func askToReopen() {
-        guard stage == .drag else { return }
+        guard stage == start else { return }
         stage = .reopen
     }
 
     func askToOpenFromFinder() {
-        guard stage == .drag else { return }
+        guard stage == start else { return }
         stage = .openFromFinder
     }
 
@@ -93,6 +130,8 @@ final class PermissionGuideModel {
         switch stage {
         case .drag, .dragging: "Drag \(name) into the list \(direction)"
         case .dropped: "Check that \(name)’s switch is on"
+        case .steps where way == .override && removesFirst:
+            "Remove \(name), then add it again"
         case .steps: "Add \(name) with the + button"
         case .moveFirst: "Move \(name) to Applications first"
         case .removeFirst: "Remove the old \(name) first"
@@ -110,6 +149,8 @@ final class PermissionGuideModel {
                 : "This is for \(permission.title). Already there? Turn on its switch."
         case .dropped:
             "macOS may ask for your password first. \(stuck)"
+        case .steps where way == .override:
+            OverrideWords.detail(name: name, removesFirst: removesFirst)
         case .steps:
             "Already in the list? Turn on its switch. \(stuck)"
         case .moveFirst:
@@ -126,6 +167,11 @@ final class PermissionGuideModel {
         }
     }
 
+    var announcement: String {
+        let words = stage == .steps && way != .list ? [title] + steps + [detail] : [title, detail]
+        return words.map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
+    }
+
     private var stuck: String {
         let add = "select \(name) in the list, click −, then add it again."
         return permission == .screenRecording
@@ -136,7 +182,18 @@ final class PermissionGuideModel {
     var stepsButton: String { stage == .dropped ? "Not in the list?" : "Can’t drag it?" }
 
     var steps: [String] {
-        [
+        if way == .override {
+            return OverrideWords.steps(name: name, folder: folder, removesFirst: removesFirst)
+        }
+        if way == .add {
+            let add = [
+                "Click + under the first list.",
+                "Open \(folder), choose \(name) and click Add.",
+                "If macOS asks, choose Quit & Reopen.",
+            ]
+            return removesFirst ? ["Select the old \(name) and click −."] + add : add
+        }
+        return [
             permission == .screenRecording
                 ? "Click + under the first list." : "Click + under the list.",
             "Open \(folder), choose \(name) and click Open.",
