@@ -208,11 +208,11 @@ For a feedback preview, use UTC timestamps such as `2026-01-02T15:04:05Z` and in
 
 ### Upgrading from source
 
-There is no live update feed. Build an update from a new extracted archive or an updated checkout with `scripts/install.sh --update`. Read the [upgrade instructions](../README.md#upgrade) before changing versions. A connection can stay open when both builds carry matching database layout stamps. Builds without stamps can require closing the connection first.
+Copies you build yourself have no update feed. Build an update from a new extracted archive or an updated checkout with `scripts/install.sh --update`. Read the [upgrade instructions](../README.md#upgrade) before changing versions. A connection can stay open when both builds carry matching database layout stamps. Builds without stamps can require closing the connection first.
 
 ### Background updates
 
-Only builds configured with a signed feed have background updates. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > Startup & Updates**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. Screen image sessions need to reconnect after restart. There is no public channel for this source candidate.
+The signed download has background updates. Copies you build yourself don’t. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > Startup & Updates**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. Screen image sessions need to reconnect after restart.
 
 On a Developer ID signed copy with that feed, **Update Now** in the menu checks, downloads and installs the newest release in one step. Recall waits for the same safe moment, shows **Restarting** for 10 seconds, then restarts. **Cancel Update** stops it until then. **Check for Updates…** still opens the standard update window with release notes. An agent can run `recall update-now` when you ask it to. That request also waits until you take a short break from the keyboard and mouse. Other builds show the next step instead. See [the decision](decisions/2026-12-21-update-in-one-click.md).
 
