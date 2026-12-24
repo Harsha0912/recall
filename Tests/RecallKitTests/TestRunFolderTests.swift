@@ -1,8 +1,9 @@
 import Foundation
+import RecallProcessTestSupport
 import RecallTestFolders
 import Testing
 
-@Test func testsGetAFolderThatIsRemovedWhenTheRunEnds() {
+@Test func testsUseTheFolderOfTheirRun() {
     #expect(FileManager.default.temporaryDirectory == TestRunFolder.url)
     #expect(TestRunFolder.url.lastPathComponent == "recall-test-run-\(getpid())")
     #expect(FileManager.default.fileExists(atPath: TestRunFolder.url.path))
@@ -49,4 +50,19 @@ import Testing
 
     #expect(!files.fileExists(atPath: folder.path))
     #expect(try String(contentsOf: kept, encoding: .utf8) == "kept")
+}
+
+@Test func theFolderOfAnEndedProgramIsRemovedAndOursStays() async throws {
+    let files = FileManager.default
+    let parent = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let program = try TestProcess(URL(fileURLWithPath: "/usr/bin/true"))
+    _ = try await program.finish()
+    for id in [program.id, getpid()] {
+        try files.createDirectory(
+            at: parent.appendingPathComponent("recall-test-run-\(id)"),
+            withIntermediateDirectories: true
+        )
+    }
+    TestRunFolder.removeEnded(in: parent)
+    #expect(try files.contentsOfDirectory(atPath: parent.path) == ["recall-test-run-\(getpid())"])
 }
