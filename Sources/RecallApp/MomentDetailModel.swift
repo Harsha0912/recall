@@ -112,6 +112,7 @@ final class MomentDetailModel {
     ) async {
         guard !Task.isCancelled, canAccess() else { return }
         stop()
+        position = 0
         self.canAccess = canAccess
         self.audio = audio
         self.offloaded = offloaded

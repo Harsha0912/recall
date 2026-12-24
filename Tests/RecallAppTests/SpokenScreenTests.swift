@@ -77,6 +77,31 @@ func spokenDetailShowsTheSavedScreenAtTheSpokenSecondAndFollowsSeeking() async t
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
+func spokenDetailStartsTheNextResultAtItsOwnBeginning() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    _ = try fixture.moment(0, app: "Notes")
+    try await fixture.movie(10, first: red, second: blue)
+    let tape = try fixture.recording(8, seconds: 6)
+    let first = try fixture.speech(9, length: 4, segment: tape)
+    let silent = try fixture.speech(10, length: 4)
+    let now = fixture.start.addingTimeInterval(3_600)
+    let model = MomentDetailModel()
+    defer { model.stop() }
+
+    await model.load(item: first, context: context, now: now)
+    model.seek(to: 3)
+    #expect(model.position == 3)
+    await model.load(item: silent, context: context, now: now)
+    await model.settled()
+
+    #expect(model.audioRange == nil && model.audioMessage != nil)
+    #expect(model.position == 0)
+    #expect(seconds(model.screenFrame, fixture) == 10)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
 func spokenDetailPicksUpAFrameSavedAfterItOpened() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
