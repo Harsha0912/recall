@@ -55,7 +55,7 @@ public struct BudgetPlan: Equatable, Sendable {
         var steps: [String] = []
         if !videoSegments.isEmpty || !localOnly.isEmpty { steps.append("the oldest video") }
         if !audioSegments.isEmpty { steps.append("the oldest audio") }
-        if needsText { steps.append("the oldest text") }
+        if needsText { steps.append("the oldest text and its pins") }
         return start + "The next retention run deletes " + steps.joined(separator: ", then ")
             + ", keeping the last 24 hours."
     }
@@ -70,6 +70,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var localOnly = 0
     public var audioSegments: [AudioSegment] = []
     public var textRecords = 0
+    public var pins = 0
     public var needsText = false
     public var deletesOldText: Bool
     public var shortfall: BudgetShortfall?
@@ -124,7 +125,7 @@ public struct BudgetReport: Equatable, Sendable {
             ]
             if localOnly > 0 { parts.insert(Self.localOnlyText(localOnly), at: 1) }
             if !backups.isEmpty { parts.insert(copies, at: 0) }
-            if needsText { parts.append("the oldest text") }
+            if needsText { parts.append("the oldest text and its pins") }
             return over + " Would delete " + parts.joined(separator: ", ")
                 + ", oldest first, keeping the last 24 hours."
         }
@@ -136,6 +137,7 @@ public struct BudgetReport: Equatable, Sendable {
         if textRecords > 0 {
             deleted.append("\(textRecords) text records")
         }
+        if pins > 0 { deleted.append("\(pins) \(pins == 1 ? "pin" : "pins")") }
         let line =
             over + " Deleted " + deleted.joined(separator: ", ")
             + ", oldest first, now \(Bytes.text(after))."
@@ -553,6 +555,7 @@ public struct StorageBudget: Sendable {
     ) {
         let video = deleted.videoSegments.filter { !witnesses.holdsWitness(of: $0) }
         report.textRecords += deleted.moments + deleted.transcriptSegments
+        report.pins += deleted.pins
         report.videoSegments += video
         report.localOnly += deleted.videoSegments.count - video.count
         report.audioSegments += deleted.audioSegments

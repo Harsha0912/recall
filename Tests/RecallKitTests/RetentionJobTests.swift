@@ -256,12 +256,30 @@ private struct RetentionFixture {
     try fixture.database.pins.insert(Pin(time: fixture.daysAgo(91), app: "Notes", title: "Old"))
     try fixture.database.pins.insert(Pin(time: fixture.daysAgo(89), app: "Notes", title: "New"))
 
-    _ = try fixture.job(textDays: 90).run(now: fixture.now, dryRun: true)
+    let dryRun = try fixture.job(textDays: 90).run(now: fixture.now, dryRun: true)
     #expect(try fixture.database.pins.newest().count == 2)
+    #expect(
+        dryRun.summary.contains("Would delete 0 text records and 1 pin older than 90 days.")
+    )
 
-    _ = try fixture.job(textDays: 90).run(now: fixture.now)
+    #expect(try fixture.job(textDays: 90).oldRecordings(now: fixture.now).pins == 1)
+
+    let report = try fixture.job(textDays: 90).run(now: fixture.now)
 
     #expect(try fixture.database.pins.newest().map(\.title) == ["New"])
+    #expect(report.summary.contains("Deleted 0 text records and 1 pin older than 90 days."))
+    let next = try fixture.job(textDays: 90).run(now: fixture.now)
+    #expect(next.pins == 0 && !next.summary.contains("pin"))
+}
+
+@Test func aCleanupThatStoppedAfterDeletingPinsDoesNotSayItDeletedNothing() {
+    let policy = RetentionPolicy(videoDays: 7, audioDays: 30, textDays: 90)
+    var report = RetentionReport(policy: policy, dryRun: false)
+    report.isHeld = true
+    #expect(report.summary.hasPrefix(RetentionReport.heldSummary))
+    report.pins = 2
+    #expect(!report.summary.contains(RetentionReport.heldSummary))
+    #expect(report.summary.contains("0 text records and 2 pins older than 90 days."))
 }
 
 @Test func theSummarySaysWhichRecordingsWereKeptForLater() {

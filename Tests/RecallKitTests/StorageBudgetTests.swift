@@ -360,6 +360,22 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
     #expect(left.first.map { $0.timestamp > fixture.hoursAgo(200) } == true)
 }
 
+@Test func theStorageLimitCountsThePinsThatGoWithTheOldestText() throws {
+    let fixture = try BudgetFixture()
+    try fixture.addLongText(moments: 200, fromHoursAgo: 200)
+    try fixture.database.pins.insert(Pin(time: fixture.hoursAgo(201), app: "Notes", title: "Old"))
+    try fixture.database.pins.insert(Pin(time: fixture.hoursAgo(1), app: "Notes", title: "New"))
+    let half = try fixture.total() / 2
+
+    let plan = try fixture.plan(budget: half, deletesOldText: true)
+    #expect(plan.statusLine?.contains("the oldest text and its pins") == true)
+    let report = try fixture.run(budget: half, deletesOldText: true)
+
+    #expect(try fixture.database.pins.newest().map(\.title) == ["New"])
+    #expect(report.pins == 0 && report.budget?.pins == 1)
+    #expect(report.summary.contains(" text records, 1 pin, oldest first"))
+}
+
 @Test(arguments: ["full-backup-source.json", "full-backup.json", nil])
 func aRecordingThatIsOnlyInTheBackupOutlivesTheCleanupForSpace(marker: String?) throws {
     let fixture = try BudgetFixture()

@@ -83,7 +83,7 @@ public struct RetentionJob: Sendable {
             videos: videos + moreVideos + moreLocalOnly,
             sounds: sounds + moreSounds,
             texts: report.textRecords,
-            pins: try expiredPins(now: now),
+            pins: report.pins,
             databaseCopies: copies.count,
             earlier: report.earlierExpired
         )
@@ -106,11 +106,6 @@ public struct RetentionJob: Sendable {
         (try? mediaFolder.url(for: file)).map {
             FileManager.default.fileExists(atPath: $0.path)
         } ?? false
-    }
-
-    private func expiredPins(now: Date) throws -> Int {
-        guard let days = policy.textDays else { return 0 }
-        return try database.pins.count(before: now.addingTimeInterval(-Double(days) * Self.day))
     }
 
     public func runUnlessHeld(now: Date = Date()) throws -> RetentionReport {
@@ -164,6 +159,7 @@ public struct RetentionJob: Sendable {
                 if let textCutoff {
                     let rows = try database.recentRows(since: textCutoff)
                     report.textRecords = rows.allTextRows - rows.textRows
+                    report.pins = try database.pins.count(before: textCutoff)
                 }
                 return report
             }
@@ -182,6 +178,7 @@ public struct RetentionJob: Sendable {
                 report.frames = framesBefore - (try database.video.frameCount())
             }
             if let textCutoff, !keepsAged {
+                report.pins = try database.pins.count(before: textCutoff)
                 let expired = try database.deleteTextWithCopies(
                     before: textCutoff,
                     copiesBefore: copyTextCutoff
