@@ -1,0 +1,178 @@
+name: Build once
+run-name: "Build once: ${{ github.event.head_commit.message }}"
+
+on:
+  push:
+    branches: ['test/build-once*']
+
+concurrency:
+  group: build-once-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Record the versions
+        run: /usr/bin/python3 -IB scripts/build_once.py versions build
+
+      - name: Test the proof itself
+        run: /usr/bin/python3 -IB scripts/test_build_once.py
+
+      - name: Build
+        timeout-minutes: 35
+        run: |
+          /usr/bin/python3 -IB scripts/build_once.py began build build
+          scripts/ci.sh build
+          /usr/bin/python3 -IB scripts/build_once.py ended build build
+
+      - name: List all tests and check the division
+        timeout-minutes: 5
+        run: |
+          /usr/bin/python3 -IB scripts/build_once.py began build list
+          /usr/bin/python3 -IB scripts/build_once.py list
+          /usr/bin/python3 -IB scripts/build_once.py ended build list
+
+      - name: Pack
+        timeout-minutes: 10
+        run: |
+          /usr/bin/python3 -IB scripts/build_once.py began build pack
+          /usr/bin/tar -cf - .build | zstd -q -T0 -3 -o "$RUNNER_TEMP/build.tar.zst"
+          /usr/bin/python3 -IB scripts/build_once.py ended build pack
+          du -sh .build
+          ls -l "$RUNNER_TEMP/build.tar.zst"
+          /usr/bin/python3 -IB scripts/build_once.py began build upload
+
+      - name: Upload the build
+        timeout-minutes: 10
+        uses: actions/upload-artifact@v7
+        with:
+          name: built
+          path: ${{ runner.temp }}/build.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+      - name: Time the upload
+        run: /usr/bin/python3 -IB scripts/build_once.py ended build upload
+
+      - name: Upload the list of tests
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: result-build
+          path: ${{ runner.temp }}/build-once/build.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  tests:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [A, B, C, D]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get the list of tests
+        uses: actions/download-artifact@v8
+        with:
+          name: result-build
+          path: ${{ runner.temp }}/build-once
+
+      - name: Stop if this Mac differs
+        run: |
+          /usr/bin/python3 -IB scripts/build_once.py versions "$PART"
+          /usr/bin/python3 -IB scripts/build_once.py began "$PART" download
+
+      - name: Download the build
+        timeout-minutes: 10
+        uses: actions/download-artifact@v8
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+
+      - name: Unpack
+        timeout-minutes: 10
+        run: |
+          /usr/bin/python3 -IB scripts/build_once.py ended "$PART" download
+          test ! -e .build
+          /usr/bin/python3 -IB scripts/build_once.py began "$PART" unpack
+          zstd -q -d -c "$RUNNER_TEMP/built/build.tar.zst" | /usr/bin/tar -xpf -
+          /usr/bin/python3 -IB scripts/build_once.py ended "$PART" unpack
+          rm "$RUNNER_TEMP/built/build.tar.zst"
+
+      - name: Run this Mac's tests
+        timeout-minutes: 25
+        run: /usr/bin/python3 -IB scripts/build_once.py tests "$PART"
+
+      - name: Test MCP over stdio
+        if: ${{ !cancelled() && matrix.part == 'A' }}
+        timeout-minutes: 2
+        run: |
+          /usr/bin/python3 -IB scripts/build_once.py began "$PART" mcp
+          scripts/ci.sh mcp
+          /usr/bin/python3 -IB scripts/build_once.py ended "$PART" mcp
+
+      - name: Check that the tested files are unchanged
+        if: ${{ !cancelled() }}
+        run: |
+          git diff --exit-code --stat HEAD
+          left="$(git status --porcelain --untracked-files=all)"
+          echo "$left"
+          test -z "$left"
+
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: result-${{ matrix.part }}
+          path: ${{ runner.temp }}/build-once/${{ matrix.part }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  every-test-once:
+    if: ${{ always() && github.repository == 'Recall-memory/recall-tests' }}
+    needs: [build, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get all results
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: result-*
+          path: ${{ runner.temp }}/build-once
+          merge-multiple: true
+
+      - name: Compare every part with the whole list
+        env:
+          BUILD: ${{ needs.build.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: python3 -IB scripts/build_once.py finish
