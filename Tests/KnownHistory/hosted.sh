@@ -24,7 +24,7 @@ swift build -c release -Xswiftc -enable-testing --disable-keychain --product Rec
 echo "BUILD EXIT $code SECONDS $(($(date +%s) - s))" | tee -a "$p/night.log"
 [ "$code" = 0 ] || { grep -E 'error:|fatal' "$p/build.log" | cut -c1-300 | sort -u | head -20; exit 23; }
 cp "$p/kept/run.sh" "$p/night.sh"
-( for i in 1 2 3; do echo "ROUND $i" >> "$p/night.log"; /bin/bash "$p/night.sh" full; done ) > "$p/run.out" 2>&1 & job=$!
+( for i in 1 2 3; do echo "ROUND $i" >> "$p/night.log"; /bin/bash "$p/night.sh" today; done ) > "$p/run.out" 2>&1 & job=$!
 while kill -0 "$job" 2>/dev/null; do
   sleep 60; seal
   echo "$(date +%H:%M) turns started $(grep -c '^TURN' "$p/night.log"), parts over $(grep -c '^PART' "$p/night.log")"

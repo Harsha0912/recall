@@ -54,6 +54,14 @@ echo '{"paused":true,"callMode":false,"visualRecordEnabled":true}' > "$home/cont
 turn "make, fill with text" "seed,text,files"
 config 300 300 300 1 true
 turn "full, with old text allowed to go" "textbudget,files";;
+today)
+echo '{"paused":true,"callMode":false,"visualRecordEnabled":true}' > "$home/control.json"
+turn "make, fill with text" "seed,text,files"
+rm -f "$home/cleanup-dates.json"
+config 300 300 300 1 true
+turn "full, with old text allowed to go, history from today" "textbudget,files"
+config 300 300 300 1000 false
+turn "full, after a restart" "same,textsame,files";;
 last)
 echo "WITH FIX ${fix:-no}" >> "$p/night.log"
 echo '{"paused":true,"callMode":false,"visualRecordEnabled":true}' > "$home/control.json"

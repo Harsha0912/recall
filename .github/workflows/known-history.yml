@@ -2,7 +2,7 @@ name: Known history
 
 on:
   push:
-    branches: [trial/known-history-6]
+    branches: [trial/known-history-7]
 
 permissions:
   contents: read
@@ -15,8 +15,6 @@ jobs:
         include:
           - name: now
             pin: ""
-          - name: before
-            pin: 885d8390443780bb51d48c4e1b26803803fd7a0c
     runs-on: macos-26
     timeout-minutes: 60
     steps:
