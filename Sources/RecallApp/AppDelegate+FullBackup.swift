@@ -216,7 +216,7 @@ extension AppDelegate {
                 }.value
                 if let backup {
                     guard unfinishedDeletes == 0 else { throw WaitsForADelete() }
-                    report = try await Task.detached(priority: .utility) {
+                    let copied = try await Task.detached(priority: .utility) {
                         try await backup.copyRecordings(
                             finishedBefore: cutoff,
                             limit: Self.recordingsPerRun,
@@ -225,8 +225,9 @@ extension AppDelegate {
                             }
                         )
                     }.value
+                    report = copied
                     isIncomplete = try await Task.detached(priority: .utility) {
-                        try await backup.startOverIfIncomplete()
+                        try await backup.startOverIfIncomplete(after: copied)
                     }.value
                 }
             } catch HistoryBackupError.anotherIsRunning, HistoryBackupError.deletedMeanwhile {

@@ -1069,6 +1069,229 @@ private final class Mac: @unchecked Sendable {
     }
 }
 
+@Suite struct OneListPerRoundTests {
+    private func lists(on mac: Mac) -> Int {
+        mac.drive.requests.count { $0.hasSuffix(" GET /drive/v3/files") }
+    }
+
+    private func lose(_ part: String, on mac: Mac) async throws {
+        let lost = mac.drive.files().filter {
+            $0.name.hasPrefix("backup/") && $0.name.contains(part)
+        }
+        #expect(!lost.isEmpty)
+        for file in lost { try await mac.drive.client.delete(id: file.id) }
+    }
+
+    private func backedUpMac() async throws -> Mac {
+        let mac = try Mac()
+        try mac.addSound(0)
+        try await mac.turnOn()
+        try await mac.copy()
+        return mac
+    }
+
+    @Test(arguments: [false, true])
+    func onlyALossAsksForASecondList(isMissing: Bool) async throws {
+        let mac = try await backedUpMac()
+        if isMissing { try await lose("part-", on: mac) }
+        let pages = (mac.drive.files().count + 2) / 3
+        let start = lists(on: mac)
+        let report = try await mac.copy()
+        #expect(lists(on: mac) - start == pages)
+        let asked = mac.drive.requests.count
+        #expect(
+            try await mac.backup().startOverIfIncomplete(after: report, now: later) == isMissing
+        )
+        #expect(lists(on: mac) - start == (isMissing ? 2 : 1) * pages)
+        #expect((mac.drive.requests.count > asked) == isMissing)
+        #expect((try mac.state()?.lastFinishedAt == nil) == isMissing)
+    }
+
+    @Test func aFileThatOnlyTheFirstListLacksStartsNothingOver() async throws {
+        let mac = try await backedUpMac()
+        let part = try #require(mac.drive.files().first { $0.name.contains("part-") })
+        try await mac.drive.client.delete(id: part.id)
+        let report = try await mac.copy()
+        #expect(report.mayBeIncomplete)
+        mac.drive.add(part.name, part.data)
+        let before = try mac.state()
+        let start = lists(on: mac)
+        #expect(try await !mac.backup().startOverIfIncomplete(after: report, now: later))
+        #expect(lists(on: mac) > start)
+        #expect(try mac.state() == before)
+    }
+
+    @Test(arguments: ["manifest", "part-", "/keys/"], [false, true])
+    func aLostDatabaseFileIsNoticed(_ lost: String, withARecordingToCopy: Bool) async throws {
+        let mac = try await backedUpMac()
+        if withARecordingToCopy { try mac.addSound(1) }
+        try await lose(lost, on: mac)
+        let report = try await mac.copy()
+        #expect(report.uploaded == (withARecordingToCopy ? 1 : 0) && report.problem == nil)
+        #expect(try mac.state()?.lastFinishedAt == later)
+
+        #expect(try await mac.backup().startOverIfIncomplete(after: report, now: later))
+        #expect(try mac.state()?.lastFinishedAt == nil)
+        #expect(try mac.state()?.missingSince == later)
+        #expect(try mac.backup().isDue(now: later))
+        #expect(try await !mac.backup().startOverIfIncomplete(after: report, now: later))
+    }
+
+    @Test(arguments: ["no backup in this line", "a backup this history didn't make"])
+    func aRoundThatEndsEarlyStillNoticesIt(_ reason: String) async throws {
+        let mac = try await backedUpMac()
+        if reason == "no backup in this line" {
+            _ = try mac.database.leaveSharedLine()
+        } else {
+            let names = BackupNames(
+                owner: try RecoveryKeys(from: mac.keys).fingerprint,
+                line: try #require(UUID(uuidString: mac.line()))
+            )
+            mac.drive.add(names.manifest(UUID()), Data("unknown".utf8))
+            #expect(try mac.database.hasBackupInThisLine())
+        }
+        #expect(try await !mac.copy().mayBeIncomplete)
+        try await lose("part-", on: mac)
+        let report = try await mac.copy()
+        #expect(report.uploaded == 0 && report.count.waiting == 1)
+        #expect(try await mac.backup().startOverIfIncomplete(after: report, now: later))
+        #expect(try mac.state()?.lastFinishedAt == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aBackupThatFinishesBeforeTheCheckIsNotSentAgain(afterALoss: Bool) async throws {
+        let mac = try await backedUpMac()
+        if afterALoss { try await lose("part-", on: mac) }
+        let report = try await mac.copy()
+        #expect(report.mayBeIncomplete == afterALoss)
+
+        let next = later.addingTimeInterval(60)
+        _ = try await mac.backup().run(now: next)
+        #expect(try await !mac.backup().startOverIfIncomplete(after: report, now: next))
+        #expect(try mac.state()?.lastFinishedAt == next)
+        #expect(try await !mac.backup().startOverIfIncomplete(now: next))
+    }
+
+    @Test(arguments: [false, true])
+    func aBackupThatFinishesDuringAListIsNotMeasuredAgainstIt(duringTheCheck: Bool) async throws {
+        let mac = try await backedUpMac()
+        if duringTheCheck { try await lose("part-", on: mac) }
+        var report = try await mac.copy()
+        #expect(report.mayBeIncomplete == duringTheCheck)
+        let folder = mac.folder
+        mac.drive.onRequest { _, what in
+            guard what == "GET /drive/v3/files" else { return nil }
+            _ = try? FullBackupState.change(in: folder) { state in
+                state?.lastFiles = ["backup/next": 1]
+            }
+            return nil
+        }
+        if duringTheCheck {
+            #expect(try await !mac.backup().startOverIfIncomplete(after: report, now: later))
+        } else {
+            report = try await mac.copy()
+            #expect(!report.mayBeIncomplete)
+        }
+        mac.drive.onRequest { _, _ in nil }
+        #expect(try mac.state()?.lastFiles == ["backup/next": 1])
+        #expect(try mac.state()?.lastFinishedAt == later)
+    }
+
+    @Test(arguments: [false, true])
+    func theNewestOfTwoCopiesCountsInBothChecks(isWhole: Bool) async throws {
+        let mac = try await backedUpMac()
+        let part = try #require(mac.drive.files().first { $0.name.contains("part-") })
+        mac.drive.add(part.name, Data("cut".utf8), isOldest: isWhole)
+        let report = try await mac.copy()
+        #expect(report.mayBeIncomplete == !isWhole)
+        #expect(try await mac.backup().startOverIfIncomplete(now: later) == !isWhole)
+    }
+
+    @Test(arguments: [false, true])
+    func aRoundThatFailsStartsNothingOver(afterTheList: Bool) async throws {
+        let mac = try await backedUpMac()
+        try mac.addSound(1)
+        try await lose("part-", on: mac)
+        let listed = Counter()
+        mac.drive.onRequest { _, what in
+            if what == "GET /drive/v3/files" {
+                listed.add(1)
+                return afterTheList ? nil : .error(DriveError.signedOut)
+            }
+            let isLate = what == "GET /drive/v3/about" && listed.value > 0
+            return isLate ? .error(DriveError.signedOut) : nil
+        }
+        await #expect(throws: DriveError.signedOut) { try await mac.copy() }
+        #expect(listed.value > 0)
+        #expect(try mac.state()?.lastFinishedAt == later)
+
+        mac.drive.onRequest { _, _ in nil }
+        let report = try await mac.copy()
+        #expect(try await mac.backup().startOverIfIncomplete(after: report, now: later))
+    }
+
+    @Test func aRefusedUploadDoesNotSkipTheCheck() async throws {
+        let mac = try await backedUpMac()
+        try mac.addSound(1)
+        try await lose("part-", on: mac)
+        mac.drive.onRequest { _, what in what.hasPrefix("PUT") ? .status(413) : nil }
+        let report = try await mac.copy()
+        #expect(report.problem != nil && report.mayBeIncomplete)
+        #expect(try await mac.backup().startOverIfIncomplete(after: report, now: later))
+    }
+
+    @Test(arguments: ["another account", "turning off", "off"])
+    func aLossNeverCountsForAnotherBackup(_ change: String) async throws {
+        let mac = try await backedUpMac()
+        try await lose("part-", on: mac)
+        let report = try await mac.copy()
+        #expect(report.mayBeIncomplete)
+        try FullBackupState.change(in: mac.folder) { (state: inout FullBackupState?) -> Void in
+            switch change {
+            case "another account":
+                state?.id = UUID()
+                state?.account = "account-second"
+            case "turning off": state?.isTurningOff = true
+            default: state = nil
+            }
+        }
+        let before = try mac.state()
+        if change == "another account" {
+            await #expect(throws: FullBackupError.otherAccount) {
+                try await mac.backup().startOverIfIncomplete(after: report, now: later)
+            }
+        } else {
+            #expect(try await !mac.backup().startOverIfIncomplete(after: report, now: later))
+        }
+        #expect(try mac.state() == before)
+    }
+
+    @Test(arguments: [false, true])
+    func anAccountThatChangesDuringTheUploadsStartsNothingOver(isNoticed: Bool) async throws {
+        let mac = try await backedUpMac()
+        try mac.addSound(1)
+        try await lose("part-", on: mac)
+        let drive = mac.drive
+        drive.onRequest { _, what in
+            guard what.hasPrefix("PUT") else { return nil }
+            drive.signIn(as: "second")
+            return isNoticed ? .error(DriveError.accountChanged) : nil
+        }
+        let report = try await mac.copy()
+        drive.onRequest { _, _ in nil }
+        #expect(report.mayBeIncomplete && report.uploaded == (isNoticed ? 0 : 1))
+        #expect((report.stop == .otherAccount) == isNoticed)
+        await #expect(throws: FullBackupError.otherAccount) {
+            try await mac.backup().startOverIfIncomplete(after: report, now: later)
+        }
+        #expect(try mac.state()?.lastFinishedAt == later)
+        #expect(drive.names(in: "second").isEmpty)
+
+        drive.signIn(as: "first")
+        #expect(try await mac.backup().startOverIfIncomplete(after: report, now: later))
+    }
+}
+
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0

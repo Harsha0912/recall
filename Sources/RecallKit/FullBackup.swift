@@ -324,6 +324,15 @@ public struct FullBackup: Sendable {
         }
     }
 
+    @discardableResult
+    public func startOverIfIncomplete(
+        after report: RecordingsReport,
+        now: Date = Date()
+    ) async throws -> Bool {
+        guard report.mayBeIncomplete else { return false }
+        return try await startOverIfIncomplete(now: now)
+    }
+
     public func turnOff(
         evenIfNotFound: Bool = false,
         evenIfOnlyOnDrive: Bool = false,

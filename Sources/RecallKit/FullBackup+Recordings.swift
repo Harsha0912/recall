@@ -8,6 +8,7 @@ public struct RecordingsReport: Equatable, Sendable {
     public var count = RecordingsCount()
     public var problem: String?
     package var stop: BackupStop?
+    var mayBeIncomplete = false
 
     public init() {}
 
@@ -73,6 +74,8 @@ extension FullBackup {
     ) async throws -> (RecordingsReport, line: UUID?) {
         let store = store(state, try await signIn(as: state), prefix: "")
         let files = try await store.files()
+        var report = RecordingsReport()
+        report.mayBeIncomplete = lacksLastBackup(of: state, files)
         let stored = StoredRecordings(files, owner: owner)
         let madeAhead = cutoff.addingTimeInterval(FullBackupState.clockSlack)
         let finished = try database.finishedRecordings(before: .distantFuture)
@@ -80,17 +83,18 @@ extension FullBackup {
         guard try database.hasBackupInThisLine(), let line = try database.currentBackupLine()?.id
         else {
             if state.lastFinishedAt != nil { try change(state) { $0.isAskedFor = true } }
-            return (waiting(for: finished), nil)
+            report.count = waiting(for: finished)
+            return (report, nil)
         }
         guard try database.madeEveryBackup(in: files.map(\.name), owner: keys.fingerprint) else {
             try change(state) { $0.isAskedFor = true }
-            return (waiting(for: finished), nil)
+            report.count = waiting(for: finished)
+            return (report, nil)
         }
         let kept = try database.mediaFilePaths()
         guard try database.currentBackupLine()?.id == line else {
             throw HistoryBackupError.deletedMeanwhile
         }
-        var report = RecordingsReport()
         let gone = stored.names(of: line).filter { !kept.contains($0.file) }
         let removal = await SideBySide.run(gone) { try await store.delete($0.text) }
         try Task.checkCancellation()
@@ -136,10 +140,19 @@ extension FullBackup {
         return (report, line)
     }
 
-    private func waiting(for finished: [SavedRecording]) -> RecordingsReport {
-        var report = RecordingsReport()
-        report.count.waiting = finished.count { isOnThisMac($0.file) } + unsavedRecordings
-        return report
+    private func lacksLastBackup(of state: FullBackupState, _ files: [DriveFile]) -> Bool {
+        guard let last = state.lastFiles else { return false }
+        let sizes = Dictionary(
+            files.map { ($0.name, $0.size ?? 0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return !last.allSatisfy { sizes[$0.key] == $0.value }
+    }
+
+    private func waiting(for finished: [SavedRecording]) -> RecordingsCount {
+        RecordingsCount(
+            waiting: finished.count { isOnThisMac($0.file) } + unsavedRecordings
+        )
     }
 
     private func plan(
