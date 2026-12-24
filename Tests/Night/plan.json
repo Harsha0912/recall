@@ -1,8 +1,7 @@
 {
   "app": "1e8de97c5727506deb78b79aa420bad1c1af8942",
   "parts": [
-    "use",
-    "opens"
+    "use"
   ],
   "macs": 1,
   "built": "",
@@ -15,16 +14,10 @@
       "seed": 110
     },
     {
-      "name": "permissions",
-      "plan": "permissions",
+      "name": "quits-2",
+      "plan": "quits",
       "minutes": 4,
-      "seed": 113
-    },
-    {
-      "name": "fresh",
-      "plan": "fresh",
-      "minutes": 4,
-      "seed": 112
+      "seed": 115
     }
   ]
 }
