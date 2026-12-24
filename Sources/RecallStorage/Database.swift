@@ -12,6 +12,7 @@ final class Database {
 
     private var afterCommit: [() -> Void] = []
 
+    let failedSaves = FailedSaves()
     var hasDamagedBackupTables = false
     var momentSpan = MomentSpan()
     var knownApps: [Bool: KnownApps] = [:]

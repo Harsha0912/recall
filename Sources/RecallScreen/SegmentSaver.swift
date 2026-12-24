@@ -54,6 +54,7 @@ public struct SegmentSaver: Sendable {
                 try database.insertVideo(row, frames: frames, showing: segment.copies)
             }
         } catch {
+            database.noteFailedSave(error)
             if !BusyRetry.isBusy(error) || !segment.copies.isEmpty {
                 try? files.delete(path)
             } else if let pending {

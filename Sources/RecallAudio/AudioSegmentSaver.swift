@@ -82,6 +82,7 @@ struct AudioSegmentSaver: Sendable {
                 }
             }
         } catch {
+            database.noteFailedSave(error)
             if let pending, BusyRetry.isBusy(error) {
                 guard permission.allows() else {
                     try? store.delete(file)

@@ -221,6 +221,36 @@ final class HeldDatabase: Sendable {
 }
 
 struct PauseDeletesTheLastMinuteTests {
+    @Test func aPauseAfterRecordingHasStoppedStillDeletesTheLastMinute() async throws {
+        let rig = try Rig(.missing)
+        try await rig.start()
+        for second in [-300.0, -100, -40, -10] { try rig.hear(at: second, for: 5) }
+        await rig.recorder.stop()
+        #expect(try rig.starts() == [-300, -100, -40, -10])
+        #expect(rig.files().count == 4)
+
+        await rig.pause()
+
+        #expect(try rig.starts() == [-300, -100])
+        #expect(rig.files() == Set(try rig.clips().map(\.file)))
+        await rig.close()
+    }
+
+    @Test func aPauseAfterTheStopAlsoDeletesSoundThatWasNeverLookedUp() async throws {
+        let rig = try Rig(.missing)
+        try await rig.start()
+        let old = try rig.say(at: -200, for: 5)
+        try rig.say(at: -20, for: 5)
+        rig.recent.willAddFromBefore()
+        await rig.recorder.stop()
+        #expect(rig.files().count == 2)
+
+        await rig.pause()
+
+        #expect(rig.files() == [old.file])
+        await rig.close()
+    }
+
     @Test(arguments: [SpeechModelState.missing, .downloading], [AudioStream.mic, .system])
     func onlyWaitingClipsFromTheLastMinuteAreDeleted(
         _ state: SpeechModelState,
