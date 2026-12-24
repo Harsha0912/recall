@@ -222,41 +222,108 @@ case "users":
     }
 case "access":
     print("ACCESS accessibility \(AXIsProcessTrusted()) screen \(CGPreflightScreenCaptureAccess()) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
-case "texts", "menu":
+case "menu":
     let app = AXUIElementCreateApplication(Int32(args[2])!)
-    AXUIElementSetMessagingTimeout(app, 3)
-    var queue = [AXUIElement](), opened: AXUIElement?
-    if args[1] == "menu" {
-        guard let bar = value(app, "AXExtrasMenuBar"), let item = (value(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first else { print("NO MENU"); exit(0) }
-        AXUIElementSetMessagingTimeout(item, 3)
-        print("OPENED \(AXUIElementPerformAction(item, "AXPress" as CFString).rawValue)")
-        usleep(1_000_000)
-        opened = item
-        queue = [item]
+    AXUIElementSetMessagingTimeout(app, 10)
+    let began = Date()
+    guard let bar = value(app, "AXExtrasMenuBar"), let item = (value(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first else { print("MENU no answer after \(Date().timeIntervalSince(began))"); exit(0) }
+    AXUIElementSetMessagingTimeout(item, 10)
+    DispatchQueue.global().async { AXUIElementPerformAction(item, "AXPress" as CFString) }
+    var rows = [AXUIElement]()
+    for _ in 0..<100 where rows.isEmpty {
+        usleep(100_000)
+        rows = ((value(item, "AXChildren") as? [AXUIElement])?.first).flatMap { value($0, "AXChildren") as? [AXUIElement] } ?? []
     }
-    queue += value(app, "AXWindows") as? [AXUIElement] ?? []
-    var index = 0, seen = [String]()
-    while index < queue.count, index < 1500 {
-        let item = queue[index]
-        let role = value(item, "AXRole") as? String ?? ""
-        for name in ["AXTitle", "AXValue", "AXDescription"] {
-            guard let text = value(item, name) as? String, !text.isEmpty, !seen.contains(text) else { continue }
-            seen.append(text)
-            print("TEXT \(role) \(text.replacingOccurrences(of: "\n", with: " / ").prefix(700))")
+    print(String(format: "MENU %d rows after %.1f s", rows.count, Date().timeIntervalSince(began)))
+    var chosen: AXUIElement?
+    for (step, wanted) in args.dropFirst(3).enumerated() {
+        if step > 0, let parent = chosen {
+            rows = ((value(parent, "AXChildren") as? [AXUIElement])?.first).flatMap { value($0, "AXChildren") as? [AXUIElement] } ?? []
         }
-        if args.count > 3, role == "AXMenuItem" || role == "AXButton", value(item, "AXTitle") as? String == args[3] {
-            print("CHOSE \(args[3]) \(AXUIElementPerformAction(item, "AXPress" as CFString).rawValue)")
-            exit(0)
+        chosen = rows.first { (value($0, "AXTitle") as? String ?? "").lowercased().hasPrefix(wanted.lowercased()) }
+        if chosen == nil {
+            print("MENU missing \(wanted) in \(rows.compactMap { value($0, "AXTitle") as? String }.filter { !$0.isEmpty }.prefix(30))")
+            break
+        }
+    }
+    if let chosen, args.count > 3 {
+        let result = AXUIElementPerformAction(chosen, "AXPress" as CFString)
+        print("CHOSE \(args.dropFirst(3).joined(separator: " > ")) \(result.rawValue)")
+    } else {
+        for title in rows.compactMap({ value($0, "AXTitle") as? String }) where !title.isEmpty { print("ROW \(title)") }
+        if let menu = (value(item, "AXChildren") as? [AXUIElement])?.first { AXUIElementPerformAction(menu, "AXCancel" as CFString) }
+    }
+case "watch":
+    let pid = Int32(args[2])!, limit = Double(args[3])!
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 900)
+    var worst = 0.0
+    while kill(pid, 0) == 0 {
+        let began = Date()
+        let answered = value(app, "AXRole") != nil
+        let took = Date().timeIntervalSince(began)
+        worst = max(worst, took)
+        if took > limit || !answered { print(String(format: "SLOW ANSWER %.1f s at %.0f answered %@", took, began.timeIntervalSince1970, answered ? "yes" : "no")) }
+        usleep(300_000)
+    }
+    print(String(format: "WATCHED worst %.1f s", worst))
+case "write":
+    let source = CGEventSource(stateID: .hidSystemState)
+    for letter in args[2] {
+        let unit = Array(String(letter).utf16)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            event?.flags = []
+            event?.keyboardSetUnicodeString(stringLength: unit.count, unicodeString: unit)
+            event?.post(tap: .cghidEventTap)
+        }
+        usleep(40_000)
+    }
+case "moving":
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+    window.title = "Moving page"
+    let label = NSTextField(labelWithString: "0")
+    label.font = .systemFont(ofSize: 150)
+    label.frame = NSRect(x: 20, y: 80, width: 600, height: 240)
+    window.contentView!.addSubview(label)
+    window.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
+    var count = 0
+    let timer = Timer(timeInterval: 1, repeats: true) { _ in
+        count += 1
+        label.stringValue = "\(count * 7919 % 100_000)"
+        window.backgroundColor = [NSColor.systemRed, .systemGreen, .systemBlue, .systemYellow][count % 4]
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    withExtendedLifetime(timer) { app.run() }
+case "texts":
+    let app = AXUIElementCreateApplication(Int32(args[2])!)
+    AXUIElementSetMessagingTimeout(app, 10)
+    var queue = value(app, "AXWindows") as? [AXUIElement] ?? []
+    var index = 0, seen = Set<String>()
+    while index < queue.count, index < 2500 {
+        let item = queue[index]
+        for name in ["AXTitle", "AXValue", "AXDescription"] {
+            guard let text = value(item, name) as? String, !text.isEmpty, seen.insert(text).inserted else { continue }
+            print("TEXT \(text.replacingOccurrences(of: "\n", with: " / ").prefix(700))")
         }
         queue += value(item, "AXChildren") as? [AXUIElement] ?? []
         index += 1
     }
-    if let opened, let menu = (value(opened, "AXChildren") as? [AXUIElement])?.first { AXUIElementPerformAction(menu, "AXCancel" as CFString) }
+case "close":
+    let app = AXUIElementCreateApplication(Int32(args[2])!)
+    AXUIElementSetMessagingTimeout(app, 10)
+    for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
+        if let button = value(window, "AXCloseButton") { AXUIElementPerformAction(button as! AXUIElement, "AXPress" as CFString) }
+    }
 case "press":
     let app = AXUIElementCreateApplication(Int32(args[2])!)
+    AXUIElementSetMessagingTimeout(app, 10)
     var queue = value(app, "AXWindows") as? [AXUIElement] ?? []
     var index = 0
-    while index < queue.count, index < 1500 {
+    while index < queue.count, index < 2500 {
         let item = queue[index]
         if value(item, "AXRole") as? String == "AXButton", ["AXTitle", "AXDescription"].contains(where: { value(item, $0) as? String == args[3] }) {
             print("PRESSED \(args[3]) \(AXUIElementPerformAction(item, "AXPress" as CFString).rawValue)")

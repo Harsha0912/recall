@@ -10,19 +10,69 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  check:
+  walk:
     runs-on: macos-26
-    timeout-minutes: 9
+    timeout-minutes: 95
     env:
       RECALL_CLOUD_JOB: "1"
+      WORK: /private/tmp/recallwalk
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Can this Mac play and record a made-up call?
+      - name: Read the plan
         run: |
-          mkdir -p "$RUNNER_TEMP/w"
-          xcrun swiftc -O -swift-version 5 Tests/Walk/hands.swift -o "$RUNNER_TEMP/w/hands"
-          python3 -B Tests/Walk/check_call.py "$RUNNER_TEMP/w"
+          python3 -I - <<'P' >> "$GITHUB_ENV"
+          import json, re
+          plan = json.load(open("Tests/Walk/plan.json"))
+          assert re.fullmatch("[0-9a-f]{40}", plan["app"]) and re.fullmatch("[0-9]*", plan["built"])
+          assert all(part in ("day", "call", "message", "delete") for part in plan["parts"])
+          print(f"APP={plan['app']}")
+          print(f"BUILT={plan['built']}")
+          print("PARTS=" + " ".join(plan["parts"]))
+          P
+      - name: Build Recall
+        if: env.BUILT == ''
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          Tests/Walk/walk.sh build "$APP" "$WORK" 2>&1 | tee "$RUNNER_TEMP/build.txt"
+          mkdir -p built && mv "$WORK/Recall-test-only.zip" built/ && rm -rf "$WORK"
+      - uses: actions/upload-artifact@v7
+        if: env.BUILT == ''
+        with:
+          name: app-walk
+          path: built/Recall-test-only.zip
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/download-artifact@v8
+        if: env.BUILT != ''
+        with:
+          name: app-walk
+          path: built
+          run-id: ${{ env.BUILT }}
+          github-token: ${{ github.token }}
+      - name: Walk
+        timeout-minutes: 65
+        run: |
+          set -o pipefail
+          mkdir -p "$WORK" "$RUNNER_TEMP/walk-1"
+          ditto -x -k built/Recall-test-only.zip "$WORK"
+          xcrun swiftc -O -swift-version 5 Tests/Walk/hands.swift -o "$WORK/hands"
+          for program in Terminal TextEdit Safari; do pkill -x "$program" || true; done
+          caffeinate -d -i Tests/Walk/walk.sh run "$APP" "$WORK" $PARTS 2>&1 | tee "$RUNNER_TEMP/walk-1/walk-1.log"
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/walk-1"
+          cp -R "$WORK/out" "$RUNNER_TEMP/walk-1/" || true
+          cp "$WORK"/watch-*.log "$RUNNER_TEMP/walk-1/out/" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: walk-1
+          path: ${{ runner.temp }}/walk-1
+          retention-days: 3
