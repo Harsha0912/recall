@@ -31,9 +31,7 @@ RUN = {
     "run_started_at": "2026-01-01T10:00:00Z",
 }
 JOBS = [
-    {"name": "main-and-app", "conclusion": "success"},
-    {"name": "quick-and-serial", "conclusion": "success"},
-    {"name": "build-lint-test", "conclusion": "success"},
+    *[{"name": name, "conclusion": "success"} for name in sorted(ci_tested.PARTS)],
     {"name": "package", "conclusion": "skipped"},
 ]
 ARTIFACT = {"name": f"tested-{TREE}", "workflow_run": {"id": 7}}
@@ -98,11 +96,16 @@ class Tested(unittest.TestCase):
         self.assertIsNone(self.run_id())
 
     def test_every_part_must_have_passed(self):
-        for part in range(3):
+        for part in range(len(ci_tested.PARTS)):
             for conclusion in ("failure", "cancelled", "skipped", "timed_out", None):
                 self.jobs = copy.deepcopy(JOBS)
                 self.jobs[part]["conclusion"] = conclusion
                 self.assertIsNone(self.run_id(), self.jobs[part])
+
+    def test_a_check_from_before_the_build_was_shared_does_not_count(self):
+        names = ("main-and-app", "quick-and-serial", "build-lint-test")
+        self.jobs = [{"name": name, "conclusion": "success"} for name in names]
+        self.assertIsNone(self.run_id())
 
     def history(self, records):
         def get(path):
