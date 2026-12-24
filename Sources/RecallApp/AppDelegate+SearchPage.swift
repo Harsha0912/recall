@@ -41,16 +41,11 @@ extension AppDelegate {
                 try await server.setEnabled(enabled)
                 await self?.refreshSourceLines()
             } catch {
-                var message =
-                    "The local server could not start. " + ProblemAlert.advice(for: error)
-                var details = "\(error)"
-                do {
-                    try await server.setEnabled(false)
-                } catch {
-                    message += "\n\nRecall could not turn the server off again."
-                    details += "\n\(error)"
-                }
-                await self?.serverDidNotStart(message, details: details)
+                try? await server.setEnabled(false)
+                await self?.serverDidNotStart(
+                    "The local server could not start. " + ProblemAlert.advice(for: error),
+                    details: "\(error)"
+                )
             }
         }
     }

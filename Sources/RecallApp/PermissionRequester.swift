@@ -26,7 +26,7 @@ enum PermissionRequester {
             await ask(permission)
         }
         let stillMissing = check().missing.filter { permissions.contains($0) }
-        if let permission = paneToOpen(stillMissing: stillMissing) {
+        if let permission = stillMissing.first {
             if PermissionGuide.guided.contains(permission) {
                 guide(permission)
             } else if let pane = permission.settingsURL {
@@ -34,9 +34,5 @@ enum PermissionRequester {
             }
         }
         return stillMissing
-    }
-
-    static func paneToOpen(stillMissing: [Permission]) -> Permission? {
-        stillMissing.first
     }
 }
