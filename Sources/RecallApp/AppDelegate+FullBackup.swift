@@ -443,7 +443,7 @@ extension AppDelegate {
             + "Someone with that backup and its recovery code could restore them. Recordings that "
             + "are only in the other account can’t be played on this Mac any more."
         alert.addButton(withTitle: "Sign In to Another Account…")
-        alert.addButton(withTitle: "Use This Account").hasDestructiveAction = true
+        alert.addButton(withTitle: "Use This Account").markDestructive()
         alert.addButton(withTitle: "Cancel")
         return switch show(alert) {
         case .alertFirstButtonReturn: .signInToAnother
@@ -577,7 +577,7 @@ extension AppDelegate {
             + "there first, or it sends everything again. Another Mac restored from the same backup "
             + "can lose recordings it hasn’t copied yet. You can’t undo this."
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Remove Backup").hasDestructiveAction = true
+        alert.addButton(withTitle: "Remove Backup").markDestructive()
         guard show(alert) == .alertSecondButtonReturn else { return }
         removeOldMacsBackup()
     }
@@ -788,7 +788,7 @@ extension AppDelegate {
             + "recovery code could still restore it. After this you can turn the backup on again "
             + "with a new code. The earlier code keeps working as long as that copy is on Google Drive."
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Turn Off").hasDestructiveAction = true
+        alert.addButton(withTitle: "Turn Off").markDestructive()
         guard show(alert) == .alertSecondButtonReturn else { return }
         turnOffFullBackup(.unreadable)
     }
@@ -801,7 +801,7 @@ extension AppDelegate {
             + "can’t remove it after this, and someone with your recovery code could restore it, "
             + "including history you deleted since."
         alert.addButton(withTitle: "Keep Trying")
-        alert.addButton(withTitle: "Turn Off Anyway").hasDestructiveAction = true
+        alert.addButton(withTitle: "Turn Off Anyway").markDestructive()
         guard show(alert) == .alertSecondButtonReturn else { return }
         turnOffFullBackup(.evenIfNotFound)
     }
@@ -837,7 +837,7 @@ extension AppDelegate {
             + "that Google account and your recovery code could still restore it. Recordings that "
             + "are only there can’t be played on this Mac any more."
         alert.addButton(withTitle: "Sign In Again…")
-        alert.addButton(withTitle: "Leave the Copy There").hasDestructiveAction = true
+        alert.addButton(withTitle: "Leave the Copy There").markDestructive()
         alert.addButton(withTitle: "Not Now")
         switch show(alert) {
         case .alertFirstButtonReturn: signInToGoogleDriveAgain()
@@ -851,7 +851,7 @@ extension AppDelegate {
         alert.messageText = title
         alert.informativeText = text
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: button).hasDestructiveAction = true
+        alert.addButton(withTitle: button).markDestructive()
         return show(alert) == .alertSecondButtonReturn
     }
 
