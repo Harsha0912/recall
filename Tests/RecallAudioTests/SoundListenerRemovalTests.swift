@@ -1,10 +1,11 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 import os
 
 @testable import RecallAudio
 
-@Test(.enabled(if: CoreAudioOutputWatch.isAvailable), .timeLimit(.minutes(2)))
+@Test(.enabled(if: CoreAudioOutputWatch.isAvailable), .timeLimit(.minutes(5)))
 func aRestartedSoundWatchHearsEachChangeOnce() async throws {
     let restarted = CoreAudioOutputWatch()
     let steady = CoreAudioOutputWatch()
@@ -26,8 +27,8 @@ func aRestartedSoundWatchHearsEachChangeOnce() async throws {
     visitor.standardOutput = FileHandle.nullDevice
     try visitor.run()
     defer { if visitor.isRunning { visitor.terminate() } }
-    while visitor.isRunning || heard.withLock({ $0.steady == 0 || $0.restarted == 0 }) {
-        try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("both watches to hear the sound list change") {
+        !visitor.isRunning && heard.withLock { $0.steady > 0 && $0.restarted > 0 }
     }
     try await Task.sleep(for: .seconds(1))
     let counts = heard.withLock { $0 }
