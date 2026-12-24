@@ -422,3 +422,18 @@ private struct SpeechRig {
         }
     }
 }
+
+@Test func anErrorBeforeAVoiceEndsTheCheckAndOneAfterItIsNeverReached() async throws {
+    struct Broken: Error {}
+    let samples = [Float](repeating: 0, count: 3 * 4_096)
+    for (voice, broken) in [(0, 1), (1, 0)] {
+        var asked = 0
+        let answer = try? await SileroSpeechCheck.hearsVoice(in: samples) { _ in
+            defer { asked += 1 }
+            if asked == broken { throw Broken() }
+            return asked == voice ? 1 : 0
+        }
+        #expect(answer == (voice < broken ? true : nil))
+        #expect(asked == 1)
+    }
+}

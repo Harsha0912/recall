@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 import RecallAudio
 import RecallCore
@@ -24,6 +25,26 @@ struct LiveTranscriptionTests {
         let expected = words(reference)
         let found = expected.filter(heard.contains).count
         #expect(Double(found) / Double(expected.count) > 0.7)
+    }
+
+    @Test func theSpeechCheckAgreesWithReadingEveryWindow() async throws {
+        let samples = try AudioFileReader.samples(from: audio)
+        let threshold = SileroSpeechCheck.threshold
+        let manager = try await VadManager(config: VadConfig(defaultThreshold: threshold))
+        let check = SileroSpeechCheck()
+        var heard = 0
+        var quiet = 0
+        for level in [Float(1), 0.1, 0.02, 0.005] {
+            for start in stride(from: 0, to: samples.count, by: 16_000) {
+                let part = samples[start..<min(start + 80_000, samples.count)].map { $0 * level }
+                let all = try await manager.process(part)
+                let voice = all.contains { $0.probability >= threshold }
+                #expect(await check.verdict(on: part) == (voice ? .speech : .noSpeech))
+                if voice { heard += 1 } else { quiet += 1 }
+            }
+        }
+        #expect(heard > 0)
+        #expect(quiet > 0)
     }
 
     @Test func theOfflineDiarizerFindsMoreThanOneSpeakerInAMeeting() async throws {
