@@ -17,6 +17,7 @@ KNOWN_CAUSES = {
         "excuses": "a quit stuck over 45 s",
         "reason": "Apple's video driver for virtual Macs waits for its host after Recall has finished. Real Macs don't use it",
         "proof": "from the same job and process: the last step of Recall's own quit, and the driver in the kernel's view",
+        "before": (3, 2200),
     },
 }
 NIGHT = ["build-use", "quits-1", "quits-2", "fresh", "big", "permissions", "opens-macos-15", "opens-xcode-27", "storage"]
@@ -362,6 +363,8 @@ pair = [one for one in verdicts if one.job in ("quits-1", "quits-2")]
 done = sum(one.numbers.get("quits", 0) for one in pair)
 if not options.old and not options.short and len(pair) == 2 and done < 600:
     pair[-1].open.append(f"both quit jobs together only did {done} quits, at least 600 are needed")
+counts = [(sum("stuck quit" in text or "video driver hang" in text for text in one.named + one.open if "quits" in one.numbers), one.numbers["quits"]) for one in verdicts if one.numbers.get("plan") == "quits"]
+stuck, all_quits = (sum(column) for column in zip(*counts)) if counts else (0, 0)
 left_out = [name for name in NIGHT if name not in options.jobs] if options.jobs else []
 for one in verdicts:
     print(f"{one.word:<6} {one.job}  {json.dumps(one.numbers) if one.numbers else ''}")
@@ -370,6 +373,15 @@ for one in verdicts:
             print(f"       {label}: {text}")
 base = json.loads(options.base.read_text()) if options.base.exists() else {}
 tell = compare(verdicts, base)
+if all_quits:
+    before, among = KNOWN_CAUSES["video driver hang"]["before"]
+    chance = rarer(stuck, all_quits, before, among) if stuck else 1
+    print(f"  stuck quits in the quit jobs: {stuck} in {all_quits} quits, 1.0.1 had {before} in about {among}; chance of so many without a change {chance:.0%}")
+    if chance < 0.05:
+        tell = True
+        print("  TELL HUNTERS AT ONCE: more stuck quits than on 1.0.1")
+    if not any("crash" in text for one in verdicts for text in one.stops):
+        print(f"  no crash in {all_quits} quits: one that happens in 1 of {max(1, all_quits // 3)} quits or more would very likely (95%) have shown, a rarer one may not")
 words = collections.Counter(one.word for one in verdicts)
 print(f"\nALL {len(verdicts)} JOBS: " + ", ".join(f"{number} {word}" for word, number in words.items()) + (", slower than 1.0.1" if tell else "") + (". SHORT TRY, NOT FOR A RELEASE" if options.short else f". NOT THE WHOLE NIGHT, missing: {', '.join(left_out)}" if left_out and not options.old else ""))
 sys.exit(1 if words["STOPS"] or words["OPEN"] else 3 if tell else 4 if options.short or left_out and not all(name.startswith("walk") for name in options.jobs) else 0)

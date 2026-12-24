@@ -359,12 +359,13 @@ class Recall:
         pid = self.process.pid
         log = self.quit_log()
         finished = bool(log) and log[-1][1] == "leaving"
-        view = "none"
-        for turn in range(1, 6):
-            dump = self.kernel(f"{name}-{turn}", whole=turn == 4)
+        view, looks, others, began = "none", 0, 0, time.time()
+        while looks < 25 and others < 5 and time.time() - began < 240:
+            looks += 1
+            dump = self.kernel(f"{name}-{looks}", whole=looks in (4, 14))
             part = own_part(dump, pid)
             if part:
-                view = "other"
+                view, others = "other", others + 1
                 shown = [line for line in part if DRIVER in line]
                 for line in shown[:4] or [line for line in part if line.strip()[:1] == "*"][-6:]:
                     say("      KERNEL", line.strip()[:200])
@@ -373,7 +374,7 @@ class Recall:
                     break
             if self.process.poll() is not None:
                 break
-        say(f"  PROOF pid {pid} quit finished {finished}, kernel shows {view}, ended by itself {self.process.poll() is not None}")
+        say(f"  PROOF pid {pid} quit finished {finished}, kernel shows {view}, pictures {looks}, with this process {others}, ended by itself {self.process.poll() is not None}")
 
     def force(self):
         self.process.kill()
@@ -387,9 +388,7 @@ class Recall:
                 self.processes(f"{moment} s after the force-quit")
         self.held = True
         problem("FORCE-QUIT DID NOT END IT", "60 s")
-        dump = self.kernel(f"held-{self.process.pid}")
-        for line in dump.read_text(errors="replace").splitlines()[:260] if dump.exists() else []:
-            say("     ", line[:170])
+        self.proof(f"held-{self.process.pid}")
 
     def state(self):
         try:
