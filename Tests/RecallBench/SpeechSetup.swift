@@ -69,7 +69,7 @@ struct SpeechSetup: Codable {
             withIntermediateDirectories: true
         )
         for (voice, text) in spoken {
-            guard known.contains(voice) else {
+            guard known.contains(where: { $0 == voice || $0.hasPrefix(voice + " (") }) else {
                 throw Invalid(description: "no voice called \(voice) on this Mac")
             }
             let file = Self.file(of: text, by: voice, in: work)
