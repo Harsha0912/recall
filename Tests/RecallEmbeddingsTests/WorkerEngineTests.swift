@@ -323,3 +323,29 @@ private func until(_ ready: () async -> Bool) async throws {
     #expect(script.launches() == 1)
     await (engine as any EmbeddingEngine).stop()
 }
+
+@Test(arguments: [("fake-worker", true), ("newer-model", false)])
+func onlyAWorkerWithTheSameModelIsUsed(model: String, isUsed: Bool) async throws {
+    let worker = try FakeWorkerScript(
+        body: """
+            while IFS= read -r line; do
+              case "$line" in
+                *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
+                *) echo '{"ready":true,"model":"\(model)"}' ;;
+              esac
+            done
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine()
+
+    if isUsed {
+        #expect(try await engine.embed(["text"], as: .query) == [[0.6, 0.8]])
+    } else {
+        await #expect(throws: EmbeddingWorkerError.failed("the worker runs another model")) {
+            try await engine.embed(["text"], as: .query)
+        }
+        #expect(await engine.workerProcessIdentifier == nil)
+    }
+    await engine.stop()
+}

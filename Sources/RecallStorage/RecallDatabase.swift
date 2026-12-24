@@ -11,7 +11,7 @@ public final class RecallDatabase: @unchecked Sendable {
 
     let database: Database
     let fileURL: URL
-    private let identity: HistoryFileID?
+    package let fileID: HistoryFileID?
     let purgeMarker: URL
     let purgeRunning = NSLock()
     var rewrittenMark: Data?
@@ -32,7 +32,7 @@ public final class RecallDatabase: @unchecked Sendable {
         isAutomatic: Bool = false,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws {
-        (database, identity) = try Self.connect(
+        (database, fileID) = try Self.connect(
             databaseURL: databaseURL,
             keyStore: keyStore,
             creates: creates,
@@ -61,7 +61,7 @@ public final class RecallDatabase: @unchecked Sendable {
     ) {
         database = other.database
         fileURL = other.fileURL
-        identity = other.identity
+        fileID = other.fileID
         purgeMarker = other.purgeMarker
         self.moments = moments
         audioSegments = other.audioSegments
@@ -76,11 +76,7 @@ public final class RecallDatabase: @unchecked Sendable {
     }
 
     package var isInPlace: Bool {
-        identity != nil && HistoryFileID(path: fileURL.path) == identity
-    }
-
-    package func isStored(in folder: Int32) -> Bool {
-        identity != nil && HistoryFileID(fileURL.lastPathComponent, in: folder) == identity
+        fileID != nil && HistoryFileID(path: fileURL.path) == fileID
     }
 
     public func schemaVersion() throws -> Int {

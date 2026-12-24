@@ -21,8 +21,8 @@ public final class MCPActivity: @unchecked Sendable {
         place = HistoryFileID(path: dataDirectory.path).map(HistoryPlace.folder)
     }
 
-    func follow(_ database: RecallDatabase) {
-        lock.withLock { place = .database(database) }
+    func follow(_ history: HistoryFileID?) {
+        lock.withLock { place = .database(history) }
     }
 
     private var isInPlace: Bool {

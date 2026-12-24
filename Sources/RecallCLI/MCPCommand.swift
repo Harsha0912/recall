@@ -19,14 +19,14 @@ struct MCPCommand: AsyncParsableCommand {
             try? await Task.sleep(for: .seconds(1))
             throw ExitCode(EX_TEMPFAIL)
         }
-        let queries: RecallQueries?
+        let history: HeldHistory?
         do {
-            queries = try ServerSetup.recordedQueries(dataDirectory: data.directory)
+            history = try ServerSetup.heldHistory(dataDirectory: data.directory)
         } catch {
             FileHandle.standardError.write(Data("recall mcp: \(error)\n".utf8))
             throw ExitCode.failure
         }
-        let state = queries == nil ? "no recordings yet" : "ready"
+        let state = history == nil ? "no recordings yet" : "ready"
         FileHandle.standardError.write(Data("recall mcp: \(state), \(data.directory.path)\n".utf8))
         let activity = MCPActivity(
             dataDirectory: data.directory,
@@ -48,13 +48,13 @@ struct MCPCommand: AsyncParsableCommand {
             SessionLines.say("mcp", SessionLines.closing(stop))
             drain.stop(grace: SessionStop.grace)
         }
-        guard let queries else {
+        guard let history else {
             await MCPStdio.run(
                 MCPServer(nothingRecordedIn: data.directory, activity: activity),
                 drain: drain
             )
             return
         }
-        await MCPStdio.run(MCPServer(queries: queries, activity: activity), drain: drain)
+        await MCPStdio.run(MCPServer(holding: history, activity: activity), drain: drain)
     }
 }

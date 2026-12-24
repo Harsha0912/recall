@@ -3,8 +3,11 @@ import Foundation
 public struct EmbeddingWorkerRequest: Codable, Equatable, Sendable {
     public var text: String?
     public var purpose: EmbeddingPurpose?
+    public var model: String?
 
-    public static let prepare = EmbeddingWorkerRequest(text: nil, purpose: nil)
+    public static func prepare(model: String) -> Self {
+        EmbeddingWorkerRequest(model: model)
+    }
 
     public static func embed(_ text: String, as purpose: EmbeddingPurpose) -> Self {
         EmbeddingWorkerRequest(text: text, purpose: purpose)
@@ -13,10 +16,13 @@ public struct EmbeddingWorkerRequest: Codable, Equatable, Sendable {
 
 public struct EmbeddingWorkerReply: Codable, Equatable, Sendable {
     public var ready: Bool?
+    public var model: String?
     public var vector: [Float]?
     public var error: String?
 
-    public static let isReady = EmbeddingWorkerReply(ready: true)
+    public static func ready(model: String) -> Self {
+        EmbeddingWorkerReply(ready: true, model: model)
+    }
 
     public static func vector(_ numbers: [Float]) -> Self {
         EmbeddingWorkerReply(vector: numbers)

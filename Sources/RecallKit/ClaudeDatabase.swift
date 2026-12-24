@@ -8,9 +8,16 @@ extension RecallDatabase {
     public static func openForClaude(
         in directory: URL,
         keyStore: KeyStore = KeychainKeyStore(),
+        isAgain: Bool = false,
         upgrade: DatabaseUpgrade = .printing
     ) throws -> RecallDatabase? {
-        let database = try openExisting(in: directory, keyStore: keyStore, upgrade: upgrade)
+        let database = try openExisting(
+            in: directory,
+            keyStore: keyStore,
+            needsHistory: isAgain,
+            isAutomatic: isAgain,
+            upgrade: upgrade
+        )
         return try database?.hiding(ConfigFile.load(dataDirectory: directory).claudeHidden)
     }
 

@@ -75,10 +75,18 @@ public actor WorkerEmbeddingEngine: EmbeddingEngine {
             throw EmbeddingWorkerError.cannotStart(String(describing: error))
         }
         worker = fresh
-        let reply = try await exchange(.prepare, with: fresh, timeout: launch.prepareTimeout)
+        let reply = try await exchange(
+            .prepare(model: modelID),
+            with: fresh,
+            timeout: launch.prepareTimeout
+        )
         guard reply.ready == true else {
             drop(fresh)
             throw EmbeddingWorkerError.failed(reply.error ?? "the worker did not get ready")
+        }
+        guard reply.model == nil || reply.model == modelID else {
+            drop(fresh)
+            throw EmbeddingWorkerError.failed("the worker runs another model")
         }
         return fresh
     }

@@ -160,14 +160,39 @@ enum ServerSetup {
         return queries
     }
 
+    static func heldHistory(
+        dataDirectory: URL,
+        keyStore: KeyStore & Sendable = KeychainKeyStore(),
+        limit: TimeInterval = HeldHistory.quietLimit
+    ) throws -> HeldHistory? {
+        let keys = RememberedKeys(keyStore)
+        guard let first = try recordedQueries(dataDirectory: dataDirectory, keyStore: keys)
+        else { return nil }
+        return HeldHistory(
+            first,
+            limit: limit,
+            report: { error in
+                FileHandle.standardError.write(Data("recall mcp: \(error)\n".utf8))
+            },
+            reopen: {
+                try recordedQueries(dataDirectory: dataDirectory, keyStore: keys, isAgain: true)
+            }
+        )
+    }
+
     static func recordedQueries(
         dataDirectory: URL,
         keyStore: KeyStore & Sendable = KeychainKeyStore(),
-        hidingFromClaude: Bool = true
+        hidingFromClaude: Bool = true,
+        isAgain: Bool = false
     ) throws -> RecallQueries? {
         let opened: RecallDatabase?
         if hidingFromClaude {
-            opened = try RecallDatabase.openForClaude(in: dataDirectory, keyStore: keyStore)
+            opened = try RecallDatabase.openForClaude(
+                in: dataDirectory,
+                keyStore: keyStore,
+                isAgain: isAgain
+            )
         } else {
             opened = try RecallDatabase.openExisting(
                 in: dataDirectory,
