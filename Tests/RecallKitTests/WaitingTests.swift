@@ -4,7 +4,7 @@ import Testing
 @testable import RecallProcessTestSupport
 
 @Test func aWaitThatRunsOutFailsAndNamesItsPlace() async throws {
-    let error = await #expect(throws: WaitRanOut.self) {
+    let error = await #expect(throws: RecallProcessTestSupport.WaitRanOut.self) {
         try await waitUntil(
             "the made-up answer",
             givingUpAfter: .zero,
