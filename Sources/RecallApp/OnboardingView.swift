@@ -291,10 +291,14 @@ struct OnboardingDoneView: View {
                         + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
-            if !allowed.missing.isEmpty {
+            if !allowed.missing.isEmpty || allowed.isPartial {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Access needed").font(.headline)
+                        if allowed.isPartial {
+                            Text(OverrideWords.some).font(.headline)
+                            Text(OverrideWords.partial)
+                        }
+                        if !allowed.missing.isEmpty { Text("Access needed").font(.headline) }
                         ForEach(allowed.missing, id: \.self) { permission in
                             Text(OnboardingAccess.line(for: permission))
                         }
@@ -357,10 +361,12 @@ struct OnboardingDoneView: View {
 struct OnboardingAccess: Equatable {
     var missing: [Permission]
     var none: Bool
+    var isPartial = false
 
     init(report: PermissionReport, permissions: [Permission] = Permission.requestable) {
         missing = permissions.filter { report.state(of: $0) != .granted }
         none = !permissions.isEmpty && missing.count == permissions.count
+        isPartial = permissions.contains(where: report.isPartial)
     }
 
     static let reopenNote =
@@ -391,11 +397,11 @@ struct OnboardingStepRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(step.isDone ? .green : .secondary)
+            Image(systemName: step.isComplete ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(step.isComplete ? .green : .secondary)
                 .font(.title2)
-                .accessibilityLabel("Not granted")
-                .accessibilityHidden(step.isDone)
+                .accessibilityLabel(step.isPartial ? OverrideWords.some : "Not granted")
+                .accessibilityHidden(step.isComplete)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
@@ -405,7 +411,7 @@ struct OnboardingStepRow: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            if step.isDone {
+            if step.isComplete {
                 Text(step.buttonTitle)
                     .accessibilityLabel("\(step.title): \(step.buttonTitle)")
             } else if isNext {
