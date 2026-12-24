@@ -1,0 +1,28 @@
+name: Walk through the app
+
+on:
+  push:
+    branches: [test/walk]
+
+concurrency:
+  group: walk
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 9
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Can this Mac play and record a made-up call?
+        run: |
+          mkdir -p "$RUNNER_TEMP/w"
+          xcrun swiftc -O -swift-version 5 Tests/Walk/hands.swift -o "$RUNNER_TEMP/w/hands"
+          python3 -B Tests/Walk/check_call.py "$RUNNER_TEMP/w"
