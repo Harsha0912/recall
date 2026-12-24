@@ -1,0 +1,133 @@
+name: Measure one at a time
+run-name: "Measure one at a time: ${{ github.event.head_commit.message }}"
+
+on:
+  push:
+    branches: ['test/ci-serial*']
+
+concurrency:
+  group: measure-serial-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Record the versions
+        run: /usr/bin/python3 -IB scripts/measure_serial.py versions build
+
+      - name: Test the runner itself
+        timeout-minutes: 5
+        run: /usr/bin/python3 -IB scripts/measure_serial.py time runner-tests /usr/bin/python3 -IB scripts/test_serial_parts.py
+
+      - name: Build
+        timeout-minutes: 35
+        run: /usr/bin/python3 -IB scripts/measure_serial.py time build scripts/ci.sh build
+
+      - name: Pack
+        timeout-minutes: 10
+        run: |
+          /usr/bin/python3 -IB scripts/measure_serial.py time pack bash -c \
+            'set -o pipefail; /usr/bin/tar -cf - .build | zstd -q -T0 -3 -o "$RUNNER_TEMP/build.tar.zst"'
+          cp "$RUNNER_TEMP/measured/build.json" "$RUNNER_TEMP/build.json"
+
+      - name: Upload the build
+        timeout-minutes: 10
+        uses: actions/upload-artifact@v7
+        with:
+          name: built
+          path: |
+            ${{ runner.temp }}/build.tar.zst
+            ${{ runner.temp }}/build.json
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+  measure:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        mac: ['1', '2', '3']
+    env:
+      MAC: ${{ matrix.mac }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download the build
+        timeout-minutes: 10
+        uses: actions/download-artifact@v8
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+
+      - name: Stop if this Mac differs
+        run: |
+          mkdir -p "$RUNNER_TEMP/measured"
+          mv "$RUNNER_TEMP/built/build.json" "$RUNNER_TEMP/measured/build.json"
+          /usr/bin/python3 -IB scripts/measure_serial.py versions "$MAC"
+
+      - name: Unpack
+        timeout-minutes: 10
+        run: |
+          test ! -e .build
+          /usr/bin/python3 -IB scripts/measure_serial.py time unpack bash -c \
+            'set -o pipefail; zstd -q -d -c "$RUNNER_TEMP/built/build.tar.zst" | /usr/bin/tar -xpf -'
+          rm "$RUNNER_TEMP/built/build.tar.zst"
+
+      - name: Run the older frame tests first, so no way starts on a cold Mac
+        timeout-minutes: 5
+        run: /usr/bin/python3 -IB scripts/measure_serial.py time older-frames scripts/ci.sh legacy
+
+      - name: Run the one-at-a-time tests all four ways
+        timeout-minutes: 75
+        run: /usr/bin/python3 -IB scripts/measure_serial.py measure "$MAC"
+
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: measured-${{ matrix.mac }}
+          path: ${{ runner.temp }}/measured/mac-${{ matrix.mac }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  compare:
+    if: ${{ always() && needs.build.result == 'success' }}
+    needs: [build, measure]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get all results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: measured-*
+          path: ${{ runner.temp }}/measured
+          merge-multiple: true
+
+      - name: Compare the four ways
+        run: python3 -IB scripts/measure_serial.py finish
