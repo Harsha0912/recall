@@ -1,13 +1,11 @@
 {
-  "label": "pause tests",
-  "commit": "384cbbbca8ca0339a439aecbcf2d01a6da932a57",
-  "groups": [],
-  "names": [
-    "PauseDeletesTheLastMinuteTests",
-    "PauseDropsWaitingWordsTests",
-    "pauseDropsTheChunksWaitingForTranscription",
-    "pauseDoesNotWaitForAStretchThatIsStillFinishing",
-    "aChunkPauseDropsWhileItIsHandedOverIsNeverTranscribed"
+  "label": "cleanup on a full disk",
+  "commit": "6cb32f5480943e5027c135b8a8476795e0f21b97",
+  "groups": [
+    "main",
+    "serial",
+    "legacy"
   ],
+  "names": [],
   "times": 1
 }
