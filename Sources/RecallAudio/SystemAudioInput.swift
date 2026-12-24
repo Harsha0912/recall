@@ -72,6 +72,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var noteDetails: [String] = []
     var loggedSurvey: String?
     let logSurvey: @Sendable (String) -> Void
+    let logStop: @Sendable (String) -> Void
     let ownApp: ListedApp?
     let previews: PreviewAudioGate
     var selfExcludedSince: ContinuousClock.Instant? {
@@ -107,11 +108,15 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         logSurvey: @escaping @Sendable (String) -> Void = {
             AudioLog.logger.log("\($0, privacy: .public)")
         },
+        logStop: @escaping @Sendable (String) -> Void = {
+            AudioLog.logger.error("\($0, privacy: .public)")
+        },
         ownApp: ListedApp? = .playerHost,
         previews: PreviewAudioGate = .shared
     ) {
         meeting = MeetingAudioPermission(now: now)
         self.logSurvey = logSurvey
+        self.logStop = logStop
         self.ownApp = ownApp
         self.previews = previews
         self.silencedApps = silencedApps
@@ -465,7 +470,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         guard let (current, stalled, spare) = endSession(matching: expected) else { return nil }
         async let spareClosed: Void = waitForSpare(spare)
         if !stalled {
-            _ = await withinSourceDeadline { [source] in await source.stop(session: current) }
+            let outcome = await withinSourceDeadline { [source] in
+                await source.stop(session: current)
+            }
+            if case .timedOut = outcome {
+                logStop("gave up waiting for the system audio stream to stop")
+            }
         }
         await spareClosed
         return current
