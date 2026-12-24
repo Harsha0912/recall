@@ -69,6 +69,57 @@ func aRecorderThatHasNotStoppedYetIsNamed(paused: Bool) {
     #expect(state.savingStopped == nil)
 }
 
+private let otherTroubles: [(String, @Sendable (inout MenuState) -> Void)] = [
+    ("no Accessibility", { $0.lastTick = .needsPermission }),
+    ("a failed look", { $0.lastTick = .failed("x") }),
+    ("no look yet", { $0.lastTick = nil }),
+    ("paused", { $0.control.paused = true }),
+    ("paused for a while", { $0.pauseForAWhile() }),
+    ("pausing", { $0.isPausing = true }),
+    ("asleep", { $0.isAsleep = true }),
+    ("locked", { $0.isAway = true }),
+    ("a held screen", { $0.screenIsHeld = true }),
+    ("an upgrade", { $0.upgrade = UpgradeProgress(toVersion: 9, done: 1, total: 2) }),
+    ("a closed database", { $0.isDatabaseOpen = false }),
+    ("a deletion", { $0.deletionsRunning = 1 }),
+    ("copies that couldn't be deleted", { $0.backupRemovalPending = true }),
+    ("text reader", { $0.sourceLines.append("Screen text: needs Accessibility permission") }),
+    ("video", { $0.sourceLines.append("Visual record: needs Screen Recording permission") }),
+    ("microphone", { $0.sourceLines.append("Audio: mic needs Microphone permission") }),
+    ("no microphone", { $0.sourceLines.append("Audio: mic not connected") }),
+    ("failed video", { $0.sourceLines.append("Visual record: failed to start") }),
+    ("silent text reader", { $0.sourceLines.append("Screen text: not answering") }),
+]
+
+extension MenuState {
+    fileprivate mutating func pauseForAWhile() {
+        control.paused = true
+        pausedUntil = .distantFuture
+    }
+}
+
+@Test func notSavingWinsOverEveryOtherTrouble() throws {
+    for (name, first) in otherTroubles {
+        for (other, second) in otherTroubles {
+            var state = stopped()
+            state.control.microphoneEnabled = true
+            state.control.callMode = true
+            state.control.visualRecordEnabled = true
+            first(&state)
+            second(&state)
+            let message = try #require(state.savingStopped?.message)
+            let which = Comment(rawValue: "\(name), \(other)")
+            #expect(state.menuStatus == "Not Saving", which)
+            #expect(state.menuWarning?.title == "Review Status…", which)
+            #expect(state.stateLine == message, which)
+            #expect(StatusIconModel(state: state).glyph == .error, which)
+            #expect(StatusIconModel(state: state).tooltip.hasPrefix(message), which)
+            #expect(state.appStatus.state == .error, which)
+            #expect(state.permissionProblem == nil, which)
+        }
+    }
+}
+
 @MainActor
 @Test func recordingStopsOnlyWhenTheHistoryIsReallyBroken() async throws {
     let (database, folder) = try database()
