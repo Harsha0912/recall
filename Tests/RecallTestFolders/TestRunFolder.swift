@@ -1,19 +1,14 @@
 import Darwin
 import Foundation
-import os
 
 public enum TestRunFolder {
     public static let url = make(in: FileManager.default.temporaryDirectory)
     public static let short = make(in: URL(fileURLWithPath: "/tmp", isDirectory: true))
 
     private static let prefix = "recall-test-run-"
-    private static let made = OSAllocatedUnfairLock<[URL]>(initialState: [])
-    private static let removesAtExit: Void = {
-        atexit { TestRunFolder.removeAll() }
-    }()
 
     private static func make(in parent: URL) -> URL {
-        removeEnded(in: parent)
+        Thread.detachNewThread { removeEnded(in: parent) }
         let folder = parent.appendingPathComponent("\(prefix)\(getpid())", isDirectory: true)
         remove(folder)
         try? FileManager.default.createDirectory(
@@ -21,13 +16,7 @@ public enum TestRunFolder {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        made.withLock { $0.append(folder) }
-        removesAtExit
         return folder
-    }
-
-    private static func removeAll() {
-        made.withLock { $0 }.forEach(remove)
     }
 
     public static func removeEnded(
