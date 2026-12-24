@@ -81,7 +81,9 @@ import Testing
     )
     let alert = DeleteDialogs.confirmationAlert(minutes: 60)
     #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
-    #expect(alert.buttons.map(\.hasDestructiveAction) == [false, true])
+    #expect(
+        alert.buttons.map(\.hasDestructiveAction) == [false, NSButton.showsDestructiveInRed]
+    )
     #expect(alert.informativeText.contains("in the last hour."))
 }
 
