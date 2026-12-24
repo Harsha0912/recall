@@ -54,7 +54,7 @@ def once(path, old, new):
     open(path, "w").write(text.replace(old, new))
 line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
 once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
-once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, FillCommand.self, CrashCheckCommand.self, CallSoundCommand.self]")
+once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, FillCommand.self, CrashCheckCommand.self, CallSoundCommand.self, MadeUpPagesCommand.self]")
 line = "                self.context = context\n"
 once("Sources/RecallApp/AppDelegate.swift", line, line + "                CrashWriter.start(context.database, in: directory)\n")
 P

@@ -233,7 +233,7 @@ class Recall:
         else:
             self.process.send_signal(signal.SIGKILL if how == "kill" else signal.SIGTERM)
         sampled = None
-        if PLANT and how in ("quit", "menu", "term") and len(quits) >= PLANT and not counts["planted stuck quit"]:
+        if PLANT and how in ("quit", "menu") and len(quits) >= PLANT and not counts["planted stuck quit"]:
             counts["planted stuck quit"] += 1
             time.sleep(0.02)
             self.process.send_signal(signal.SIGSTOP)
@@ -349,7 +349,7 @@ class Recall:
 
     def kernel(self, name, whole=False):
         dump = work / "stuck" / f"spindump-{name}.txt"
-        target = ["/usr/sbin/spindump", "1", "10"] if whole else ["/usr/sbin/spindump", str(self.process.pid), "1", "10", "-onlyTarget"]
+        target = ["/usr/sbin/spindump", "-notarget", "1", "10"] if whole else ["/usr/sbin/spindump", str(self.process.pid), "1", "10", "-onlyTarget"]
         code, text = run("/usr/bin/sudo", "-n", *target, "-file", str(dump), limit=60)
         run("/usr/bin/sudo", "-n", "/bin/chmod", "a+r", str(dump))
         say(f"    SPINDUMP {code} {dump.name if dump.exists() else text[-200:]}")
@@ -587,13 +587,14 @@ def pause_check(recall, label):
     media, player, note = recall.data / "media", work / "meeting.log", work / f"pause-{made_up()}.txt"
     player.unlink(missing_ok=True)
     note.write_text("Pause\n")
-    on = time.time()
+    close_safari()
     recall.cli("call-mode", "on")
     run("/usr/bin/open", str(work / "Meeting.app"))
     time.sleep(16)
     audio = audio_line(recall)
     before = recall.rows()
-    recall.cli("pause")
+    if label != "planted":
+        recall.cli("pause")
     paused = time.time()
     time.sleep(3)
     mark = int(time.time()) + 1
@@ -607,9 +608,10 @@ def pause_check(recall, label):
     rows = recall.rows(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mark)))
     files = new_files(media, paused + 12)
     early = recall.rows(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(paused) + 1)))
-    clips, kept = call_sound(recall, {"on": mark, "off": time.time()}), call_sound(recall, {"on": on, "off": mark})
+    clips = call_sound(recall, {"on": mark, "off": time.time()})
     found, playing = words_found(recall, word), player.read_text().strip() if player.exists() else "no note"
     recall.cli("resume")
+    resumed_at = time.time()
     after, began = None, time.time()
     while after is None and time.time() - began < 120:
         run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
@@ -619,17 +621,23 @@ def pause_check(recall, label):
         time.sleep(7)
         if words_found(recall, next_word):
             after = time.time() - began
+    time.sleep(max(0, resumed_at + 25 - time.time()))
+    audio = audio_line(recall)
     run("/usr/bin/pkill", "-x", "Meeting")
     recall.cli("call-mode", "off")
-    result = f"{label}: state {state}, new rows {rows} from {mark - paused:.0f} s on, {early} from the first second on, new files {len(files)} from 12 s on, call clips {clips and clips[0]}, typed word found {found}; before it rows {before}, call clips {kept and kept[0]}, player {playing}; text again {f'{after:.0f} s' if after else 'never'} after it; {audio[:90]}"
+    kept, end = None, time.time() + 40
+    while not (kept and kept[0]) and time.time() < end:
+        time.sleep(3)
+        kept = call_sound(recall, {"on": resumed_at, "off": time.time()})
+    result = f"{label}: state {state}, new rows {rows} from {mark - paused:.0f} s on, {early} from the first second on, new files {len(files)} from 12 s on, call clips {clips and clips[0]}, typed word found {found}; before it rows {before}, player {playing}; after it text again {f'{after:.0f} s' if after else 'never'}, call clips {kept and kept[0]}; {audio[:90]}"
     if rows is None or clips is None:
         problem("PAUSE CHECK NOT READABLE", result)
     elif any(rows) or files or clips[0] or found:
         problem("PAUSE KEPT RECORDING", result + " " + " ".join(files[:4]))
-    elif state != "paused" or after is None or "playing True" not in playing or not (before and before[0] and before[1]):
+    elif state != "paused" or after is None or "playing true" not in playing.lower() or not (before and before[0] and before[1]):
         problem("PAUSE CHECK PROVES NOTHING", result)
     else:
-        say("PAUSE CHECK HELD", result, "" if kept and kept[0] else "SOUND NOT PROVEN, no clip before the pause")
+        say("PAUSE CHECK HELD", result, "" if kept and kept[0] else "SOUND NOT PROVEN, no clip after the pause")
 
 
 class Tools:
@@ -693,20 +701,25 @@ def hidden_check(recall, label, count):
     host = next(index for index in range(newest, 0, -1) if index // 9 % 6 == 1 and index % 20 == 0)
     stamp = lambda index: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(recall.filled - 1800 - step * (count - index)))
     span = {"since": stamp(newest - 330), "until": stamp(newest)}
-    own = sum(bool(hidden_in(recall.cli("search", "--mode", "keyword", "--kind", "screen", "--json", f"item {block * 9 + 4}")[1])) for block in hidden)
-    own += "hidden.example" in recall.cli("search", "--mode", "keyword", "--kind", "screen", "--json", f"item {host}")[1]
+    wanted = [block * 9 + 4 for block in hidden] + [host]
+    code, there = recall.cli("debug", "made-up-pages", *map(str, wanted), limit=120)
+    own = sum(bool(re.search(rf"(?m)^PAGE {item} .*(test\.example\.hidden|hidden\.example)", there)) for item in wanted) if code == 0 else 0
+    leaks = []
+    for item in wanted:
+        found = hidden_in(recall.cli("search", "--mode", "keyword", "--json", f"item {item}")[1], [item])
+        leaks += [f"recall search item {item}: {found[:3]}"] if found else []
     try:
         tools = Tools(recall)
     except (queue.Empty, OSError, ValueError) as error:
         problem("HIDDEN CHECK PROVES NOTHING", f"{label}: the AI tools did not start, {error!r}")
         return
-    leaks, seen, answers, errors = [], set(), 0, []
+    seen, answers, errors = set(), len(wanted), []
     try:
         asked = [("search", {"q": f"item {block * 9 + 4}", "format": kind, "limit": 20}) for block in hidden + open_ones for kind in ("json", "lines", "compact", "evidence")]
         asked += [("search", {"q": f"item {host}", "limit": 20}), ("search", {"q": "budget garden", "limit": 100}), ("search", {"q": "budget garden", "app": "test.example.hidden", "limit": 50}), ("search", {"q": "budget", "group": "day"})]
         asked += [("search", {"q": "supplier delivery", "limit": 100, **span}), ("ask", {"q": f"What did I read about item {hidden[0] * 9 + 4}?"}), ("ask", {"q": "What did I read about the garden budget?", **span})]
         asked += [("get_timeline", {**span, "limit": 1000}), ("get_transcript", span), ("get_web_searches", {**span, "limit": 100}), ("get_recent_activity", span), ("get_recent_activity", {**span, "format": "compact"})]
-        asked += [("get_digest", {}), ("get_current_context", {}), ("get_recent_errors", span), ("get_open_threads", {})]
+        asked += [("get_digest", {"date": time.strftime("%Y-%m-%d", time.localtime(recall.filled - 1800 - step * (count - newest)))}), ("get_current_context", {}), ("get_recent_errors", span), ("get_open_threads", {})]
         for name, arguments in asked:
             try:
                 text, failed = tools.call(name, arguments)
@@ -723,7 +736,7 @@ def hidden_check(recall, label, count):
         tools.close()
     by_tool = collections.Counter(name for name, _ in seen)
     proven = {block for name, block in seen if name == "search"} >= set(open_ones) and by_tool["get_timeline"] and own == len(hidden) + 1
-    result = f"{label}: {answers} answers, {len(errors)} errors, not hidden and shown {dict(by_tool)}, hidden pages in Recall's own search {own} of {len(hidden) + 1}"
+    result = f"{label}: {answers} answers, {len(errors)} errors, not hidden and shown {dict(by_tool)}, hidden pages really in the history {own} of {len(hidden) + 1}"
     for error in errors[:6]:
         say("  TOOL ERROR", error.replace("\n", " "))
     if leaks:
@@ -962,6 +975,16 @@ def session(name, settings, fill, steady, length):
     pause_check(recall, "first")
     if settings and fill:
         hidden_check(recall, "first", fill)
+    if PLANT:
+        say("PLANTED FAULTS, the next checks must find something")
+        pause_check(recall, "planted")
+        if settings and fill:
+            file = recall.data / "config.json"
+            whole = file.read_text()
+            file.write_text(json.dumps({**json.loads(whole), "claudeHiddenBundleIDs": [], "claudeHiddenHosts": []}))
+            hidden_check(recall, "planted", fill)
+            file.write_text(whole)
+        say("PLANTED FAULTS OVER")
     crowd = spawn(HELPER, "crowd", "40")
     end, number = time.time() + length * 60, 0
     names, weights = list(ACTIONS), list(ACTIONS.values())

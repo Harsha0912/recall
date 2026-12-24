@@ -175,6 +175,7 @@ jobs:
     needs: [plan, build-opens]
     strategy:
       fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.macs) }}
       matrix:
         mac: [macos-15, xcode-27]
     name: opens-${{ matrix.mac }}

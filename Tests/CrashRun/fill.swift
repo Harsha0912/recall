@@ -91,3 +91,25 @@ struct CrashCheckCommand: ParsableCommand {
         print(try crashCheck(database))
     }
 }
+
+struct MadeUpPagesCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "made-up-pages")
+
+    @OptionGroup var data: DataOptions
+    @Argument var items: [Int]
+
+    func run() throws {
+        let directory = data.directory
+        try TestHooksGate.check(directory)
+        guard let database = try RecallDatabase.openExisting(in: directory) else {
+            throw ValidationError("No history yet.")
+        }
+        let now = Date()
+        let pages = try database.moments.moments(from: now.addingTimeInterval(-86_400), to: now)
+        for item in items {
+            for page in pages where page.text.hasSuffix("\nitem \(item)") {
+                print("PAGE \(item) \(page.bundleID) \(page.url ?? "none")")
+            }
+        }
+    }
+}
