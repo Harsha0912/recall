@@ -170,7 +170,6 @@ stamp_build_identity "$revision" fixture_cli "$plist"
 RECALL_FEED_URL="https://updates.example.org/recall/appcast.xml" stamp_update_feed "$revision" "$plist" "$identity"
 [[ "$(plutil -extract SUFeedURL raw -expect string "$plist")" == "https://updates.example.org/recall/appcast.xml" ]]
 
-codesign_calls=()
 codesign() {
     printf '%s\n' "$*" >>codesign.calls
     printf 'Warning: unable to build chain to self-signed root for signer "%s"\n' "$signer_name" >&2
@@ -200,12 +199,6 @@ rm -f codesign.calls
     sign_code "$identity" Item
     expect_codesign "--force --timestamp=none --options runtime --sign $identity Item"
 )
-
-linked_frameworks="@rpath/SQLCipher.framework/Versions/A/SQLCipher"
-otool() {
-    [[ "$1" == -L ]] || return 1
-    printf '%s:\n\t%s (compatibility version 1.0.0)\n' "$2" "$linked_frameworks"
-}
 
 linked_frameworks="@rpath/Sparkle.framework/Versions/B/Sparkle"
 otool() {
