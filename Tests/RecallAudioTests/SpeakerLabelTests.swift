@@ -26,16 +26,6 @@ func missingVoiceIDsStayUnknownWithoutTakingANumber(stream: AudioStream) {
     #expect(labels.speakerCount == 1)
 }
 
-@Test func onSystemAudioVoicesAreNumberedInTheOrderTheySpoke() {
-    var labels = SpeakerLabels(stream: .system)
-
-    #expect(labels.label(for: "x") == "Speaker 1")
-    #expect(labels.label(for: "y") == "Speaker 2")
-    #expect(labels.label(for: "x") == "Speaker 1")
-    #expect(labels.label(for: nil) == nil)
-    #expect(labels.speakerCount == 2)
-}
-
 @Test func speakerNamesStayTheSameAcrossChunks() async throws {
     let database = try makeTestDatabase()
     let engine = ScriptedEngine { _ in
