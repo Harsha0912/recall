@@ -115,6 +115,7 @@ enum AskTool {
         var coverage = 0.0
         var missing = 0
         var wording: AskQuestion.Wording?
+        var statesOutcome = false
         var score = 0.0
         var weak = true
         var mentionsTime = false
@@ -619,6 +620,7 @@ enum AskTool {
                 .flatMap { starts(of: $0, in: item.body) }
             let read = reading(of: item.body, near: anchors)
             item.wording = read.wording
+            item.statesOutcome = read.outcome
             let settles = question.wording.contains(.decision) && read.outcome
             let credit = settles ? cues.filter { !item.matched.contains($0) } : []
             var score = 4 * item.coverage - 0.5 * Double(rivals)
@@ -1068,7 +1070,10 @@ enum AskTool {
             !answer.shown.contains(where: \.confirms)
         {
             lines.append(
-                "None of these results states a decision, so they do not show what was chosen. Items worded proposal or undecided show what was suggested or still open."
+                (answer.shown.contains(where: \.statesOutcome)
+                    ? "Every result that states a decision is marked weak, so they do not confirm what was chosen."
+                    : "None of these results states a decision, so they do not show what was chosen.")
+                    + " Items worded proposal or undecided show what was suggested or still open."
             )
         }
         if labelled > 1 {
