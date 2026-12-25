@@ -476,7 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
         handledUpdateStop = observation.initial.updateStop?.requestedAt
-        controller.controlChanged(observation.initial)
+        controller.follow(observation)
     }
 
     private func followRequest(_ state: RecordingState) {

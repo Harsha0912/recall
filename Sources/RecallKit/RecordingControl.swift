@@ -380,7 +380,7 @@ public final class RecordingObservation: Sendable {
         latest = OSAllocatedUnfairLock(initialState: (state: initial, retry: false))
     }
 
-    func recheckIfDifferent(from state: RecordingState) {
+    package func recheckIfDifferent(from state: RecordingState) {
         latest.withLock { value in
             if state != (value.state ?? .unreadable) {
                 value.retry = true
