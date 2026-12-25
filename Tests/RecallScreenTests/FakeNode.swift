@@ -21,6 +21,7 @@ final class FakeNode: AccessibilityNode {
     var shownRange: NSRange?
     var shownRows: [FakeNode]?
     var pageTexts: [FakeNode]?
+    var isInGecko = false
     private(set) var shownQuestions = 0
     private(set) var valueWasRead = false
     private(set) var roleReads = 0
