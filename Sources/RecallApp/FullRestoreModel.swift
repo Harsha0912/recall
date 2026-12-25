@@ -30,6 +30,7 @@ final class FullRestoreModel {
     private(set) var problem: String?
     private(set) var turnedOffBackup = false
     private(set) var notPlaying: Int?
+    private(set) var isFromDrive = false
     private(set) var withoutWords: Int?
     private(set) var olderArchive: String?
     private(set) var account: String?
@@ -109,6 +110,7 @@ final class FullRestoreModel {
         if settings().hasBackup { hadBackup = true }
         do {
             let restored = try await restore(code, choice)
+            isFromDrive = restored.madeAt != nil
             notPlaying = await countNotPlaying()
             withoutWords =
                 restored.madeAt == nil ? await countWithoutWords() : restored.clipsWithoutWords
@@ -153,6 +155,7 @@ final class FullRestoreModel {
 struct FullRestoreView: View {
     @Bindable var model: FullRestoreModel
     @FocusState private var isTyping: Bool
+    var roomForText = Self.roomForText(onScreen: NSScreen.main?.visibleFrame.height)
     let onClose: () -> Void
 
     var body: some View {
@@ -171,7 +174,7 @@ struct FullRestoreView: View {
             }
         }
         .padding(24)
-        .frame(width: 520)
+        .frame(width: 640)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -245,8 +248,34 @@ struct FullRestoreView: View {
         }
     }
 
+    static func roomForText(onScreen height: CGFloat?) -> CGFloat {
+        max(200, (height ?? 800) - 250)
+    }
+
     private func done(_ restored: RestoredHistory) -> some View {
         Group {
+            ScrollView { result(restored) }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(maxHeight: roomForText)
+                .fixedSize(horizontal: false, vertical: true)
+            problem
+            HStack {
+                Spacer()
+                if model.isFromDrive {
+                    Button("Done", action: onClose).keyboardShortcut(.cancelAction)
+                    Button("Back Up This Mac") { Task { await model.backUp() } }
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Back Up This Mac") { Task { await model.backUp() } }
+                    Button("Done", action: onClose).keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+    }
+
+    private func result(_ restored: RestoredHistory) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
             text(RestoreText.result(restored))
             text(RestoreText.recordings(restored, notPlaying: model.notPlaying))
             if let note = RestoreText.withoutWords(restored, model.withoutWords) { text(note) }
@@ -258,16 +287,11 @@ struct FullRestoreView: View {
                         + "Someone with that Google account and its recovery code could restore it."
                 )
             }
-            if restored.madeAt != nil { text(RestoreText.oldMacsBackup) }
-            text(RestoreText.backUpToo)
-            text(FullBackupStatus.updateOtherMacs)
-            problem
-            HStack {
-                Spacer()
-                Button("Back Up This Mac") { Task { await model.backUp() } }
-                Button("Done", action: onClose).keyboardShortcut(.defaultAction)
-            }
+            if model.isFromDrive { text(RestoreText.oldMacsBackup) }
+            text(RestoreText.backUpToo(isFromDrive: model.isFromDrive))
+            text(FullBackupStatus.updateOtherMacs(isRestored: model.isFromDrive))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func stillOn(_ restored: RestoredHistory) -> some View {
@@ -291,11 +315,7 @@ struct FullRestoreView: View {
 
     private var backingUp: some View {
         Group {
-            text(
-                "Your history is back, and this Mac’s first backup has started. It uses the same "
-                    + "recovery code. Keep the older backup, and the old Mac if you have one, until "
-                    + "Settings → Storage says this Mac has its own complete backup."
-            )
+            text(RestoreText.backingUp(isFromDrive: model.isFromDrive))
             HStack {
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.defaultAction)

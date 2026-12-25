@@ -46,6 +46,14 @@ final class FullBackupWindow: NSObject, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { mayClose() }
 
+    func windowDidResize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+            let visible = window.screen?.visibleFrame
+        else { return }
+        let origin = OnboardingWindow.origin(for: window.frame, in: visible)
+        if origin != window.frame.origin { window.setFrameOrigin(origin) }
+    }
+
     func windowWillClose(_ notification: Notification) {
         window = nil
         let closed = onClose

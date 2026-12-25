@@ -464,7 +464,9 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
             #expect(!status.offersOldMacsRemoval)
             let said = status.lines(now: day).joined(separator: "\n")
             #expect(
-                said.contains("Keep the older backup, and the old Mac if you have one. \(words)")
+                said.contains(
+                    "If you have an old Mac, keep it too. \(FullBackupStatus.quitOldMac) \(words)"
+                )
             )
             #expect(said.contains(FullBackupStatus.oldMacsBackup))
             #expect(!said.contains("backup can go"))
@@ -498,13 +500,18 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
         #expect(!said.contains("Keep the older") && !said.contains("keep that Mac"))
         let holes = restored(recordings: .init(missing: 3))
         #expect(holes.oldMac == .replaced(missing: 3) && holes.offersOldMacsRemoval)
-        #expect(holes.lines(now: day).joined().contains("won’t play here, keep that Mac."))
+        let warned = holes.lines(now: day).joined()
+        #expect(warned.contains("keep that Mac. If Recall there is still sending recordings, let"))
+        #expect(warned.contains("Then turn off Open at Login and quit Recall there, because"))
+        for text in [said, warned] { #expect(text.contains("the backup you restored isn’t in")) }
     }
 
     @Test func withTheBackupOffTheOldMacsBackupIsAllThereIs() {
         let off = restored(isOn: false)
         #expect(off.oldMac == .backupIsOff && !off.offersOldMacsRemoval)
-        #expect(off.lines(now: day).joined().contains("only as long as that backup stays"))
+        let said = off.lines(now: day).joined()
+        #expect(said.contains("play only while they’re in that backup."))
+        #expect(said.contains("can delete them from that backup. \(FullBackupStatus.quitOldMac)"))
         var turningOff = restored()
         turningOff.isTurningOff = true
         #expect(turningOff.oldMac == .backupIsOff && !turningOff.offersOldMacsRemoval)
@@ -1082,6 +1089,7 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
 
     @Test func aRestoreSaysWhichWordsAndVideoAreMissing() {
         #expect(RestoreText.result(restored).contains("Up to 5 minutes of video before that"))
+        #expect(RestoreText.result(restored).contains("recorded after that isn’t in it."))
         #expect(!RestoreText.result(unlocked).contains("5 minutes"))
         for history in [restored, unlocked] {
             #expect(RestoreText.withoutWords(history, 0) == nil)
@@ -1119,11 +1127,28 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
     }
 
     @Test func aRestoreSaysThatTheOldBackupStays() {
+        #expect(FullBackupStatus.quitOldMac.contains("turn off Open at Login and quit it."))
+        #expect(FullBackupStatus.quitOldMac.contains("can’t fix it, don’t wait."))
+        #expect(FullBackupStatus.quitOldMac.contains("If that Mac is off, leave it off."))
+        #expect(FullBackupStatus.quitOldMac.contains("quit there, don’t open it again"))
+        #expect(FullBackupStatus.quitOldMac.contains("If it opens anyway, quit it."))
+        #expect(FullBackupStatus.quitOldMac.contains("Settings > General, under Login Items"))
+        let said = RestoreText.oldMacsBackup
+        #expect(said.contains("Keep it until Settings → Storage says this Mac has its own"))
+        #expect(said.contains(FullBackupStatus.quitOldMac))
+        #expect(RestoreText.backingUp(isFromDrive: true).contains(FullBackupStatus.quitOldMac))
         #expect(
-            RestoreText.oldMacsBackup.contains("Keep it, and the old Mac if you have one, until")
+            RestoreText.backingUp(isFromDrive: false)
+                .contains("If this history came from another backup, keep that backup")
         )
-        #expect(RestoreText.backUpToo.contains("off on this Mac"))
-        #expect(RestoreText.backUpToo.contains("you get a new code to save"))
+        #expect(!RestoreText.backingUp(isFromDrive: false).contains(FullBackupStatus.quitOldMac))
+        #expect(FullBackupStatus.updateOtherMacs(isRestored: true).contains("not the old one"))
+        #expect(!FullBackupStatus.updateOtherMacs(isRestored: false).contains("old one"))
+        for isFromDrive in [false, true] {
+            let said = RestoreText.backUpToo(isFromDrive: isFromDrive)
+            #expect(said.contains("off on this Mac") && said.contains("you get a new code to save"))
+            #expect(said.contains("take up room there twice") == isFromDrive)
+        }
     }
 }
 

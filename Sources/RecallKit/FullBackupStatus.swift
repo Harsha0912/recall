@@ -84,23 +84,28 @@ package enum OldMacsBackup: Equatable, Sendable {
     case none, backupIsOff, notChecked, needed
     case replaced(missing: Int)
 
-    private static let keep = "Keep the older backup, and the old Mac if you have one. "
+    private static let keep =
+        "Keep the older backup. If you have an old Mac, keep it too. \(FullBackupStatus.quitOldMac) "
 
     package var text: String? {
         switch self {
         case .none: nil
         case .backupIsOff:
-            "Keep the older backup. This Mac isn’t backed up, and its older recordings play only as "
-                + "long as that backup stays on Google Drive."
+            "Keep the older backup. This Mac isn’t backed up, and older recordings that aren’t on "
+                + "this Mac play only while they’re in that backup. If you have an old Mac, Recall "
+                + "on it can delete them from that backup. \(FullBackupStatus.quitOldMac)"
         case .notChecked:
             Self.keep + "Recall hasn’t checked yet that this Mac’s own backup has everything."
         case .needed:
             Self.keep + "This Mac’s own backup isn’t complete yet."
         case .replaced(let missing):
             "This Mac now has its own complete backup. Once you’ve checked this Mac, the older "
-                + "backup can go."
+                + "backup can go. What an old Mac recorded after the backup you restored isn’t in "
+                + "this history."
                 + (missing > 0
-                    ? " If an old Mac still has recordings that won’t play here, keep that Mac."
+                    ? " If an old Mac still has recordings that won’t play here, keep that Mac. If "
+                        + "Recall there is still sending recordings, let it finish. Then turn off "
+                        + "Open at Login and quit Recall there, because its limits can delete them."
                     : "")
         }
     }
@@ -168,9 +173,19 @@ package struct FullBackupStatus: Equatable, Sendable {
     package static let leavesToo =
         "This backup removes nothing from this Mac. What’s deleted here, by you or by a storage "
         + "limit, is deleted from this backup too."
-    package static let updateOtherMacs =
-        "If you use Recall on another Mac with this Google account, update it there first. An older "
-        + "version can delete this backup when you turn off its Google Drive setting."
+    package static func updateOtherMacs(isRestored: Bool) -> String {
+        let which = isRestored ? "any other Mac" : "another Mac"
+        return "If you use Recall on \(which) with this Google account, "
+            + (isRestored ? "not the old one, " : "")
+            + "update it there first. An older version can delete this backup when you turn off its "
+            + "Google Drive setting."
+    }
+    package static let quitOldMac =
+        "If Recall is still running there, let it finish sending its recordings (see Settings → "
+        + "Storage there), then turn off Open at Login and quit it. If sending has stopped and you "
+        + "can’t fix it, don’t wait. If that Mac is off, leave it off. If only Recall is quit there, "
+        + "don’t open it again, and stop it from opening at login in System Settings > General, "
+        + "under Login Items. If it opens anyway, quit it."
     package static let earlierCode =
         "An earlier recovery code keeps working until the older backup is removed from Google Drive."
     package static let whatGoogleSees =
