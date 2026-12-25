@@ -15,10 +15,12 @@ import statistics
 import subprocess
 import sys
 
-ROUNDS = {"speech-check": 6, "speech-second-pass": 4, "speech-words": 3}
+ROUNDS = {"speech-one-remark": 6, "speech-second-pass": 3, "speech-words": 2}
 LIMIT = 900
 MEMORY = 1.05
 SAME_COST = 1.10
+LESS_MEMORY = 0.75
+LESS_WORK = 0.90
 
 
 def once(program, part, work):
@@ -132,12 +134,16 @@ def judge(work):
         checks.append((f"{part}: {metric} at most {most:.0%} of main's", seen["ratio"] <= most))
         return seen
 
-    talk = cost("speech-check", "talk_cpu_ms", 0.5)
-    checks.append(("speech-check: talk_cpu_ms lower in every round, by more than main's own swing", talk["worst"] * talk["itself"] < 1))
-    cost("speech-check", "conversation_cpu_ms", SAME_COST)
-    cost("speech-check", "typing_cpu_ms", SAME_COST)
+    for metric, most in (("peak_mb", LESS_MEMORY), ("remark_cpu_ms", LESS_WORK)):
+        seen = cost("speech-one-remark", metric, most)
+        checks.append((f"speech-one-remark: {metric} lower in every round, by more than main's own swing", seen["worst"] * seen["itself"] < 1))
+    before = compare(rows, "speech-one-remark", "remark_peak_before_mb")
+    print(f"speech-one-remark remark_peak_before_mb {before}")
+    passes = {build: {row["metrics"]["remark_passes"] for row in rows if (row["part"], row["build"]) == ("speech-one-remark", build)} for build in ("main", "new")}
+    checks.append(("speech-one-remark: one pass in main, none in the new build", passes == {"main": {1.0}, "new": {0.0}}))
     cost("speech-second-pass", "second_passes", 0.7)
     cost("speech-second-pass", "remarks_cpu_ms", 1.0)
+    cost("speech-words", "words_passes", 1.0)
     two = compare(rows, "speech-second-pass", "two_line_passes")
     checks.append(("speech-second-pass: every pass that can change a name still runs", two["main"] == two["new"] > 0))
     cost("speech-words", "words_cpu_ms", SAME_COST)

@@ -23,7 +23,7 @@ private struct LineEngine: TranscriptionEngine {
     }
 }
 
-private actor CountedDiarizer: Diarizer {
+actor CountedDiarizer: Diarizer {
     private let inner: (any Diarizer)?
     private(set) var lengths: [Int] = []
 
@@ -45,7 +45,8 @@ enum SpeechProof {
         let setup = try SpeechSetup.read(from: work)
         switch part {
         case "speech-voices": try setup.makeVoices(in: work)
-        case "speech-words": try await SpeechWords.run(work: work, setup)
+        case "speech-words": try await SpeechWords.conversation(work: work, setup)
+        case "speech-one-remark": try await SpeechWords.remark(work: work, setup)
         case "speech-check": try await speechCheck(work, setup)
         case "speech-second-pass": try await secondPass(work, setup)
         case "speech-held": try await held(work, setup)

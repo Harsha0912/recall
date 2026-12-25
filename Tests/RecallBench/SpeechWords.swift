@@ -7,17 +7,48 @@ enum SpeechWords {
     private static let rate = AudioChunk.transcriptionSampleRate
     private static let models = ["silero-vad", "speaker-diarization", "parakeet-tdt-0.6b-v2"]
 
-    static func run(work: URL, _ setup: SpeechSetup) async throws {
+    static func remark(work: URL, _ setup: SpeechSetup) async throws {
+        let single = setup.sentences.filter { $0.lines == 1 }.map(\.text)
+        guard let text = single.max(by: { $0.count < $1.count }) else {
+            throw SpeechSetup.Invalid(description: "no sentence with one line")
+        }
+        let line = SpeechSetup.Line(voice: setup.voice, text: text, pause: 5)
+        let rows = try await run([line], typing: false, name: "remark", work: work, setup)
+        guard rows.count == 1, rows[0].speaker != nil else {
+            throw SpeechSetup.Invalid(description: "the remark is not one line with a name")
+        }
+    }
+
+    static func conversation(work: URL, _ setup: SpeechSetup) async throws {
+        let rows = try await run(
+            setup.wordLines,
+            typing: true,
+            name: "words",
+            work: work,
+            setup
+        )
+        guard rows.count >= setup.wordLines.count - 3 else {
+            throw SpeechSetup.Invalid(description: "too few lines")
+        }
+    }
+
+    private static func run(
+        _ lines: [SpeechSetup.Line],
+        typing: Bool,
+        name: String,
+        work: URL,
+        _ setup: SpeechSetup
+    ) async throws -> [TranscriptRecord] {
         try SpeechFolder.useModels(models, from: work)
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         var chunker = AudioChunker(stream: .mic)
-        var clips = chunker.append(try sound(work, setup), startingAt: start)
+        var clips = chunker.append(try sound(lines, typing: typing, work, setup), startingAt: start)
         clips += [chunker.finish()].compactMap { $0 }
 
         let check = SileroSpeechCheck()
         try await SpeechFolder.waitUntilLoaded(check)
         let database = try DatabaseBench.open(SpeechFolder.history(in: work))
-        let second = SpeechModels.offlineDiarizer()
+        let second = CountedDiarizer(SpeechModels.offlineDiarizer())
         let pipeline = TranscriptionPipeline(
             engine: SpeechModels.engine(for: .heavy),
             makeDiarizer: { _ in SpeechModels.liveDiarizer() },
@@ -34,8 +65,10 @@ enum SpeechWords {
             try await pipeline.handle(clip)
             await pipeline.waitUntilIdle()
         }
+        print("METRIC \(name)_peak_before_mb \(SpeechFolder.memory().highest)")
         await pipeline.finishStretches()
-        print("METRIC words_cpu_ms \((Clock.processCPU() - cpu) * 1_000)")
+        print("METRIC \(name)_cpu_ms \((Clock.processCPU() - cpu) * 1_000)")
+        print("METRIC \(name)_passes \(await second.lengths.count)")
 
         let rows = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
         for row in rows where !row.text.isEmpty {
@@ -45,12 +78,18 @@ enum SpeechWords {
         }
         let counts = await pipeline.counts()
         print("DONE lines \(rows.count) clips \(clips.count) failed \(counts.failed)")
-        guard rows.count >= setup.wordLines.count - 3, counts.failed == 0 else {
-            throw SpeechSetup.Invalid(description: "too few lines or a failed clip")
+        guard counts.failed == 0 else {
+            throw SpeechSetup.Invalid(description: "a failed clip")
         }
+        return rows
     }
 
-    private static func sound(_ work: URL, _ setup: SpeechSetup) throws -> [Float] {
+    private static func sound(
+        _ lines: [SpeechSetup.Line],
+        typing: Bool,
+        _ work: URL,
+        _ setup: SpeechSetup
+    ) throws -> [Float] {
         var random = SeededRandom(state: setup.wordSeed)
         func room(_ seconds: Double) -> [Float] {
             (0..<Int(seconds * Double(rate))).map { _ in
@@ -58,12 +97,13 @@ enum SpeechWords {
             }
         }
         var sound = room(2)
-        for line in setup.wordLines {
+        for line in lines {
             let voice = try SpeechSetup.samples(of: line.text, by: line.voice, in: work)
             var part = room(Double(voice.count) / Double(rate) + line.pause)
             for sample in voice.indices { part[sample] += voice[sample] * 0.5 }
             sound += part
         }
+        guard typing else { return sound }
         var keys = room(40)
         var position = rate
         while position + 400 < keys.count - 5 * rate {
