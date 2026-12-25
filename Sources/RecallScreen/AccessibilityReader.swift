@@ -136,7 +136,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
                 )
 
                 let isBrowser =
-                    detection.kind(processID: app.processIdentifier, bundleID: bundleID)
+                    detection.screenKind(processID: app.processIdentifier, bundleID: bundleID)
                     == .browser
                 snapshot.isBrowser = isBrowser
                 return read(window, appElement, snapshot)

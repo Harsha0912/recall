@@ -302,7 +302,7 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             processID: processID,
             bundleID: bundleID,
             name: running.localizedName,
-            isBrowser: detection.kind(processID: processID, bundleID: bundleID)
+            isBrowser: detection.screenKind(processID: processID, bundleID: bundleID)
                 == .browser
         )
     }
@@ -320,7 +320,7 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
         guard let match else { return nil }
         return FrontWindowRead(
             title: match.title ?? "",
-            page: app.isBrowser ? urlReader.page(in: match) : nil
+            page: app.isBrowser ? urlReader.walk(in: match).keptPage : nil
         )
     }
 }

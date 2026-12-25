@@ -18,17 +18,22 @@ extension SCShareableContent {
         }
     }
 
-    func screenApps(detection: BrowserDetection = .shared) -> [ScreenApp] {
+    func screenApps(
+        detection: BrowserDetection = .shared,
+        forSound: Bool = false
+    ) -> [ScreenApp] {
         applications.map {
             ScreenApp(
                 processID: $0.processID,
                 bundleID: $0.bundleIdentifier,
                 name: $0.applicationName,
                 parentProcessID: ParentProcess.of($0.processID),
-                kind: detection.kind(
-                    processID: $0.processID,
-                    bundleID: $0.bundleIdentifier
-                )
+                kind: forSound
+                    ? detection.kind(processID: $0.processID, bundleID: $0.bundleIdentifier)
+                    : detection.screenKind(
+                        processID: $0.processID,
+                        bundleID: $0.bundleIdentifier
+                    )
             )
         }
     }

@@ -274,8 +274,8 @@ struct WindowReadFacts: Equatable, Sendable {
     }
 
     func unreadAddressTitle(of read: WindowRead?) -> String? {
-        guard read == .unreadable, walk?.page == .unread, let titles = accessibilityTitles,
-            titles.count == 1
+        guard read == .unreadable, walk?.page == .unread, walk?.mustStayOut == false,
+            let titles = accessibilityTitles, titles.count == 1
         else { return nil }
         return titles[0]
     }
