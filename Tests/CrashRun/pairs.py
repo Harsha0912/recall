@@ -36,6 +36,10 @@ def main(folder):
             rounds.append(dict(mac=mac, version=version, how=how, took=float(took), before=before, after=after, slow=slow, call="system recording" in shown, killed=code == "-9", crashed=code not in ("0", "-9", "-15")))
         kinds = [f"{how} {NAMES[v]} first {sum(a == v and h == how for (_, h), a in first.items())}" for how in ("quit", "menu") for v in NAMES]
         print(f"MAC {mac} {path.parent.name}: {', '.join(kinds)}, not counted before the quit {len(lost)}, finished {'PAIRS FINISHED' in text}")
+        for line in re.findall(r"^(?:PROVED|STOPPED|SETUP DONE).*", text, re.M):
+            print("  ", line[:260])
+        missed = re.findall(r'"(menu [^"]* not reached)": (\d+)', text)
+        print("   menu clicks that did not arrive:", ", ".join(f"{name} {count}" for name, count in missed) or "none")
         for line in re.findall(r"^PROBLEM (?!HANG|SLOW QUIT).*|^HISTORY .*", text, re.M):
             print("  ", line[:200])
     counts = {}

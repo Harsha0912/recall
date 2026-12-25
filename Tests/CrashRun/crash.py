@@ -985,6 +985,32 @@ def call_then_quit(recall, number, version, how):
             say(f"ROUND {number} {version} {how} TOOK {took:.1f} {split} {'reached' if reached else 'NOT REACHED'} code {recall.process.returncode}, {shown}")
 
 
+def proved(recall, version):
+    pid, log = recall.process.pid, pathlib.Path(watch_logs[-1])
+    clicked = menu(recall, "Search Recall")
+    time.sleep(1)
+    run(HELPER, "keys", "escape,escape")
+    recall.process.send_signal(signal.SIGSTOP)
+    time.sleep(5)
+    recall.process.send_signal(signal.SIGCONT)
+    time.sleep(3)
+    missed = counts["menu did not reach the app"]
+    recall.quit("menu")
+    quitted = counts["menu did not reach the app"] == missed
+    for _ in range(20):
+        text = log.read_text() if log.exists() else ""
+        if f"WATCHED {pid} " in text:
+            break
+        time.sleep(0.5)
+    watched = re.search(rf"^WATCHED {pid} asks (\d+) worst \S+ s blind (\d+)", text, re.M)
+    asks, blind = (int(watched[1]), int(watched[2])) if watched else (0, 0)
+    noticed = len(re.findall(rf"^HANG {pid} ", text, re.M))
+    broken = sorted({kind for kind in problems if kind != "HANG"})
+    good = clicked and quitted and asks > 0 and not blind and noticed > 0
+    say(f"{'PROVED' if good else 'STOPPED'} {version}: menu click {clicked}, quit from the menu {quitted}, watcher asked {asks} times, {blind} without access, standstill noticed {noticed > 0}, problems {', '.join(broken) or 'none'}")
+    return good
+
+
 def slow_quits(length):
     global pick
     recalls, others = {}, random.Random(seed)
@@ -996,7 +1022,13 @@ def slow_quits(length):
         if not health(recall, f"first {version}"):
             say("THIS MAC IS REALLY LOCKED, stopping")
             return
-        recall.quit()
+        if not proved(recall, version):
+            return
+    time.sleep(3)
+    for log in watch_logs:
+        seen.update((log, line) for line in pathlib.Path(log).read_text().splitlines())
+    seen.update(work.glob("hang-*.txt"))
+    say(f"SETUP DONE after {time.time() - started_at:.0f} s")
     crowd, driver, end = None, None, time.time() + length * 60
     for number in range(PAIRS):
         if time.time() > end:
