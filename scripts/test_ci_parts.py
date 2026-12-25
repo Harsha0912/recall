@@ -5,9 +5,11 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -48,7 +50,10 @@ for said in LINES:
 LISTED = [
     *SAID,
     *[f"{module}.aTest(kind:)" for module in sorted(MODULES)],
-    *[f"{module}.{letter}Tests/bTest()" for module in sorted(MODULES) for letter in LETTERS],
+    *[
+        f"{module}.{letter}Tests/{test}()"
+        for module in sorted(MODULES) for letter in LETTERS for test in ("bTest", "cTest")
+    ],
     *PLACED,
 ]
 NAMES = parts.plain(LISTED)
@@ -63,7 +68,7 @@ JOBS = {
 MAIN = {**JOBS, "EVENT": "push", "REF": "refs/heads/main", "PACKAGE": "success"}
 SKIPPED = {**MAIN, "QUICK_REUSED": "7", "BUILD_REUSED": "7", "TESTS": "skipped"}
 FAKE_SWIFT = """
-import json, os, re, sys
+import atexit, fcntl, json, os, re, subprocess, sys, time
 from xml.sax.saxutils import quoteattr
 words = sys.argv[1:]
 value = lambda key: words[words.index(key) + 1] if key in words else None
@@ -77,6 +82,36 @@ if words[:2] == ["test", "list"]:
 if "FAKE_RECORD" in os.environ:
     with open(os.environ["FAKE_RECORD"], "a") as file:
         file.write(json.dumps({"part": part, "words": words, "env": dict(os.environ)}) + "\\n")
+database = open(os.path.join(os.environ["RUNNER_TEMP"], "build.db"), "w")
+try:
+    fcntl.flock(database, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("error: unable to attach DB: error: accessing build database: database is locked")
+    sys.exit("error: no tests found; create a target in the 'Tests' directory")
+if fake("FAKE_STUCK"):
+    time.sleep(600)
+time.sleep(0.3)
+database.close()
+if fake("FAKE_NEVER"):
+    sys.exit("error: it ended before its tests")
+helper = subprocess.Popen([os.path.join(os.path.dirname(os.path.abspath(__file__)), "swiftpm-testing-helper"), "60"])
+atexit.register(helper.kill)
+if "FAKE_SIDE" in os.environ:
+    side = os.environ["FAKE_SIDE"]
+    there = lambda kind: {name for name in os.listdir(side) if name.startswith(kind)}
+    open(os.path.join(side, f"began {part}"), "w").write(str(os.getpid()))
+    until = time.monotonic() + 30
+    while part.startswith("sound-") and len(there("began")) < plan["sounds"] and time.monotonic() < until:
+        time.sleep(0.05)
+    until = time.monotonic() + 4
+    while part.startswith("sound-") and not there("began other") and time.monotonic() < until and not fake("FAKE_HANG"):
+        time.sleep(0.05)
+    if part.startswith("sound-") and there("began other") or len(there("began sound-")) < plan["sounds"]:
+        sys.exit("The sound parts didn't run side by side, or something ran beside them")
+    if not part.startswith("sound-") and len(there("ended sound-")) < plan["sounds"]:
+        sys.exit("A sound part was still running")
+if fake("FAKE_HANG"):
+    time.sleep(600)
 if fake("FAKE_CRASH"):
     if "RECALL_EXIT_TRACE" in os.environ:
         open(os.environ["RECALL_EXIT_TRACE"], "w").write("aCallThatEndedIt")
@@ -100,8 +135,12 @@ with open(report.replace(".xml", "-swift-testing.xml") if report else os.devnull
 print(end=fake("FAKE_GLUED") or "")
 for _ in range(int(fake("FAKE_SUMMARIES") or 1)):
     print(f"\\u2714 Test run with {len(ran)} tests in 3 suites passed after 0.1 seconds.")
+if "FAKE_SIDE" in os.environ:
+    time.sleep(0.3)
+    open(os.path.join(side, f"ended {part}"), "w").close()
 sys.exit(int(fake("FAKE_CODE") or 0))
 """
+SOUNDS = [run for run in RUNS if run.name.startswith("sound-")]
 
 
 def results():
@@ -140,6 +179,20 @@ class Division(unittest.TestCase):
 
     def test_an_empty_part_is_red(self):
         self.assertIn("Empty part: older", self.problems(runs=self.changed("older", only="NoSuchTest")))
+
+    def test_a_suite_in_two_parts_is_red(self):
+        first, second = "RecallAudioTests.BTests/aTest()", "RecallAudioTests.BTests/zTest()"
+        self.assertEqual(self.problems([*LISTED, first, second]), [])
+        last = SOUNDS[-1]
+        runs = self.changed(last.name, never=re.escape(first))
+        found = self.problems([*LISTED, first, second], [*runs, last._replace(name="sound-9", only=re.escape(first))])
+        self.assertEqual(found, ["Suite in several parts: RecallAudioTests.BTests"])
+
+    def test_all_sound_parts_share_one_mac(self):
+        self.assertGreater(len(SOUNDS), 1)
+        self.assertEqual(len({run.mac for run in SOUNDS}), 1)
+        names = [name for name in NAMES if name.startswith("RecallAudioTests.")]
+        self.assertEqual(sorted(names), sorted(name for run in SOUNDS for name in parts.chosen(run, NAMES)))
 
     def test_a_part_of_the_wrong_group_is_red(self):
         found = self.problems(runs=self.changed("sound-1", group="app"))
@@ -300,13 +353,14 @@ class WithAFakeSwift(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = pathlib.Path(temporary.name)
-        (self.root / "plan.json").write_text(json.dumps({"listed": LISTED, "said": SAID}))
+        (self.root / "plan.json").write_text(json.dumps({"listed": LISTED, "said": SAID, "sounds": len(SOUNDS)}))
         (self.root / "fake.py").write_text(FAKE_SWIFT)
         self.tool("swift", (
             'if [ "$1" = --version ]; then echo "${FAKE_SWIFT:-Swift 6.3.3}"; '
             'echo "Target: arm64-apple-macosx${FAKE_MACOS:-26.7.3}"; exit; fi\n'
             f'exec "{sys.executable}" -I "{self.root}/fake.py" "$@"'
         ))
+        (self.root / "swiftpm-testing-helper").symlink_to("/bin/sleep")
         self.tool("xcodebuild", 'echo "${FAKE_XCODE:-Xcode 26.6}"')
         self.tool("sw_vers", 'echo "${FAKE_MACOS:-26.7.3}"')
         self.tool("sudo", 'shift; exec "$@"')
@@ -434,13 +488,118 @@ class WithAFakeSwift(unittest.TestCase):
                 divided.update(found)
         self.assertEqual(set(divided), {run.name for run in RUNS})
         for run in RUNS:
-            self.assertEqual(divided[run.name], groups[run.group], run.name)
+            words, env = groups[run.group]
+            if run in SOUNDS:
+                words = [*words[:2], "--ignore-lock", *words[2:]]
+            self.assertEqual(divided[run.name], (words, env), run.name)
         limit = "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
         for group, (words, env) in groups.items():
             alone = [] if group == "main" else ["--no-parallel"]
             self.assertEqual(words, ["test", "--skip-build", *alone])
             self.assertEqual(env.get(limit), "8" if group == "main" else None)
             self.assertEqual("RECALL_EXIT_TRACE" in env, group == "app")
+
+    def side(self, name):
+        folder = self.root / name
+        folder.mkdir()
+        return folder
+
+    def test_sound_parts_run_side_by_side_and_nothing_else_beside_them(self):
+        side = self.side("side")
+        for code, text in self.on_a_mac(SOUNDS[0].mac, FAKE_SIDE=str(side)):
+            self.assertEqual(code, 0, text)
+            for run in SOUNDS if "ended with" in text else []:
+                self.assertIn(f"{run.name} ended with 0", text)
+        ended = {path.name for path in side.iterdir() if path.name.startswith("ended ")}
+        self.assertEqual(ended, {f"ended {run.name}" for run in RUNS if run.mac == SOUNDS[0].mac})
+
+    def gone(self, side):
+        for path in side.glob("began *"):
+            until = time.monotonic() + 20
+            while time.monotonic() < until:
+                try:
+                    os.kill(int(path.read_text()), 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail(f"{path.name} is still running")
+
+    def test_a_sound_part_that_hangs_is_stopped_and_red(self):
+        def start(run):
+            side, folder = self.side(f"side-{run.name}"), self.side(f"hang-{run.name}")
+            began = time.monotonic()
+            code, text = self.start(
+                ["scripts/ci.sh", f"mac-{run.mac}"], folder,
+                FAKE_PART=run.name, FAKE_HANG="1", FAKE_SIDE=str(side), SOUND_LIMIT="12",
+            )
+            return run, side, code, text, time.monotonic() - began
+
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            for run, side, code, text, seconds in pool.map(start, (SOUNDS[0], SOUNDS[-1])):
+                self.assertNotEqual(code, 0)
+                self.assertLess(seconds, 60)
+                self.assertRegex(text, "Sound tests stopped after 12 seconds|was stopped, because its tests had not started")
+                self.assertIn(f"{run.name} ended with 137", text)
+                self.assertFalse((side / "began other").exists())
+                self.gone(side)
+
+    def test_a_sound_part_that_ends_or_hangs_before_its_tests_is_red_and_the_others_run(self):
+        def start(case):
+            run, change = case
+            side = self.side(f"early-{run.name}-{next(iter(change))}")
+            code, text = self.start(["scripts/ci.sh", f"mac-{run.mac}"], side, FAKE_PART=run.name, **change)
+            return run, change, side, code, text
+
+        stuck = {"FAKE_STUCK": "1", "SOUND_START_LIMIT": "12"}
+        cases = [(run, change) for run in (SOUNDS[0], SOUNDS[-1]) for change in (stuck, {"FAKE_NEVER": "1"})]
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for run, change, side, code, text in pool.map(start, cases):
+                self.assertNotEqual(code, 0, text)
+                self.assertIn(f"{run.name} ended with {137 if change is stuck else 1}", text)
+                self.assertEqual(f"{run.name} was stopped, because its tests had not started" in text, change is stuck)
+                self.assertFalse((side / "other.log").exists())
+                for other in SOUNDS:
+                    self.assertEqual(f"{other.name} ended with 0" in text, other != run, text)
+
+    def test_sound_parts_that_come_last_are_waited_for(self):
+        text = (ROOT / "scripts/ci.sh").read_text()
+        rows = re.findall(r'^  "\$each" .*\n', text, re.M)
+        sounds = [row for row in rows if " sound-" in row]
+        self.assertEqual(len(sounds), len(SOUNDS))
+        for row in sounds:
+            text = text.replace(row, "")
+        last = [row for row in rows if row not in sounds][-1]
+        self.side("scripts")
+        script = self.root / "scripts/ci.sh"
+        script.write_text(text.replace(last, last + "".join(sounds)))
+        script.chmod(0o755)
+        for number, red in (("0", False), ("1", True)):
+            code, shown = self.start(
+                [str(script), f"mac-{SOUNDS[0].mac}"], self.side(f"last-{number}"),
+                FAKE_PART=SOUNDS[-1].name, FAKE_CODE=number,
+            )
+            self.assertEqual(code != 0, red, shown)
+            for run in SOUNDS:
+                self.assertIn(f"{run.name} ended with {number if run == SOUNDS[-1] else 0}", shown)
+
+    def test_stopping_the_script_stops_its_sound_parts(self):
+        side, folder = self.side("side"), self.side("stopped")
+        env = {
+            **os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "RUNNER_TEMP": str(folder),
+            "FAKE_PLAN": str(self.root / "plan.json"), "FAKE_HANG": "1", "FAKE_SIDE": str(side),
+        }
+        script = subprocess.Popen(
+            ["scripts/ci.sh", f"mac-{SOUNDS[0].mac}"], cwd=ROOT, env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        until = time.monotonic() + 30
+        while len(list(side.glob("began *"))) < len(SOUNDS) and time.monotonic() < until:
+            time.sleep(0.05)
+        script.send_signal(signal.SIGTERM)
+        self.assertNotEqual(script.wait(30), 0)
+        self.assertEqual(len(list(side.glob("began *"))), len(SOUNDS))
+        self.gone(side)
 
     def test_an_app_part_that_ends_early_says_why(self):
         apps = [run for run in RUNS if run.group == "app"]
