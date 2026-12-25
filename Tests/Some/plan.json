@@ -1,9 +1,9 @@
 {
-  "label": "Call Mode sound in the app",
-  "commit": "8ce5b3ce57187cdeb7818ddac43b5f07e0d69c71",
+  "label": "window pictures",
+  "commit": "6926e41db37b487cfaec5655fe682f0f240e1b10",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "call_mode_sound_why.py",
+  "script": "restore-pages-rehearsal.sh",
   "arguments": []
 }
