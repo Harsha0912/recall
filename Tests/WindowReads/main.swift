@@ -1,0 +1,22 @@
+import AppKit
+import Foundation
+
+setvbuf(stdout, nil, _IOLBF, 0)
+let words = Array(CommandLine.arguments.dropFirst())
+
+guard ProcessInfo.processInfo.environment["WINDOW_READS_CLOUD_MAC"] == "1", let first = words.first
+else {
+    print("This opens a window and reads it. Run it only on a cloud Mac.")
+    exit(3)
+}
+
+switch first {
+case "compare":
+    for kind in Compare.kinds { try Compare.run(kind) }
+case "stage":
+    Stage.run("document", "typing", log: words[1], turn: -1)
+case "live":
+    _ = NSApplication.shared
+    try await Live.run(reads: 30)
+default: exit(2)
+}
