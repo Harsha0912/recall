@@ -201,6 +201,41 @@ func settingsAndStatusShareTheLaunchStamp(verification: Bool) throws {
 }
 
 @MainActor
+@Test func theLoginItemIsReadAgainWhenTheClockMovesBack() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    var current = LoginItemStatus.enabled
+    var reads = 0
+    let writer = AppStatusWriter(
+        dataDirectory: folder,
+        logger: Logger(),
+        readPermissions: {
+            PermissionReport(accessibility: .denied, screenRecording: .denied, microphone: .denied)
+        },
+        readLoginItem: {
+            reads += 1
+            return current
+        }
+    )
+    writer.write(MenuState(), now: start)
+    current = .disabled
+    writer.write(MenuState(), now: start.addingTimeInterval(59))
+    #expect(reads == 1)
+    #expect(try AppStatusFile.read(in: folder)?.loginItem == .enabled)
+
+    let back = start.addingTimeInterval(-86_400)
+    writer.write(MenuState(), now: back)
+    #expect(reads == 2)
+    #expect(try AppStatusFile.read(in: folder)?.loginItem == .disabled)
+
+    writer.write(MenuState(), now: back.addingTimeInterval(59))
+    #expect(reads == 2)
+    writer.write(MenuState(), now: back.addingTimeInterval(61))
+    #expect(reads == 3)
+}
+
+@MainActor
 @Test(arguments: [false, true])
 func aTimedHideSurvivesAClockChangeJustBeforeQuittingOrOpening(closed: Bool) throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
