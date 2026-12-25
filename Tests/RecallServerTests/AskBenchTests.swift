@@ -116,14 +116,7 @@ private struct BenchRow: Encodable {
     let id: String
     let hits: [String]
     let ms: Double
-    let complete = true
-}
-
-private struct NoiseRow: Encodable {
-    let id: String
-    let hits: [String]
-    let ms: Double
-    let weak: Bool
+    let weak: Bool?
     let complete = true
 }
 
@@ -256,7 +249,6 @@ func askBenchSearchDay() async throws {
     }
     for variant in variants {
         var rows: [BenchRow] = []
-        var noisy: [NoiseRow] = []
         var costs: [BenchCost] = []
         for prompt in prompts {
             let arguments: [String: JSONValue] = [
@@ -293,11 +285,9 @@ func askBenchSearchDay() async throws {
                 || (reply["note"]?.stringValue?.hasPrefix("No close match") ?? false)
             times.sort()
             let ms = times[times.count / 2]
-            if noise > 0 {
-                noisy.append(NoiseRow(id: prompt.id, hits: hits, ms: ms, weak: weak))
-            } else {
-                rows.append(BenchRow(id: prompt.id, hits: hits, ms: ms))
-            }
+            rows.append(
+                BenchRow(id: prompt.id, hits: hits, ms: ms, weak: noise > 0 ? weak : nil)
+            )
             var cost = BenchCost(id: prompt.id, bytes: answer.bytes, weak: weak, count: hits.count)
             if variant.tool == "ask" {
                 let spent = try await askCost(variant.text(prompt), queries: queries)
@@ -309,13 +299,10 @@ func askBenchSearchDay() async throws {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let line =
-            noise > 0
-            ? "ASK_NOISE_ROWS \(variant.name) "
-                + String(decoding: try encoder.encode(noisy), as: UTF8.self)
-            : "ASK_BENCH \(variant.name) "
+        print(
+            "\(noise > 0 ? "ASK_NOISE_ROWS" : "ASK_BENCH") \(variant.name) "
                 + String(decoding: try encoder.encode(rows), as: UTF8.self)
-        print(line)
+        )
         print(
             "ASK_COST \(variant.name) " + String(decoding: try encoder.encode(costs), as: UTF8.self)
         )

@@ -179,17 +179,6 @@ private func highlightTools(_ folder: URL) throws -> MCPTools {
     return MCPTools(queries: queries, dataFolder: folder.path)
 }
 
-private func searchText(_ tools: MCPTools, _ arguments: [String: JSONValue]) async throws
-    -> String
-{
-    let result = await tools.call("search", arguments: arguments)
-    try #require(result.objectValue?["isError"] != .bool(true))
-    guard case .array(let blocks) = result.objectValue?["content"] else {
-        throw APIError.badRequest("Missing content")
-    }
-    return try #require(blocks.first?.objectValue?["text"]?.stringValue)
-}
-
 @Test func searchFormatsMaskSecretsBesideHighlights() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -205,7 +194,7 @@ private func searchText(_ tools: MCPTools, _ arguments: [String: JSONValue]) asy
             var arguments = format
             arguments["q"] = query
             arguments["mode"] = "keyword"
-            let text = try await searchText(tools, arguments)
+            let text = try await answer(tools, arguments)
             #expect(!text.contains(placeholder), "\(arguments)")
             #expect(!full || text.contains("REDACTED"), "\(arguments)")
         }
@@ -222,7 +211,7 @@ private func searchText(_ tools: MCPTools, _ arguments: [String: JSONValue]) asy
         var arguments = format
         arguments["q"] = "deploy"
         arguments["mode"] = "keyword"
-        let text = try await searchText(tools, arguments)
+        let text = try await answer(tools, arguments)
         #expect(text.contains("**deploy** finished on staging"), "\(arguments)")
     }
 }
