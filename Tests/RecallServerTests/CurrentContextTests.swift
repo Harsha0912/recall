@@ -176,6 +176,37 @@ private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeI
     #expect(note == "Nothing was recorded in the last 30 minutes.")
 }
 
+@Test func currentContextLeavesOutASingleEntryWithoutAPlural() {
+    let visits = (1...3).map { index in
+        WindowVisit(
+            app: "Editor",
+            windowTitle: "Page \(index) " + String(repeating: "of many words ", count: 12),
+            url: nil,
+            firstSeen: at(10, index),
+            lastSeen: at(10, index)
+        )
+    }
+    let onScreen = Dictionary(
+        uniqueKeysWithValues: visits.map {
+            (DayRecap.WindowKey(app: $0.app, title: $0.windowTitle, url: $0.url), 60.0)
+        }
+    )
+    let last = (200...700).compactMap { bytes in
+        RecallQueries.currentContext(
+            minutes: 30,
+            visits: visits,
+            onScreen: onScreen,
+            searches: [],
+            byteLimit: bytes,
+            timeZone: utc
+        ).split(separator: "\n").last.map(String.init)
+    }
+    let ending = "get_recent_activity and get_web_searches list"
+    #expect(last.contains("1 more entry left out; \(ending) it."))
+    #expect(last.contains("2 more entries left out; \(ending) them."))
+    #expect(!last.contains { $0.hasPrefix("1 more entries") })
+}
+
 @Test func currentContextListsThePullRequestsAndTicketsOpenRecently() {
     let note = RecallQueries.currentContext(
         minutes: 30,
