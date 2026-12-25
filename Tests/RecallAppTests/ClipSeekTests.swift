@@ -13,27 +13,10 @@ private let afterCue: Int16 = -16_384
 
 private func markedWave(start: Int) -> Data {
     let frameCount = 8 * sampleRate
-    var samples = [Int16](repeating: beforeCue.littleEndian, count: start)
-    samples += (1...cueFrames).map { Int16($0).littleEndian }
-    samples += repeatElement(afterCue.littleEndian, count: frameCount - samples.count)
-
-    var wave = Data("RIFF".utf8)
-    func append<T: FixedWidthInteger>(_ value: T) {
-        withUnsafeBytes(of: value.littleEndian) { wave.append(contentsOf: $0) }
-    }
-    append(UInt32(36 + frameCount * 2))
-    wave.append(contentsOf: "WAVEfmt ".utf8)
-    append(UInt32(16))
-    append(UInt16(1))
-    append(UInt16(1))
-    append(UInt32(sampleRate))
-    append(UInt32(sampleRate * 2))
-    append(UInt16(2))
-    append(UInt16(16))
-    wave.append(contentsOf: "data".utf8)
-    append(UInt32(frameCount * 2))
-    samples.withUnsafeBytes { wave.append(contentsOf: $0) }
-    return wave
+    var samples = [Int16](repeating: beforeCue, count: start)
+    samples += (1...cueFrames).map { Int16($0) }
+    samples += repeatElement(afterCue, count: frameCount - samples.count)
+    return TimelineFixture.wave(samples)
 }
 
 @MainActor @Test(arguments: [992, 1_000, 1_001, 1_012, 2_992, 3_012, 4_992, 5_012])
@@ -61,11 +44,7 @@ func clipSeeksKeepInteriorSamplesWithoutAdjacentAudio(startMS: Int) async throws
     )
     let clip = try await BoundedAudio.clip(data: wave, range: range)
     try #require(clip.count >= 44 && (clip.count - 44).isMultiple(of: 2))
-    let samples = clip.withUnsafeBytes { bytes in
-        stride(from: 44, to: bytes.count, by: 2).map { offset in
-            Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))
-        }
-    }
+    let samples = TimelineFixture.samples(in: clip)
     #expect(!samples.contains(beforeCue))
     #expect(!samples.contains(afterCue))
     try #require((cueFrames - 1...cueFrames).contains(samples.count))

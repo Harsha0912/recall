@@ -40,7 +40,7 @@ private final class FakeOwner: UpdateNowOwner {
 }
 
 @MainActor
-private final class FakeWindows: StandardUpdateWindows {
+final class FakeWindows: StandardUpdateWindows {
     var focused = 0
     var dismissed = 0
 

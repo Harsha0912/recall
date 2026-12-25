@@ -503,33 +503,7 @@ private final class Harness {
     }
 
     func render(_ name: String, bands: Int = 2) throws -> (bands: [Int], runs: Int) {
-        refresh()
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        if let folder = ProcessInfo.processInfo.environment["RECALL_SHARE_RENDER_DIR"] {
-            try #require(rep.representation(using: .png, properties: [:]))
-                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
-        }
-        let image = try #require(rep.cgImage)
-        let width = image.width
-        let height = image.height
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let drawn = pixels.withUnsafeMutableBytes { buffer in
-            guard
-                let context = CGContext(
-                    data: buffer.baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: width * 4,
-                    space: sRGB,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                )
-            else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        #expect(drawn)
+        let (pixels, width, height, _) = try self.pixels(name)
         var counts = [Int](repeating: 0, count: bands)
         var columns = [Bool](repeating: false, count: width)
         for y in 0..<height {
