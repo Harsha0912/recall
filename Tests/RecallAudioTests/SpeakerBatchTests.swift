@@ -15,22 +15,24 @@ import os
     #expect(String(describing: ours) == String(describing: expected))
 }
 
-@Test func theSecondSpeakerPassStaysOffTheGraphicsChipFromMacOS15() async throws {
+@Test(arguments: [false, true])
+func onlyTheSecondSpeakerPassStaysOffTheGraphicsChip(wholeFile: Bool) async throws {
     struct Stop: Error {}
     let asked = OSAllocatedUnfairLock<[MLComputeUnits]>(initialState: [])
-    let diarizer = FluidOfflineDiarizer { _, configuration in
-        let units = configuration.computeUnits
-        asked.withLock { $0.append(units) }
-        throw Stop()
-    }
+    let diarizer = FluidOfflineDiarizer(
+        wholeFile: wholeFile,
+        load: { _, configuration in
+            let units = configuration.computeUnits
+            asked.withLock { $0.append(units) }
+            throw Stop()
+        }
+    )
 
     await #expect(throws: TranscriptionError.self) { try await diarizer.prepare() }
 
-    if #available(macOS 15, *) {
-        #expect(asked.withLock { $0 } == [.cpuAndNeuralEngine])
-    } else {
-        #expect(asked.withLock { $0 } == [.all])
-    }
+    var expected = MLComputeUnits.all
+    if #available(macOS 15, *), !wholeFile { expected = .cpuAndNeuralEngine }
+    #expect(asked.withLock { $0 } == [expected])
 }
 
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["RECALL_LIVE_ASR"] == "1"))
@@ -43,7 +45,9 @@ struct LiveSpeakerBatchTests {
         let samples = try AudioFileReader.samples(from: audio)
         try #require(samples.count >= 90 * AudioChunk.transcriptionSampleRate)
         nonisolated(unsafe) let manager = OfflineDiarizerManager(config: .default)
-        try await manager.prepareModels(configuration: FluidOfflineDiarizer.modelConfiguration)
+        try await manager.prepareModels(
+            configuration: FluidOfflineDiarizer.modelConfiguration(wholeFile: false)
+        )
         let before = try await manager.process(audio: samples).segments
             .filter { !$0.speakerId.isEmpty }
             .map {

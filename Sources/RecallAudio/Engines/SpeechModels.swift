@@ -18,8 +18,9 @@ public enum SpeechModels {
     }
 
     public static func offlineDiarizer(
+        wholeFile: Bool = false,
         progress: ModelProgressHandler? = nil
     ) -> any Diarizer {
-        FluidOfflineDiarizer(progress: progress)
+        FluidOfflineDiarizer(wholeFile: wholeFile, progress: progress)
     }
 }

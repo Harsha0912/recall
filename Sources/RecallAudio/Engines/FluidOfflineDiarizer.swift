@@ -13,9 +13,9 @@ public actor FluidOfflineDiarizer: Diarizer {
         return config
     }
 
-    static var modelConfiguration: MLModelConfiguration {
+    static func modelConfiguration(wholeFile: Bool) -> MLModelConfiguration {
         let configuration = MLModelConfiguration()
-        if #available(macOS 15, *) {
+        if #available(macOS 15, *), !wholeFile {
             configuration.computeUnits = .cpuAndNeuralEngine
         }
         return configuration
@@ -24,17 +24,23 @@ public actor FluidOfflineDiarizer: Diarizer {
     typealias Load = @Sendable (OfflineDiarizerManager, MLModelConfiguration) async throws -> Void
 
     private let progress: ModelProgressHandler?
+    private let wholeFile: Bool
     private let load: Load
     private var manager: SharedManager?
     private var lastFailure: (date: Date, error: TranscriptionError)?
 
-    public init(progress: ModelProgressHandler? = nil) {
-        self.init(progress: progress) { manager, configuration in
-            try await manager.prepareModels(configuration: configuration)
-        }
+    public init(wholeFile: Bool = false, progress: ModelProgressHandler? = nil) {
+        self.init(
+            wholeFile: wholeFile,
+            progress: progress,
+            load: { manager, configuration in
+                try await manager.prepareModels(configuration: configuration)
+            }
+        )
     }
 
-    init(progress: ModelProgressHandler? = nil, load: @escaping Load) {
+    init(wholeFile: Bool, progress: ModelProgressHandler? = nil, load: @escaping Load) {
+        self.wholeFile = wholeFile
         self.progress = progress
         self.load = load
     }
@@ -75,7 +81,7 @@ public actor FluidOfflineDiarizer: Diarizer {
         do {
             progress?(Self.modelName, 0)
             let loaded = SharedManager(value: OfflineDiarizerManager(config: Self.config))
-            try await load(loaded.value, Self.modelConfiguration)
+            try await load(loaded.value, Self.modelConfiguration(wholeFile: wholeFile))
             progress?(Self.modelName, 1)
             if let manager {
                 return manager

@@ -76,7 +76,7 @@ struct TranscribeCommand: AsyncParsableCommand {
                 return nil
             }
             return wholeFile
-                ? SpeechModels.offlineDiarizer(progress: progress.report)
+                ? SpeechModels.offlineDiarizer(wholeFile: true, progress: progress.report)
                 : SpeechModels.liveDiarizer(progress: progress.report)
         }
         let relabel = !noSpeakers && !noRelabel
