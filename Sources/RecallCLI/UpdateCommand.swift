@@ -8,7 +8,7 @@ struct UpdateCommand: ParsableCommand {
         commandName: "update",
         abstract: "Run one supervised pass of an enrolled local update.",
         shouldDisplay: false,
-        subcommands: [Run.self, Offer.self, Approve.self]
+        subcommands: [Run.self, Offer.self, Approve.self, Inspect.self, Propose.self, Stage.self]
     )
 
     static func runner(_ directory: URL) throws -> UpdateRunner {
