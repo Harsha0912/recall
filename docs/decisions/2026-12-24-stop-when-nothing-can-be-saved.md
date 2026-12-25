@@ -14,7 +14,7 @@ Measured with a made-up history, one damaged page at a time, in 11 places: all 2
 
 **The window** says the same the first time and when it comes back: open Recall again, and if the message returns, that won't help. It also says that old recordings can't be deleted to make room. It doesn't bring Recall to the front, so it doesn't take the keyboard from another app. It [holds nothing up](2026-12-23-an-open-message-holds-nothing-up.md), including a quit, and doesn't appear while Recall is quitting.
 
-**What stays open:** search, Timeline and meeting notes, so typed notes aren't lost. Looking things up may fail until Recall is opened again. The local server for AI apps stops with the recorders, unless someone switches it on again. Remote access for paired AI apps stays as it was, and still stops for a pause or a lock.
+**What stays open:** search, Timeline and meeting notes, so typed notes aren't lost. Looking things up may fail until Recall is opened again. The local server for AI apps stops with the recorders. Until Recall is opened again, it starts only if someone switches it off and on. Remote access for paired AI apps stays as it was, and still stops for a pause or a lock.
 
 **Pauses and deletes still count.** A pause deletes the last minute of speech that waits for its words, and `recall delete` still gets its confirmation. A quit waits for both. Only a recorder that is still stopping can hold that up: then `recall delete` gets no confirmation, and a quit doesn't wait for that recorder. The recorders don't start again before Recall is opened again.
 

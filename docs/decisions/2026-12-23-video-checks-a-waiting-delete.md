@@ -6,4 +6,6 @@ Video now looks at the request in the control file too, just before a save and a
 
 A request the recorder already knows, or one from before it was made, changes nothing. So the only video lost is what the request would have dropped anyway, or a piece that began within those 5 seconds.
 
+**A rare gap:** a request that came while recording was off, for example during sleep, still counts when recording starts again. If the clock was ahead at that moment and is corrected later, video is dropped until that time has passed, the next delete reaches the recorder or Recall is opened again. Text and sound are still saved.
+
 See LateDeleteVideoTests.
