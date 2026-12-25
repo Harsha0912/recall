@@ -4,6 +4,6 @@
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "call_mode_sound.py",
+  "script": "call_mode_sound_why.py",
   "arguments": []
 }
