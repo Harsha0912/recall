@@ -1,9 +1,11 @@
 {
-  "label": "look at two slow window tests",
-  "commit": "e18717b6fb7a5b047391150359bd934f99b54631",
-  "groups": [],
+  "label": "early cleanup",
+  "commit": "7e22ab4579a266080b9aee47ba521e8d7038aba7",
+  "groups": [
+    "main",
+    "serial",
+    "legacy"
+  ],
   "names": [],
-  "times": 1,
-  "script": "window-samples.sh",
-  "arguments": []
+  "times": 1
 }
