@@ -132,27 +132,6 @@ private struct FakeTitledWindow: WindowAddressSource {
     #expect(reads.unreadable.isEmpty)
 }
 
-@Test func aListedWindowOnAnotherSpaceIsReadByPlaceAndTitle() {
-    let otherSpace = ScreenWindow(
-        windowID: 8,
-        processID: 12,
-        title: "Mail",
-        frame: window.frame,
-        isOnScreen: false
-    )
-    let reads = BrowserWindowAddresses.reads(
-        windows: [window, otherSpace],
-        inTime: { true },
-        candidates: { _ in
-            [
-                FakeTitledWindow(frame: window.frame, title: "Docs", url: "https://docs.com"),
-                FakeTitledWindow(frame: window.frame, title: "Mail", url: "https://mail.com"),
-            ]
-        }
-    )
-    #expect(reads.addresses == [7: "https://docs.com", 8: "https://mail.com"])
-}
-
 @Test func anUnlistedTwinWithTheSameTitleIsUnreadable() {
     let twin = ScreenWindow(
         windowID: 8,

@@ -5,22 +5,8 @@ import Testing
 @testable import RecallApp
 
 @MainActor
-private final class QuietWindows: StandardUpdateWindows {
-    var focused = 0
-    var dismissed = 0
-
-    func showUpdateInFocus() {
-        focused += 1
-    }
-
-    func dismissUpdateInstallation() {
-        dismissed += 1
-    }
-}
-
-@MainActor
 private final class RoutedEngine: UpdateEngine {
-    let windows = QuietWindows()
+    let windows = FakeWindows()
     let router: UpdateNowRouter
     var answer: Bool?
     var canCheckForUpdates = true

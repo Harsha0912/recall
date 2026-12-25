@@ -34,8 +34,9 @@ private func dayTools(_ folder: URL) throws -> MCPTools {
     return MCPTools(queries: queries, dataFolder: folder.path)
 }
 
-private func answer(_ tools: MCPTools, _ arguments: [String: JSONValue]) async throws -> String {
+func answer(_ tools: MCPTools, _ arguments: [String: JSONValue]) async throws -> String {
     let result = await tools.call("search", arguments: arguments)
+    try #require(result.objectValue?["isError"] != .bool(true))
     guard case .array(let blocks) = result.objectValue?["content"] else {
         throw APIError.badRequest("Missing content")
     }

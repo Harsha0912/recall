@@ -73,8 +73,12 @@ struct TimelineFixture {
     static func markedWave(seconds: Int) -> Data {
         var samples: [Int16] = []
         for second in 0..<seconds {
-            samples += repeatElement(Int16(1_000 * (second + 1)).littleEndian, count: rate)
+            samples += repeatElement(Int16(1_000 * (second + 1)), count: rate)
         }
+        return wave(samples)
+    }
+
+    static func wave(_ samples: [Int16]) -> Data {
         var wave = Data("RIFF".utf8)
         func append<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { wave.append(contentsOf: $0) }
@@ -90,7 +94,7 @@ struct TimelineFixture {
         append(UInt16(16))
         wave.append(contentsOf: "data".utf8)
         append(UInt32(samples.count * 2))
-        samples.withUnsafeBytes { wave.append(contentsOf: $0) }
+        samples.map(\.littleEndian).withUnsafeBytes { wave.append(contentsOf: $0) }
         return wave
     }
 

@@ -167,23 +167,11 @@ private func settledMoment(_ text: String) -> Moment {
     #expect(counts.pendingMoments == 1)
 }
 
-private struct CrashedEngine: EmbeddingEngine {
-    let modelID = "crashed"
-    let dimensions = 2
-    let maxCharacters = 200
-
-    func prepare() async throws {}
-
-    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
-        throw EmbeddingWorkerError.crashed(signal: SIGSEGV)
-    }
-}
-
 @Test func hybridSearchFallsBackToKeywordsWhenTheModelCrashes() async throws {
     let fixture = try MeaningFixture()
     try fixture.addMoment("dentist appointment on tuesday")
 
-    let response = try await fixture.service(engine: CrashedEngine())
+    let response = try await fixture.service(engine: CountingCrashedEngine())
         .search(SearchRequest(query: "dentist"))
 
     #expect(response.mode == .keyword)
@@ -196,7 +184,7 @@ private struct CrashedEngine: EmbeddingEngine {
     try fixture.addMoment("dentist appointment on tuesday")
 
     await #expect(throws: EmbeddingWorkerError.self) {
-        try await fixture.service(engine: CrashedEngine())
+        try await fixture.service(engine: CountingCrashedEngine())
             .search(SearchRequest(query: "dentist", mode: .meaning))
     }
 }

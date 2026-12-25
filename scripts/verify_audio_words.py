@@ -21,6 +21,7 @@ LIMIT = 8192
 TRIALS = ("included", "allowed")
 ROUTES = ("mic", "system")
 PHRASES = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bench/voice_fixtures.py"))["PHRASES"]
+ordered_hits = runpy.run_path(str(Path(__file__).with_name("verify_audio_replay.py")))["ordered"]
 
 
 def words(text):
@@ -37,16 +38,6 @@ def unique(pairs):
     if len(result) != len(pairs):
         raise ValueError
     return result
-
-
-def ordered_hits(reference, observed):
-    previous = [0] * (len(reference) + 1)
-    for token in observed:
-        row = [0]
-        for i, expected in enumerate(reference):
-            row.append(previous[i] + 1 if token == expected else max(row[-1], previous[i + 1]))
-        previous = row
-    return previous[-1]
 
 
 def measure(reference, observed, foreign, excluded):

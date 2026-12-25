@@ -308,27 +308,9 @@ func identityPreservesInstalledFeatures(feature: String) throws {
     try staged { app in
         let verifier = UpdateIdentity(check: signed)
         let file = "Frameworks/SQLCipher.framework/Versions/A/SQLCipher"
-        var fat = fat_header(magic: FAT_CIGAM, nfat_arch: UInt32(2).bigEndian)
-        var data = withUnsafeBytes(of: fat) { Data($0) }
-        var payload = Data()
-        for cpu in [CPU_TYPE_X86_64, CPU_TYPE_ARM64] {
-            var slice = mach_header_64()
-            slice.magic = MH_MAGIC_64
-            slice.filetype = UInt32(MH_DYLIB)
-            slice.cputype = cpu
-            slice.cpusubtype =
-                cpu == CPU_TYPE_ARM64 ? CPU_SUBTYPE_ARM64_ALL : CPU_SUBTYPE_X86_64_ALL
-            var arch = fat_arch()
-            arch.cputype = cpu.bigEndian
-            arch.cpusubtype = slice.cpusubtype.bigEndian
-            arch.offset = UInt32(48 + payload.count).bigEndian
-            arch.size = UInt32(MemoryLayout<mach_header_64>.size).bigEndian
-            data.append(withUnsafeBytes(of: arch) { Data($0) })
-            payload.append(withUnsafeBytes(of: slice) { Data($0) })
-        }
-        data.append(payload)
-        try app.write(data, file)
+        try app.universal(file, kind: UInt32(MH_DYLIB))
         let accepted = try verifier.inspect(bundle: app.root)
+        var data = try Data(contentsOf: app.url(file))
         data[data.count - 1] ^= 1
         try app.write(data, file)
         #expect(throws: Failure.identityMismatch) {
