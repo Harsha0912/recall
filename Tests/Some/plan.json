@@ -1,9 +1,9 @@
 {
-  "label": "picture arrival times",
-  "commit": "e18717b6fb7a5b047391150359bd934f99b54631",
+  "label": "Call Mode sound in the app",
+  "commit": "8ce5b3ce57187cdeb7818ddac43b5f07e0d69c71",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "picture-arrivals.sh",
+  "script": "call_mode_sound.py",
   "arguments": []
 }
