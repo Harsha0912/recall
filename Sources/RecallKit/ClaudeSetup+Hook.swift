@@ -65,9 +65,10 @@ extension ClaudeSetup {
 
     public func installHook(in link: URL, promptHook: Bool = false) throws {
         let file = link.resolvingSymlinksInPath()
+        let saved = try Self.savedSettings(in: file)
         var settings: [String: Any] = [:]
-        if let data = try? Data(contentsOf: file), !data.isEmpty {
-            let parsed = try JSONSerialization.jsonObject(with: data)
+        if !saved.isEmpty {
+            let parsed = try JSONSerialization.jsonObject(with: saved)
             guard let object = parsed as? [String: Any] else {
                 throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: file.path])
             }
@@ -81,7 +82,30 @@ extension ClaudeSetup {
             at: file.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        try Self.replace(saved, with: data, in: file)
+    }
+
+    static func savedSettings(in file: URL) throws -> Data {
+        do {
+            return try Data(contentsOf: file)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            let files = FileManager.default
+            guard (try? files.destinationOfSymbolicLink(atPath: file.path)) == nil else {
+                throw error
+            }
+            return Data()
+        }
+    }
+
+    static func replace(_ saved: Data, with data: Data, in file: URL) throws {
+        guard try savedSettings(in: file) == saved else {
+            throw SettingsChanged()
+        }
         try data.write(to: file, options: .atomic)
+    }
+
+    struct SettingsChanged: Error, CustomStringConvertible {
+        let description = "The file changed in the meantime. Run the command again."
     }
 
     public static func removePromptHook(in link: URL) throws -> Bool {
@@ -102,10 +126,11 @@ extension ClaudeSetup {
         guard count(others) < count(groups) else { return false }
         hooks["UserPromptSubmit"] = others.isEmpty ? nil : others
         settings["hooks"] = hooks
-        try JSONSerialization.data(
+        let changed = try JSONSerialization.data(
             withJSONObject: settings,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        ).write(to: file, options: .atomic)
+        )
+        try replace(data, with: changed, in: file)
         return true
     }
 
