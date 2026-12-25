@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 import os
 
@@ -10,6 +11,7 @@ private struct LateDelete {
     let test: VisualTestFolder
     let frames: FrameRecorder
     let request: OSAllocatedUnfairLock<Date?>
+    let reads = OSAllocatedUnfairLock(initialState: 0)
 
     init(earlier: Date? = nil) throws {
         let request = OSAllocatedUnfairLock(initialState: earlier)
@@ -26,8 +28,10 @@ private struct LateDelete {
             makeEncoder: { width, height in
                 HoldingEncoder(width: width, height: height, gate: gate)
             },
-            savedControl: {
-                RecordingState(discardBuffersRequestedAt: request.withLock { $0 })
+            savedControl: { [reads] in
+                let state = RecordingState(discardBuffersRequestedAt: request.withLock { $0 })
+                reads.withLock { $0 += 1 }
+                return state
             }
         )
     }
@@ -66,8 +70,9 @@ private struct LateDelete {
     let gate = DispatchSemaphore(value: 0)
     let queue = await late.frames.saveQueue
     queue.async { gate.wait() }
+    let before = late.reads.withLock { $0 }
     let saving = Task { await late.frames.saveOpenSegments(endingAt: moment(2)) }
-    try await waitUntil { await late.frames.saving != nil }
+    try await waitUntil { late.reads.withLock { $0 } == before + 2 }
     late.ask(at: 2)
     try late.deleteAll()
     gate.signal()
@@ -78,12 +83,13 @@ private struct LateDelete {
     #expect(await late.frames.frameCounts().savesLeftAfterDelete == 0)
 }
 
-@Test func videoFromAfterADeleteIsKeptThoughTheAppHasNotHeardIt() async throws {
+@Test(arguments: [(6.9, 0), (7, 1), (8, 1)])
+func aDeleteNobodyHeardReachesFiveSecondsPastItself(start: Double, kept: Int) async throws {
     let late = try LateDelete()
     late.ask(at: 2)
-    await late.frames.handle(squareFrame(x: 0, at: 8))
+    await late.frames.handle(squareFrame(x: 0, at: start))
     await late.frames.saveOpenSegments(endingAt: moment(9))
-    #expect(try late.savedPictures() == 1)
+    #expect(try late.savedPictures() == kept)
 }
 
 @Test func aDeleteFromBeforeTheRecorderStartedCostsNoVideo() async throws {
