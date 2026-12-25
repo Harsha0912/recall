@@ -161,7 +161,7 @@ Task: check that the assistant reached Recall.
 recall status --claude
 ```
 
-Expected: the assistant that last started `recall mcp`, when, and today's count of tool calls and bytes sent. No text, titles or queries are kept for this.
+Expected: the assistant that last connected to or used `recall mcp`, when, and today's count of tool calls and bytes sent. No text, titles or queries are kept for this.
 
 ### Review a test with your coding agent
 

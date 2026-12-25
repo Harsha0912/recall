@@ -894,7 +894,7 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
 
 Cursor: add the same `recall` entry to `~/.cursor/mcp.json`, or create that file with the JSON above. Save it and restart Cursor. If Recall is off in Cursor’s list of MCP servers, turn it on. Depending on its settings, Cursor may use Recall without asking you first. We haven’t tried this in Cursor itself yet. If its settings look different, see [Cursor’s own MCP guide](https://cursor.com/docs/context/mcp).
 
-To check that it worked, ask the assistant something, then run `/Applications/Recall.app/Contents/MacOS/recall status --claude`. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under **Settings… > AI Apps on This Mac > Connect to Claude Code…**. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
+To check that it worked, ask the assistant something, then run `/Applications/Recall.app/Contents/MacOS/recall status --claude`. It names the assistant that last connected to or used `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times your AI apps called each tool through `recall mcp` and how many bytes Recall sent back, for example "AI apps asked 4 times today, about 1.2k tokens". The same line shows under **Settings… > AI Apps on This Mac > Connect to Claude Code…**. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
 
 With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 
@@ -1115,7 +1115,7 @@ Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, wi
 Screenpipe does more in some places: it runs on Windows and Linux, and it has a plugin system. Recall is built to give Claude a small, useful summary instead of the raw history:
 
 - **Copy context.** In **Settings… > AI Apps on This Mac**, **Copy Context for Claude** copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
-- **Call receipt.** `recall status --claude` and **Settings… > AI Apps on This Mac** show how many times Claude asked today and about how many tokens Recall sent back.
+- **Call receipt.** `recall status --claude` and **Settings… > AI Apps on This Mac** show how many times your AI apps asked through `recall mcp` today and about how many tokens Recall sent back. Calls through Remote MCP, `recall-visual` or the local server aren't counted.
 - **Research topics.** The context note lists up to 3 topics you searched for in the last 3 days.
 - **Error lines.** `get_recent_errors` gives Claude the compiler errors, exceptions and error pages you just saw, one line each.
 - **Project-scoped search.** Claude Code can limit `search` and `get_recent_activity` to windows about its own project folder.
