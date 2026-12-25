@@ -180,11 +180,15 @@ public struct EncryptedFileStore: Sendable {
     }
 
     static func read(upTo count: Int, from handle: FileHandle) throws -> Data? {
+        try read(upTo: count) { try handle.read(upToCount: $0) }
+    }
+
+    static func read(upTo count: Int, next: (Int) throws -> Data?) throws -> Data? {
         var result = Data()
         while result.count < count {
-            guard let more = try handle.read(upToCount: count - result.count), !more.isEmpty else {
-                break
-            }
+            let more = try autoreleasepool { try next(count - result.count) }
+            guard let more, !more.isEmpty else { break }
+            if result.isEmpty, more.count == count { return more }
             result.append(more)
         }
         return result.isEmpty ? nil : result
