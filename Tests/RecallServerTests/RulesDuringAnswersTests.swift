@@ -305,6 +305,18 @@ func aNewRecallWindowDoesNotCountAsARuleChange(hides: Bool) throws {
     #expect(!shared)
 }
 
+@Test(arguments: MidAnswerRule.allCases)
+func noAnswerComesWhenTheHistoryIsMovedAndARuleIsAddedMeanwhile(rule: MidAnswerRule) throws {
+    let rig = try Rig()
+    let aside = rig.folder.appendingPathExtension("aside")
+    #expect(throws: HistoryMoved.self) {
+        try RecallQueries.$whileAnswering.withValue({
+            try rig.hide(rule)
+            try FileManager.default.moveItem(at: rig.folder, to: aside)
+        }) { try rig.http("/v1/timeline") }
+    }
+}
+
 @Test func anErrorFollowsARuleAddedMeanwhile() throws {
     let rig = try Rig()
     let answer = try rig.queries.refreshingClaudeFilter().underCurrentRules {

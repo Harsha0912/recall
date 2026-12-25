@@ -16,12 +16,11 @@ extension RecallQueries {
     }
 
     func withRulesNow() throws -> RecallQueries? {
-        guard followsSharing, database.isInPlace else { return nil }
+        guard followsSharing else { return nil }
+        guard database.isInPlace else { throw HistoryMoved() }
         let fresh = try refreshingClaudeFilter()
-        guard database.isInPlace,
-            !database.sharingRules.stillHolds(under: fresh.database.sharingRules)
-        else { return nil }
-        return fresh
+        guard database.isInPlace else { throw HistoryMoved() }
+        return database.sharingRules.stillHolds(under: fresh.database.sharingRules) ? nil : fresh
     }
 
     package func followingClaudeFilter() -> RecallQueries {

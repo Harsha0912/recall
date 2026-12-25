@@ -82,7 +82,7 @@ private struct Recorded {
     #expect(!context.contains("Vault"))
 }
 
-@Test func theContextCommandsKeepTheirRulesWhenTheHistoryIsReplacedMeanwhile() throws {
+@Test func theContextCommandsGiveNoNoteWhenTheHistoryIsReplacedMeanwhile() throws {
     let recorded = try Recorded()
     let queries = try #require(
         try ServerSetup.recordedQueries(
@@ -91,16 +91,19 @@ private struct Recorded {
         )
     )
 
-    let context = try RecallQueries.$whileAnswering.withValue({
+    let replace: @Sendable () throws -> Void = {
         let aside = recorded.folder.appendingPathExtension("aside")
         try FileManager.default.moveItem(at: recorded.folder, to: aside)
         _ = try RecallDatabase.open(in: recorded.folder, keyStore: recorded.keyStore)
         try Data("{}".utf8)
             .write(to: recorded.folder.appendingPathComponent(UserSettings.fileName))
-    }) { try queries.currentContext(QueryParameters([:])) }
+    }
 
-    #expect(context.contains("Garden"))
-    #expect(!context.contains("Vault"))
+    #expect(throws: HistoryMoved.self) {
+        try RecallQueries.$whileAnswering.withValue(replace) {
+            try queries.currentContext(QueryParameters([:]))
+        }
+    }
 }
 
 @Test func thePromptSubmitHookSaysNothingWhenARuleIsAddedMeanwhile() throws {
