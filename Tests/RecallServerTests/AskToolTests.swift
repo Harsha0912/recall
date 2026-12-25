@@ -2064,6 +2064,104 @@ struct AskToolTests {
         #expect(top["mentionsAskedTime"] == nil)
     }
 
+    @Test(arguments: [
+        ("What was the AI pricing?", "Email the captain. ", "The AI pricing is 12 dollars.", "AI"),
+        ("Which PR did we merge?", "Print the price list. ", "They merged PR today.", "PR"),
+        ("Who has badge 15?", "Invoice 2015 and 1500. ", "Ana has badge 15 now.", "15"),
+        (
+            "Where does it say \"the north dock\"?", "The south wall and the roof. ",
+            "Close the north dock early.", "the north dock"
+        ),
+    ])
+    func aLongPageIsQuotedAtTheWholeWord(
+        question: String,
+        before: String,
+        answer: String,
+        mark: String
+    ) async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let filler = String(repeating: "Routine harbour log entry, nothing unusual. ", count: 20)
+        try day.screen("2026-12-20T09:00:00Z", before + filler + answer + " " + filler)
+        let top = try #require(try await day.ask(question).results.first)
+        let snippet = try #require(top["snippet"]?.stringValue)
+        #expect(snippet.contains(answer) && snippet.hasPrefix("\u{2026}"), "\(snippet)")
+        guard case .array(let marks)? = top["matched"] else {
+            Issue.record("no matched words in \(top)")
+            return
+        }
+        #expect(marks.contains(.string(mark)), "\(marks)")
+    }
+
+    @Test func aWordOnlyInTheTitleQuotesTheStartOfThePage() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let filler = String(repeating: "Routine harbour log entry, nothing unusual. ", count: 20)
+        try day.screen(
+            "2026-12-20T09:00:00Z",
+            "First line here. " + filler + "Email the captain. " + filler,
+            title: "AI"
+        )
+        let reply = try await day.ask("What was AI?")
+        #expect(reply.snippets.first?.hasPrefix("First line here.") == true)
+    }
+
+    @Test func aLongPageDeletedOrHiddenDuringTheCallIsNeverQuoted() async throws {
+        let filler = String(repeating: "Routine harbour log entry, nothing unusual. ", count: 20)
+        func seeded() throws -> AskDay {
+            let day = try AskDay()
+            try day.screen(
+                "2026-12-20T09:00:00Z",
+                filler + "The AI pricing is 12 crowns. " + filler,
+                app: "Vault",
+                bundle: "example.vault"
+            )
+            try day.screen(
+                "2026-12-20T10:00:00Z",
+                filler + "The AI pricing is 30 shells. " + filler
+            )
+            return day
+        }
+        let open = try seeded()
+        defer { open.remove() }
+        let all = try await open.direct("What was the AI pricing?") {}
+        #expect(all.text.contains("12 crowns") && all.text.contains("30 shells"))
+        let deleted = try seeded()
+        defer { deleted.remove() }
+        let database = deleted.database
+        let gone = try await deleted.direct("What was the AI pricing?") {
+            _ = try database.moments.delete(
+                from: utc("2026-12-20T08:59:00Z"),
+                to: utc("2026-12-20T09:01:00Z")
+            )
+        }
+        #expect(!gone.text.contains("crowns") && gone.text.contains("30 shells"))
+        let hidden = try seeded()
+        defer { hidden.remove() }
+        let folder = hidden.folder
+        let concealed = try await hidden.direct("What was the AI pricing?") {
+            try AskDay.write(#"{"claudeHiddenBundleIDs":["example.vault"]}"#, in: folder)
+        }
+        #expect(!concealed.text.contains("crowns") && concealed.text.contains("30 shells"))
+    }
+
+    @Test func aSecretBesideTheWholeWordStaysMasked() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let secret = "Zq8vN3pL0xR7"
+        let filler = String(repeating: "status line steady. ", count: 30)
+        try day.screen(
+            "2026-12-21T12:00:00Z",
+            "Email first. " + filler + "password: \(secret)\nAI pricing is 12 dollars. " + filler
+        )
+        let reply = try await day.ask("What was the AI pricing?")
+        #expect(!reply.text.contains(secret))
+        let snippet = try #require(reply.snippets.first)
+        #expect(snippet.contains("AI pricing is 12 dollars"))
+        let opened = snippet.components(separatedBy: "[REDACTED").count
+        #expect(opened == snippet.components(separatedBy: "]").count)
+    }
+
     @Test func limitsAndTimeBoundsHoldExactly() async throws {
         let day = try AskDay()
         defer { day.remove() }

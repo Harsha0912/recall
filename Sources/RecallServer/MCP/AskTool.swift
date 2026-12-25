@@ -881,7 +881,7 @@ enum AskTool {
         ]
         let phrases = item.phrases.map { question.phrases[$0] }
         let terms = item.matched.sorted { words[$0].weight > words[$1].weight }.map { words[$0] }
-        let snippet = excerpt(item.record.body, near: (phrases + terms).map(\.pieces))
+        let snippet = excerpt(item.record.body, near: phrases + terms)
         fields["snippet"] = .string(snippet)
         switch item.record {
         case .screen(let moment):
@@ -936,9 +936,11 @@ enum AskTool {
         return .object(fields)
     }
 
-    static func highlights(_ snippet: String, _ terms: [AskQuestion.Term]) -> [String] {
-        let scalars = snippet.unicodeScalars
-        var spans: [(range: Range<String.Index>, word: String)] = []
+    typealias WordSpan = (range: Range<String.Index>, word: String)
+
+    static func wordSpans(_ text: String) -> [WordSpan] {
+        let scalars = text.unicodeScalars
+        var spans: [WordSpan] = []
         var index = scalars.startIndex
         while index < scalars.endIndex {
             guard AskQuestion.isWordPart(scalars[index]) else {
@@ -952,23 +954,32 @@ enum AskTool {
             let word = String(scalars[start..<index])
             spans.append((start..<index, AskQuestion.fold(word).first ?? ""))
         }
-        var marks: [String] = []
-        for term in terms where !term.pieces.isEmpty && spans.count >= term.pieces.count {
-            for start in 0...(spans.count - term.pieces.count) {
-                let fits = term.pieces.enumerated().allSatisfy { offset, piece in
-                    let word = spans[start + offset].word
-                    let last = offset == term.pieces.count - 1
-                    return word == piece || (last && term.prefix && word.hasPrefix(piece))
-                }
-                guard fits else { continue }
-                let range =
-                    spans[start].range
-                    .lowerBound..<spans[start + term.pieces.count - 1].range.upperBound
-                if let mark = field(String(scalars[range])), !marks.contains(mark) {
-                    marks.append(mark)
-                }
-                break
+        return spans
+    }
+
+    static func place(of term: AskQuestion.Term, in spans: [WordSpan]) -> Range<String.Index>? {
+        guard !term.pieces.isEmpty, spans.count >= term.pieces.count else { return nil }
+        for start in 0...(spans.count - term.pieces.count) {
+            let fits = term.pieces.enumerated().allSatisfy { offset, piece in
+                let word = spans[start + offset].word
+                let last = offset == term.pieces.count - 1
+                return word == piece || (last && term.prefix && word.hasPrefix(piece))
             }
+            guard fits else { continue }
+            return spans[start].range
+                .lowerBound..<spans[start + term.pieces.count - 1].range.upperBound
+        }
+        return nil
+    }
+
+    static func highlights(_ snippet: String, _ terms: [AskQuestion.Term]) -> [String] {
+        let spans = wordSpans(snippet)
+        var marks: [String] = []
+        for term in terms {
+            guard let range = place(of: term, in: spans),
+                let mark = field(String(snippet[range])), !marks.contains(mark)
+            else { continue }
+            marks.append(mark)
         }
         return marks
     }
@@ -1163,25 +1174,17 @@ enum AskTool {
         return .object(["tool": .string(tool), "arguments": .object(values), "why": .string(why)])
     }
 
-    static func excerpt(_ text: String, near anchors: [[String]]) -> String {
+    static func excerpt(_ text: String, near terms: [AskQuestion.Term]) -> String {
         let flat = MCPSearchLines.flat(text).split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
         let characters = Array(flat)
         if characters.count <= excerptLength, flat.utf8.count <= snippetBytes { return flat }
-        var start = 0
-        for pieces in anchors {
-            guard let first = pieces.first,
-                let range = flat.range(
-                    of: first,
-                    options: [.caseInsensitive, .diacriticInsensitive]
-                )
-            else { continue }
-            start = max(
-                0,
-                flat.distance(from: flat.startIndex, to: range.lowerBound) - excerptLength / 4
-            )
-            break
-        }
+        let spans = wordSpans(flat)
+        let found = terms.lazy.compactMap { place(of: $0, in: spans) }.first
+        var start =
+            found.map {
+                flat.distance(from: flat.startIndex, to: $0.lowerBound) - excerptLength / 4
+            } ?? 0
         start = max(0, min(start, characters.count - excerptLength))
         var back = 0
         while start > 0, back < 20, !characters[start - 1].isWhitespace {
