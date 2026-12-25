@@ -21,7 +21,7 @@ final class AppStatusWriter {
     var databaseSchema: (() -> Int?)?
     var willReplaceStatus: (() -> Void)?
     private var lastSavedAt: Date?
-    private var loginItemReadAt = Date.distantPast
+    private var loginItemReads = RetentionSchedule(interval: 60)
     private let unsavedPause: UnsavedPauseSignal
     private let readPermissions: () -> PermissionReport
     private let readLoginItem: () -> LoginItemStatus
@@ -70,9 +70,9 @@ final class AppStatusWriter {
         unsavedPause.isOn = holdsUnsavedChoice
         let permissions = readPermissions()
         let (appState, message) = state.appStatus
-        if loginItem == nil || now.timeIntervalSince(loginItemReadAt) > 60 {
+        if loginItem == nil || loginItemReads.isDue(now: now) {
             loginItem = readLoginItem()
-            loginItemReadAt = now
+            loginItemReads.markRun(at: now)
         }
         var sources = state.sourceLines
         if omitsMicrophone {
