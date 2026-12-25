@@ -53,6 +53,9 @@ enum SpeechProof {
         default: throw CocoaError(.featureUnsupported)
         }
         print("METRIC peak_mb \(SpeechFolder.memory().highest)")
+        let peaks = SpeechFolder.peaks()
+        print("METRIC peak_own_mb \(peaks.own)")
+        print("METRIC peak_neural_mb \(peaks.neural)")
     }
 
     private static func speechCheck(_ work: URL, _ setup: SpeechSetup) async throws {
