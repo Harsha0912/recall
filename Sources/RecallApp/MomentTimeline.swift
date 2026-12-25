@@ -86,10 +86,7 @@ struct MomentTimeline: View {
         if let first = evidence.selection.stretches.first,
             let last = evidence.selection.stretches.last
         {
-            let day = first.start.formatted(.dateTime.month(.abbreviated).day())
-            let from = first.start.formatted(date: .omitted, time: .standard)
-            let to = last.end.formatted(date: .omitted, time: .standard)
-            parts.append(first.start == last.end ? "\(day), \(from)" : "\(day), \(from) to \(to)")
+            parts.append(TimelineClock.range(from: first.start, to: last.end))
         }
         if !evidence.unavailable.isEmpty { parts.append("\(evidence.unavailable.count) not shown") }
         return parts.joined(separator: " · ")

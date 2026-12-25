@@ -384,7 +384,7 @@ def kind_of(path):
         return "yaml"
     if name in (".gitignore",):
         return "gitignore"
-    if name.endswith(".js"):
+    if name.endswith((".js", ".mjs", ".m", ".h")):
         return "js"
     if name.endswith(".css"):
         return "css"
@@ -472,6 +472,9 @@ MUST_FAIL = [
     ("a.sh", "x=$(( 1 << n ))\n# note\nn\n"),
     ("a.js", "const a = 1; // note\n"),
     ("a.js", "/* note */ const a = 1;\n"),
+    ("a.mjs", "const a = 1;\n// note\n"),
+    ("a.m", "#import <A/A.h>\n// note\n"),
+    ("a.h", "/* note */\n@interface A : NSObject\n@end\n"),
     ("a.css", "/* note */\nbody { color: red; }\n"),
     ("a.html", "<!-- note -->\n<p>hi</p>\n"),
     (".gitignore", "# note\n.build/\n"),
@@ -502,6 +505,8 @@ MUST_PASS = [
     ("a.yml", "name: 'Don''t # x'\nrun-name: ${{ format('a # {0}', x) }}\n"),
     ("a.toml", "name=\"a # b\"\nother='a # b'\n"),
     ("a.js", 'const u = "http://x//y"; const t = `${a}//${b}`; const r = /\\/\\//g;\n'),
+    ("a.mjs", 'const u = "http://x//y"; const r = /^[a-z+/]{4}"$/;\n'),
+    ("a.m", '#import <A/A.h>\nNSString *u = @"http://x//y"; char q = \'"\'; int r = a / b;\n'),
     ("a.css", 'a { color: #fff; background: url("http://x/y"); }\n'),
     ("a.html", '<a href="http://x/#top">x</a>\n'),
     (".gitignore", ".build/\nnot#comment\n"),

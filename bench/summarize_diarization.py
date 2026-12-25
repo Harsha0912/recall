@@ -1,7 +1,7 @@
 """Collect every diarizer's results into results/diarization.json and .md.
 
 Usage:
-  uv run python summarize_diarization.py <engines dir> <clip.wav> [--mode smoke]
+  uv run python summarize_diarization.py <engines dir> <clip.wav> [--mode partial|smoke]
 
 run_diarization.sh calls this at the end with engines dir
 results/diarization. For each diarizer it reads the same kind of files as
@@ -70,7 +70,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("engines_dir", type=Path, help="usually results/diarization")
     parser.add_argument("clip", type=Path)
-    parser.add_argument("--mode", default="full", help="full or smoke, recorded in the output")
+    parser.add_argument("--mode", default="full", help="full, partial or smoke, recorded in the output")
     args = parser.parse_args()
 
     clip_seconds = audio_seconds(args.clip)

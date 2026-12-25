@@ -52,10 +52,6 @@ public final class AwayGate: @unchecked Sendable {
         }
     }
 
-    public var audioCheck: @Sendable () -> Bool {
-        { [self] in stopsAudio }
-    }
-
     public var isAway: Bool {
         lock.lock()
         defer { lock.unlock() }

@@ -92,7 +92,7 @@ struct DateJumpNote: View {
                     + "that is final."
                 : "Recall is counting what’s past your limits."
         }
-        let sentence = old.sentence(movesToDrive: false, locale: locale)
+        let sentence = old.sentence(locale: locale)
         let final: String =
             switch old.onlyInBackup {
             case ...0: ""

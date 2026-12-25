@@ -88,6 +88,61 @@ private func commands(_ group: [String: Any]) -> [String] {
     #expect(try String(contentsOf: file, encoding: .utf8) == "not json")
 }
 
+@Test func installingTheHookLeavesASettingsFileItCannotReadAsItIs() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory
+        .appendingPathComponent("recall-hook-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: root) }
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+    let file = root.appendingPathComponent("settings.json")
+    let mine = #"{"model":"opus"}"#
+    try Data(mine.utf8).write(to: file)
+    try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+
+    #expect(throws: (any Error).self) { try setup.installHook(in: file) }
+
+    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    #expect(try String(contentsOf: file, encoding: .utf8) == mine)
+}
+
+@Test func installingTheHookKeepsALinkWhoseSettingsAreAway() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory
+        .appendingPathComponent("recall-hook-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: root) }
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    let setup = ClaudeSetup(recall: recall, dataDirectory: RecallConfig.defaultDataDirectory)
+    let link = root.appendingPathComponent("settings.json")
+    let away = root.appendingPathComponent("away/settings.json").path
+    try files.createSymbolicLink(atPath: link.path, withDestinationPath: away)
+
+    #expect(throws: CocoaError.self) { try setup.installHook(in: link) }
+
+    #expect(try files.destinationOfSymbolicLink(atPath: link.path) == away)
+}
+
+@Test func settingsSavedInTheMeantimeAreNotReplaced() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory
+        .appendingPathComponent("recall-hook-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: root) }
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("settings.json")
+    let newer = Data(#"{"model":"sonnet"}"#.utf8)
+    try newer.write(to: file)
+
+    for saved in [Data(), Data(#"{"model":"opus"}"#.utf8)] {
+        #expect(throws: ClaudeSetup.SettingsChanged.self) {
+            try ClaudeSetup.replace(saved, with: Data("{}".utf8), in: file)
+        }
+        #expect(try Data(contentsOf: file) == newer)
+    }
+
+    try ClaudeSetup.replace(newer, with: Data("{}".utf8), in: file)
+    #expect(try Data(contentsOf: file) == Data("{}".utf8))
+}
+
 @Test func settingsFileFollowsClaudeConfigDirLikeTheMCPEntry() throws {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-hook-\(UUID().uuidString)")

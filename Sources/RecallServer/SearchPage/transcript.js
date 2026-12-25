@@ -1,6 +1,8 @@
 import { el, formatTime, message } from "./dom.js";
 import { getJSON } from "./api.js";
 
+const SPAN_SECONDS = 60;
+
 const ambiguousResults = new WeakSet();
 const speakersByResult = new WeakMap();
 const firstTextByResult = new WeakMap();
@@ -28,18 +30,20 @@ export function rememberAmbiguousResults(results) {
 
 export async function showTranscript(area, result, isCurrent) {
   area.replaceChildren(message("Loading what was said…"));
-  const context = await getJSON("/v1/context", { at: result.startedAt, span: 60 });
+  const context = await getJSON("/v1/context", { at: result.startedAt, span: SPAN_SECONDS });
   if (!isCurrent()) return;
-  const entries = context.transcript.entries;
+  const page = await withLaterSpeech(context.transcript, result, isCurrent);
+  if (!isCurrent()) return;
+  const entries = page.entries;
   if (entries.length === 0) {
     area.replaceChildren(message("Nothing was transcribed within a minute of this time."));
     return;
   }
-  const hit = confirmedHit(context.transcript, result);
+  const hit = confirmedHit(page, result);
   for (const [speaker, group] of speakersByResult.get(result) ?? []) {
     if (speaker === result.speaker) continue;
     for (const peer of group.values()) {
-      if (!firstTextByResult.has(peer)) confirmedHit(context.transcript, peer);
+      if (!firstTextByResult.has(peer)) confirmedHit(page, peer);
     }
   }
   area.replaceChildren(el("ol", { class: "transcript" }, entries.map((entry) =>
@@ -48,6 +52,23 @@ export async function showTranscript(area, result, isCurrent) {
       el("span", { class: "speaker", text: entry.speaker ?? "Unknown speaker" }),
       el("span", { class: "said", text: entry.text }),
     ]))));
+  if (page.hasMore) {
+    area.append(message("The lines after these could not be loaded.", "error"));
+  }
+}
+
+async function withLaterSpeech(first, result, isCurrent) {
+  const until = new Date(new Date(result.startedAt).getTime() + SPAN_SECONDS * 1_000).toISOString();
+  let page = first;
+  try {
+    while (page.hasMore && page.nextSince && isCurrent()) {
+      const next = await getJSON("/v1/transcript", { since: page.nextSince, until });
+      page = { ...next, entries: [...page.entries, ...next.entries] };
+    }
+  } catch {
+    return page;
+  }
+  return page;
 }
 
 function confirmedHit(page, result) {

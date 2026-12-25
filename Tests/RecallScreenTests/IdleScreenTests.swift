@@ -5,7 +5,7 @@ import Testing
 
 @testable import RecallScreen
 
-@Test func anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile() async throws {
+@Test func anHourOfAnUnchangedScreenKeepsOneFrame() async throws {
     let test = try VisualTestFolder()
     let frames = FrameRecorder(
         context: test.context,

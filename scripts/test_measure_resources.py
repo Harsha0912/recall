@@ -176,7 +176,23 @@ class SummaryMathTest(unittest.TestCase):
         self.assertIsNone(summary["battery_mah_per_hour"])
         text = m.render_markdown(summary, self.start, self.end, "ac.csv")
         self.assertIn("Battery drain cannot be measured on this run", text)
-        self.assertIn("1 of 5 samples", text)
+        self.assertIn("the Mac was on AC power for 1 of 5 samples. On AC", text)
+        self.assertNotIn("could not be read", text)
+
+    def test_an_unread_power_source_is_not_called_ac(self):
+        for source in ("unknown", ""):
+            rows = [dict(row) for row in self.rows]
+            rows[2]["power_source"] = source
+            summary = m.summarize(rows, self.start, self.end)
+            self.assertFalse(summary["battery_measurable"])
+            self.assertIsNone(summary["battery_mah_per_hour"])
+            text = m.render_markdown(summary, self.start, self.end, "unread.csv")
+            self.assertIn("the power source could not be read for 1 of 5 samples.", text)
+            self.assertNotIn("on AC power", text)
+            self.assertNotIn("Unplug", text)
+        rows[3]["power_source"] = "AC Power"
+        text = m.render_markdown(m.summarize(rows, self.start, self.end), self.start, self.end, "both.csv")
+        self.assertIn("on AC power for 1 of 5 samples and the power source could not be read for 1 of 5", text)
 
     def test_compare_subtracts_the_baseline(self):
         folder = Path(tempfile.mkdtemp())
@@ -232,7 +248,11 @@ class AppGoneBeforeFirstSampleTest(unittest.TestCase):
         with mock.patch.object(m, "read_tree", return_value=None), mock.patch("signal.signal"):
             reason = m.sample_loop({"pid": 1}, folder, 1, 1, csv_path, 8)
         self.assertEqual(reason, "the app was gone before the first sample")
-        self.assertIn("Samples: 0 over 0.0 minutes", m.write_summary(csv_path))
+        text = m.write_summary(csv_path)
+        self.assertIn("Samples: 0 over 0.0 minutes", text)
+        self.assertIn("Battery drain cannot be measured on this run: there were no samples.", text)
+        self.assertNotIn("on AC power", text)
+        self.assertNotIn("on AC power", m.compare(csv_path, csv_path))
 
 
 @unittest.skipUnless(LIVE, "live sampler test; run scripts/measure-resources.sh --self-test")

@@ -231,6 +231,29 @@ import Testing
 }
 
 @MainActor
+@Test func aNoteAboutAnEarlierUnlockStillFitsOnceCaptureIsBack() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+
+    rig.system.seen = SessionProbe(screenLocked: true, onConsole: true)
+    await rig.send(.lock)
+    await rig.send(.unlock)
+    #expect(rig.gate.isAway)
+    await rig.send(.lock)
+    rig.system.seen = .unlocked
+    await rig.send(.unlock)
+
+    #expect(!rig.gate.isAway)
+    #expect(rig.coordinator.status.subsystems.capture == "recording")
+    #expect(
+        rig.coordinator.status.note
+            == "a notice said the session came back while it still read as away, "
+            + "so capture stayed stopped"
+    )
+    await rig.finish()
+}
+
+@MainActor
 @Test func powerChangesAreReportedWithoutTouchingCapture() async throws {
     let rig = try LifecycleRig()
     await rig.started()

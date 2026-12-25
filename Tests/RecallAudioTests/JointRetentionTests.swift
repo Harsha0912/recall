@@ -8,8 +8,7 @@ private let protectedPlayer = PlaybackSilence(
     processID: 30,
     bundleID: "com.google.Chrome",
     name: "Browser",
-    situation: "is protected",
-    fallback: "privacy"
+    situation: "is protected"
 )
 
 private let forcedHold = AudioSilence(

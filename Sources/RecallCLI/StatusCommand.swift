@@ -13,7 +13,7 @@ struct StatusCommand: ParsableCommand {
 
     @OptionGroup var data: DataOptions
 
-    @Flag(help: "Show which assistant connected to `recall mcp` and what it asked for today.")
+    @Flag(help: "Show which assistant last started `recall mcp` and what AI apps asked it today.")
     var claude = false
 
     @Flag(help: "Show bytes per database table and row counts. No saved text is shown.")

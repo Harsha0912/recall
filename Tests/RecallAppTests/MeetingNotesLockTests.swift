@@ -632,6 +632,7 @@ struct HeldMeetingNotesTests {
         try FileManager.default.removeItem(at: settings)
         back.refresh()
         while back.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(back.feedback.isEmpty)
         #expect(back.copy(notes: true))
         #expect(board.string(forType: .string) == first.draft.export)
         first.clear()

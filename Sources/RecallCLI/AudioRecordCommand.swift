@@ -91,7 +91,7 @@ struct AudioRecordCommand: ParsableCommand {
         let state = RecordingState(callMode: stream.streams.contains(.system))
         let startedAt = Date()
         print("Recording \(stream.rawValue) for \(seconds) seconds…")
-        let status = try Blocking.run { [seconds] in
+        let status = try RunLoopWait.run { [seconds] in
             try await recorder.start()
             await recorder.apply(state)
             try await Task.sleep(for: .seconds(seconds))
@@ -105,10 +105,15 @@ struct AudioRecordCommand: ParsableCommand {
             from: startedAt.addingTimeInterval(-1),
             to: .distantFuture
         )
-        print(rows.isEmpty ? "No clips saved (silence is not kept)." : "Saved clips:")
+        print(rows.isEmpty ? emptyNote : "Saved clips:")
         for row in rows {
             print(Self.line(for: row))
         }
+    }
+
+    var emptyNote: String {
+        "No clips saved. The status above may say why."
+            + (keepSilence ? "" : " Silence is not kept.")
     }
 
     static func line(for segment: AudioSegment) -> String {

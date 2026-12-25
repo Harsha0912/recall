@@ -79,8 +79,7 @@ final class LedgerLines: @unchecked Sendable {
                     processID: 30,
                     bundleID: "com.google.Chrome",
                     name: "Google Chrome",
-                    situation: "has a window that could not be read",
-                    fallback: "a Google Chrome window that could not be read"
+                    situation: "has a window that could not be read"
                 )
             ]
         ),
@@ -122,8 +121,7 @@ final class LedgerLines: @unchecked Sendable {
                     processID: 30,
                     bundleID: "com.google.Chrome",
                     name: "Google Chrome",
-                    situation: "has a window that could not be read",
-                    fallback: "a Google Chrome window that could not be read"
+                    situation: "has a window that could not be read"
                 )
             ]
         ),
@@ -186,8 +184,7 @@ final class LedgerLines: @unchecked Sendable {
                     processID: 30,
                     bundleID: "com.google.Chrome",
                     name: "Google Chrome",
-                    situation: "has a window that could not be read",
-                    fallback: "a Google Chrome window that could not be read"
+                    situation: "has a window that could not be read"
                 )
             ]
         ),

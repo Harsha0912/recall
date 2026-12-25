@@ -35,9 +35,7 @@ public enum SystemAudioPrivacy {
                     processID: browser.processID,
                     bundleID: browser.bundleID,
                     name: browser.name,
-                    situation: browser.situation,
-                    fallback: AudioPrivacy(excludedBundleIDs: [], doubts: browser.doubts).reason
-                        ?? "privacy"
+                    situation: browser.situation
                 )
             )
         }

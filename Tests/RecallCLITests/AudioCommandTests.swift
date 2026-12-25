@@ -23,6 +23,17 @@ import Testing
     }
 }
 
+@Test func anEmptyRecordingBlamesSilenceOnlyWhenSilenceIsLeftOut() throws {
+    let usual = try AudioRecordCommand.parse(["--seconds", "5"])
+    let everything = try AudioRecordCommand.parse(["--seconds", "5", "--keep-silence"])
+
+    #expect(usual.emptyNote.contains("Silence is not kept."))
+    #expect(!everything.emptyNote.contains("ilence"))
+    for command in [usual, everything] {
+        #expect(command.emptyNote.hasPrefix("No clips saved. The status above"))
+    }
+}
+
 @Test func audioCommandsHaveNoKeychainServiceOption() {
     #expect(throws: (any Error).self) {
         try AudioRecordCommand.parse(["--seconds", "5", "--keychain-service", "throwaway"])

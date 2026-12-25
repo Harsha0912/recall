@@ -7,10 +7,9 @@ Usage:
              whisperkit-large-v3-turbo or whispercpp-large-v3-turbo
   clip       a clip name from prepare_data.py, such as ami_10min
   chunking   fixed15 or fixed30 (cut every 15 or 30 seconds), vad (cut at
-             pauses found by the Silero voice activity detector, at most 30
-             seconds per chunk, and audio the detector calls silence is
-             skipped), or builtin (FluidAudio only: its own streaming mode,
-             see below)
+             pauses found by the Silero voice activity detector, which splits
+             speech after 30 seconds, and skip the silence between chunks),
+             or builtin (FluidAudio only: its own streaming mode, see below)
 
 The whole-file runs in run_asr.sh hand each engine the full 10 minutes at
 once. Recall cannot do that while a meeting is going on. It gets audio a
@@ -101,9 +100,11 @@ def fixed_chunks(total: float, size: float) -> list[tuple[float, float]]:
 def vad_chunks(wav_path: Path) -> list[tuple[float, float]]:
     """Chunks cut at pauses, using whisper.cpp's Silero voice activity detector.
 
-    A pause of half a second or more ends a chunk, and no chunk runs past 30
-    seconds. A piece shorter than a second joins the next one, because the
-    engines do badly on tiny pieces. Silence between chunks is never sent.
+    A pause of half a second or more ends a piece of speech, and the detector
+    splits speech after 30 seconds. A piece shorter than a second joins the
+    next one, because the engines do badly on tiny pieces. The pause between
+    them stays in, so such a chunk holds silence and can run past 30 seconds.
+    Silence between chunks is never sent.
     """
     download(VAD_MODEL_URL, VAD_MODEL)
     output = subprocess.run(

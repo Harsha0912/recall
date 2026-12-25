@@ -1,14 +1,14 @@
 """Collect every engine's results into results/asr.json and results/asr.md.
 
 Usage:
-  uv run python summarize.py <asr dir> [--mode smoke]
+  uv run python summarize.py <asr dir> [--mode partial|smoke]
 
 run_asr.sh calls this at the end with asr dir results/asr. It reads:
 
   whole/<clip>/<engine id>/   the whole-file runs, one folder per clip:
     meta.json              what was run
     timing-1.json ... -3   one file per timed run (measure.py)
-    short-timing-*.json    timed runs on the 60 second clip (full run only)
+    short-timing-*.json    timed runs on the 60 second clip (not in a smoke run)
     hypothesis-*.txt       what the engine wrote in each timed run
     wer.json               WER of the first timed run (score_wer.py)
   chunked/<clip>/<engine id>-<chunking>/result.json
@@ -18,8 +18,8 @@ run_asr.sh calls this at the end with asr dir results/asr. It reads:
 
 Each speed, CPU and memory number for whole-file runs is the median of the
 three timed runs, so one run slowed by something else on the Mac does not
-decide the result. An engine that crashed has no wer.json and shows up as
-"failed".
+decide the result. An engine that crashed or failed its warm-up has no
+wer.json and shows up as "failed".
 """
 
 import argparse
@@ -122,7 +122,7 @@ def different_output_note(rows: list[dict], what: str) -> str:
     """A sentence naming engines whose timed runs did not all write the same thing."""
     changed = [row["id"] for row in rows if row["status"] == "ok" and not row["same_output_every_run"]]
     if not changed:
-        return f"Every engine wrote the same {what} in all three timed runs.\n"
+        return f"Every engine that finished wrote the same {what} in all three timed runs.\n"
     return (f"These engines wrote different {what} across the three timed runs, so their "
             f"score comes from the first run: {', '.join(changed)}.\n")
 
@@ -180,7 +180,9 @@ CHUNKED_NOTE = (
     "Chunked (live-like) transcription. Each engine loads its model once and "
     "gets the clip one chunk at a time: fixed15 and fixed30 cut every 15 or 30 "
     "seconds, vad cuts at pauses found by the Silero voice activity detector "
-    "(at most 30 seconds, silence is not sent), builtin is FluidAudio's own "
+    "(speech is split after 30 seconds, and a pause of half a second or more is "
+    "sent only where a piece shorter than a second joins the next one), builtin "
+    "is FluidAudio's own "
     "streaming mode (11 second chunks with 2 seconds of context on each side). "
     "Latency is the time from the end of a chunk to its text, with the clip "
     "played at normal speed and the model already loaded. builtin reports no "
@@ -192,7 +194,7 @@ CHUNKED_NOTE = (
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("asr_dir", type=Path, help="usually results/asr")
-    parser.add_argument("--mode", default="full", help="full or smoke, recorded in the output")
+    parser.add_argument("--mode", default="full", help="full, partial or smoke, recorded in the output")
     args = parser.parse_args()
 
     clips_dir = Path(__file__).resolve().parent / ".cache" / "clips"

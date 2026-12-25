@@ -83,7 +83,7 @@ Each run writes three files with the same name:
 | `gpu_util_pct` | how busy the GPU was, whole Mac. Recall does no GPU work, so a high value means something else ran |
 | `thermal` | `ok`, or the speed limit macOS set when the Mac got hot |
 | `screenpipe_running` | whether a process named like "screenpipe" was running |
-| `power_source` | `AC Power` or `Battery Power`, from `pmset -g batt` |
+| `power_source` | `AC Power` or `Battery Power`, from `pmset -g batt`. `unknown` when it gave no answer |
 | `battery_pct`, `battery_state` | percent and state (charging, discharging, charged) from `pmset -g batt` |
 | `battery_mah` | charge left in mAh (`AppleRawCurrentCapacity` from `ioreg -rn AppleSmartBattery`) |
 | `battery_voltage_mv`, `battery_amperage_ma` | battery voltage and current. Current is negative while the battery drains |

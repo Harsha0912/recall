@@ -11,8 +11,7 @@ private let guarded = PlaybackSilence(
     processID: 30,
     bundleID: "com.example.guarded",
     name: "Guarded",
-    situation: "has an unreadable window",
-    fallback: "unreadable window"
+    situation: "has an unreadable window"
 )
 private let allowedLevel: Float = 0.125
 private let privateLevel: Float = 0.5

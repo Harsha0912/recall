@@ -216,3 +216,24 @@ private func seconds(_ date: Date) -> TimeInterval { date.timeIntervalSince(orig
     #expect(TimelineClock.skipped(7_300) == "2h")
     #expect(TimelineClock.skipped(200_000) == "2d")
 }
+
+@Test func aTimelineRangeNamesTheLastDayWhenItDiffers() throws {
+    let calendar = Calendar.current
+    func date(_ day: Int, _ hour: Int) throws -> Date {
+        try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))
+        )
+    }
+    func name(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day()) }
+    func clock(_ date: Date) -> String { date.formatted(date: .omitted, time: .standard) }
+    let start = try date(1, 9)
+    let sameDay = try date(1, 15)
+    let later = try date(5, 8)
+    let from = "\(name(start)), \(clock(start))"
+
+    #expect(TimelineClock.range(from: start, to: start) == from)
+    #expect(TimelineClock.range(from: start, to: sameDay) == "\(from) to \(clock(sameDay))")
+    #expect(
+        TimelineClock.range(from: start, to: later) == "\(from) to \(name(later)), \(clock(later))"
+    )
+}

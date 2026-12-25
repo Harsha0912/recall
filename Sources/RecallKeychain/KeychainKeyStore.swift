@@ -17,7 +17,6 @@ public struct KeychainKeyStore: KeyStore, Sendable {
         }
         return name
     }
-    public static let defaultAccount = KeyName.database.rawValue
 
     public let service: String
     public let allowsInteraction: Bool

@@ -1133,13 +1133,20 @@ private struct LocalStage {
         -> UpdateDelivery
     {
         let trial = run.trial
+        let coordinator = run.coordinator
+        let stage = try UpdateStage(
+            in: file.deletingLastPathComponent(),
+            assessment: coordinator.assessment
+        )
         return try UpdateDelivery(
             activation: bridge,
-            coordinator: run.coordinator,
+            coordinator: coordinator,
             from: origin ?? trial.bootstrap,
             installed: trial.pair.old,
-            stagedIn: file.deletingLastPathComponent(),
+            candidate: stage.candidate,
+            review: stage.review,
             segment: segment ?? .init(build: trial.check.installed, start: now),
+            validateStage: stage.validate,
             idle: { true }
         )
     }

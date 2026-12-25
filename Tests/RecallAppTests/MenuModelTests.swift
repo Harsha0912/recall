@@ -460,16 +460,16 @@ func otherwiseSetupIsNotMentioned(_ reason: String) {
     var state = MenuState()
     #expect(
         !infoLines(SettingsSection.aiApps.entries(for: state)).contains {
-            $0.hasPrefix("Claude asked")
+            $0.hasPrefix("AI apps asked")
         }
     )
-    state.claudeLine = "Claude asked 4 times today, about 1.2k tokens"
+    state.claudeLine = "AI apps asked 4 times today, about 1.2k tokens"
     let entries = SettingsSection.aiApps.entries(for: state)
     let connect = entries.firstIndex {
         if case .button(let button) = $0 { return button.action == .connectClaude }
         return false
     }
-    let line = entries.firstIndex(of: .info("Claude asked 4 times today, about 1.2k tokens"))
+    let line = entries.firstIndex(of: .info("AI apps asked 4 times today, about 1.2k tokens"))
     #expect(line == connect.map { $0 + 1 })
 }
 

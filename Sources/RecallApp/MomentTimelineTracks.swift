@@ -23,6 +23,17 @@ enum TimelineClock {
         if whole < 86_400 { return "\(whole / 3_600)h" }
         return "\(whole / 86_400)d"
     }
+
+    static func range(from start: Date, to end: Date) -> String {
+        func day(_ date: Date) -> String {
+            date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        let from = "\(day(start)), \(start.formatted(date: .omitted, time: .standard))"
+        guard start != end else { return from }
+        let to = end.formatted(date: .omitted, time: .standard)
+        return Calendar.current.isDate(start, inSameDayAs: end)
+            ? "\(from) to \(to)" : "\(from) to \(day(end)), \(to)"
+    }
 }
 
 @MainActor

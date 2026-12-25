@@ -56,20 +56,17 @@ public struct PlaybackSilence: Hashable, Sendable {
     public var bundleID: String
     public var name: String
     public var situation: String
-    public var fallback: String
 
     public init(
         processID: Int32,
         bundleID: String,
         name: String,
-        situation: String,
-        fallback: String
+        situation: String
     ) {
         self.processID = processID
         self.bundleID = bundleID
         self.name = name
         self.situation = situation
-        self.fallback = fallback
     }
 
     static func excludedWithNoWindow(_ app: ListedApp) -> PlaybackSilence {
@@ -77,8 +74,7 @@ public struct PlaybackSilence: Hashable, Sendable {
             processID: app.processID,
             bundleID: app.bundleID,
             name: app.bundleID,
-            situation: "is excluded and has no window",
-            fallback: "an excluded app plays with no window"
+            situation: "is excluded and has no window"
         )
     }
 

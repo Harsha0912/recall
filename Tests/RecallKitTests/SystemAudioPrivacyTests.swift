@@ -35,9 +35,6 @@ private func browser(_ bundleID: String, _ name: String, _ doubts: [AudioDoubt])
     #expect(!silence.everything)
     #expect(silence.whilePlaying.map(\.processID) == [30])
     #expect(silence.whilePlaying.first?.situation == "has a window that could not be read")
-    #expect(
-        silence.whilePlaying.first?.fallback == "a Google Chrome window that could not be read"
-    )
 }
 
 @Test func safariAndFirefoxInDoubtStillSilenceEverything() {

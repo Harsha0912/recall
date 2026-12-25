@@ -892,7 +892,7 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
 
 Cursor: add the same `recall` entry to `~/.cursor/mcp.json`, or create that file with the JSON above. Save it and restart Cursor. If Recall is off in Cursor’s list of MCP servers, turn it on. Depending on its settings, Cursor may use Recall without asking you first. We haven’t tried this in Cursor itself yet. If its settings look different, see [Cursor’s own MCP guide](https://cursor.com/docs/context/mcp).
 
-To check that it worked, ask the assistant something, then run `/Applications/Recall.app/Contents/MacOS/recall status --claude`. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under **Settings… > AI Apps on This Mac > Connect to Claude Code…**. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
+To check that it worked, ask the assistant something, then run `/Applications/Recall.app/Contents/MacOS/recall status --claude`. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times your AI apps called each tool through `recall mcp` and how many bytes Recall sent back, for example "AI apps asked 4 times today, about 1.2k tokens". The same line shows under **Settings… > AI Apps on This Mac > Connect to Claude Code…**. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
 
 With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 
@@ -1028,7 +1028,7 @@ Measured on this Mac (M5 Max, 64 GB, heavy tier, 4112 x 2658 display). "A day" i
 | Video, busy screen | 155 MB | 1.2 GB | 14 days | 17 GB |
 | Video, nearly idle screen | 4 MB | 32 MB | 14 days | 0.5 GB |
 | Audio, per stream, while someone speaks | 4.5 MB | 9 MB for 2 hours of speech | 30 days | 0.3 GB for one stream, 0.5 GB for both |
-| Anything, while idle or silent | 0 | 0 | | |
+| Anything, while idle or silent | about 0 | about 0 | | |
 
 Where the numbers come from:
 
@@ -1037,7 +1037,7 @@ Where the numbers come from:
 - Audio: AAC at 24 kbps, about 25 KB per 20 seconds of saved audio. Only speech is saved, so the per-day number is your hours of talking, not your hours at the Mac.
 - The light tier is not measured here. It keeps half the resolution and 7 days of video, so estimate a third of the video numbers until someone measures the 8 GB Air.
 
-Recall writes nothing while there is nothing to record. With the same window on screen, screen text writes nothing to `recall.db` or its WAL (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`), and the visual record keeps no frame and writes no file (`anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile`). With the mic on in a quiet room, no audio file, row or transcript is written (`tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck`, `silenceWritesNothingEvenWithoutTheLevelGate`), and a sound with no speech in it is checked by a small voice detector and dropped before it is written (`soundWithoutSpeechIsNeitherSavedNorTranscribed`). The only file that changes while idle is `app-status.json`, rewritten every 30 seconds so `recall status` knows the app is alive.
+Recall writes almost nothing while there is nothing to record. With the same window on screen, screen text writes nothing to `recall.db` or its WAL (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`). Unless **Steady Video Sampling** is on, the visual record keeps one picture of a screen that doesn't change (`anHourOfAnUnchangedScreenKeepsOneFrame`). After about five minutes it saves that picture once for each display, as a video file and its rows in `recall.db`, and then writes nothing more until the screen changes (`aStillScreenIsSavedOnceItsVideoIsFiveMinutesLong`). With the mic on in a quiet room, no audio file, row or transcript is written (`tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck`, `silenceWritesNothingEvenWithoutTheLevelGate`), and a sound with no speech in it is checked by a small voice detector and dropped before it is written (`soundWithoutSpeechIsNeitherSavedNorTranscribed`). Apart from that one save, two small files keep changing while idle: `app-status.json`, rewritten every 30 seconds so `recall status` knows the app is alive, and `cleanup-dates.json`, rewritten about once an hour so Recall notices when the Mac's date jumps. The cleanup every 6 hours and any backup you turned on can write too.
 
 ## Benchmarks
 
@@ -1113,7 +1113,7 @@ Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, wi
 Screenpipe does more in some places: it runs on Windows and Linux, and it has a plugin system. Recall is built to give Claude a small, useful summary instead of the raw history:
 
 - **Copy context.** In **Settings… > AI Apps on This Mac**, **Copy Context for Claude** copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
-- **Call receipt.** `recall status --claude` and **Settings… > AI Apps on This Mac** show how many times Claude asked today and about how many tokens Recall sent back.
+- **Call receipt.** `recall status --claude` and **Settings… > AI Apps on This Mac** show how many times your AI apps asked through `recall mcp` today and about how many tokens Recall sent back. Calls through Remote MCP and `recall-visual` aren't counted.
 - **Research topics.** The context note lists up to 3 topics you searched for in the last 3 days.
 - **Error lines.** `get_recent_errors` gives Claude the compiler errors, exceptions and error pages you just saw, one line each.
 - **Project-scoped search.** Claude Code can limit `search` and `get_recent_activity` to windows about its own project folder.

@@ -32,7 +32,7 @@ struct SearchPanelView: View {
                     .accessibilityHidden(model.settings != nil)
             }
             if let settings = model.settings {
-                ViewerSettings(model: settings, back: model.returnToSearch)
+                SettingsView(model: settings, back: model.returnToSearch)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

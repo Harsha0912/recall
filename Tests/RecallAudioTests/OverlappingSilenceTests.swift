@@ -18,8 +18,7 @@ private func aJointHoldCannotForgetAnActiveBrowser(path: OverlappingHold) async 
         processID: 30,
         bundleID: "com.google.Chrome",
         name: "Google Chrome",
-        situation: "has a blocked site open",
-        fallback: "a blocked site in Google Chrome"
+        situation: "has a blocked site open"
     )
     let normal = AudioSilence(bundleIDs: [])
     let limited = AudioSilence(bundleIDs: [], whilePlaying: [guardSite])

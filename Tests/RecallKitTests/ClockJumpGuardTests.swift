@@ -1047,8 +1047,7 @@ func recordingsFromALostHistoryAreKeptWhenTheDateIsWrong(copied: Bool) throws {
 
     #expect(!gone.isEmpty)
     #expect(old == OldRecordings(earlier: gone.count))
-    #expect(old.sentence(movesToDrive: false).contains("from an earlier history"))
-    #expect(old.sentence(movesToDrive: true) == "there’s nothing to clean up yet")
+    #expect(old.sentence().contains("from an earlier history"))
 }
 
 @Test func aHistoryOfOnlyPinsWaitsToo() throws {
@@ -1208,14 +1207,9 @@ func recordingsFromALostHistoryAreKeptWhenTheDateIsWrong(copied: Bool) throws {
     let locale = Locale(identifier: "en_US")
     let old = OldRecordings(videos: 412, sounds: 1_204, texts: 90_210, pins: 1)
     #expect(
-        old.sentence(movesToDrive: false, locale: locale)
+        old.sentence(locale: locale)
             == "Recall can delete what’s past your limits: 412 videos, 1,204 sound recordings, "
             + "90,210 texts and 1 pin"
     )
-    #expect(
-        old.sentence(movesToDrive: true, locale: locale)
-            == "Recall can move what’s past your limits to Google Drive: 412 videos and "
-            + "1,204 sound recordings, and delete 90,210 texts and 1 pin"
-    )
-    #expect(OldRecordings().sentence(movesToDrive: true) == "there’s nothing to clean up yet")
+    #expect(OldRecordings().sentence() == "there’s nothing to clean up yet")
 }

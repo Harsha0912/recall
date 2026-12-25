@@ -26,36 +26,26 @@ public struct OldRecordings: Equatable, Sendable {
         self.earlier = earlier
     }
 
-    public func sentence(movesToDrive: Bool, locale: Locale = .current) -> String {
+    public func sentence(locale: Locale = .current) -> String {
         func counted(_ count: Int, _ one: String, _ many: String) -> String? {
             count == 0
                 ? nil : "\(count.formatted(.number.locale(locale))) \(count == 1 ? one : many)"
         }
-        let mediaParts: [String?] = [
+        let counts: [String?] = [
             counted(videos, "video", "videos"),
             counted(sounds, "sound recording", "sound recordings"),
-        ]
-        let otherParts: [String?] = [
             counted(texts, "text", "texts"), counted(pins, "pin", "pins"),
             olderText ? "the oldest text and its pins" : nil,
             counted(databaseCopies, "old database copy", "old database copies"),
             counted(
-                movesToDrive ? 0 : earlier,
+                earlier,
                 "recording from an earlier history",
                 "recordings from an earlier history"
             ),
         ]
-        let media: [String] = mediaParts.compactMap { $0 }
-        let others: [String] = otherParts.compactMap { $0 }
-        let moved: [String] = movesToDrive ? media : []
-        let deleted: [String] = movesToDrive ? others : media + others
-        if moved.isEmpty, deleted.isEmpty { return "there’s nothing to clean up yet" }
-        if moved.isEmpty {
-            return "Recall can delete what’s past your limits: \(Self.joined(deleted))"
-        }
-        let rest = deleted.isEmpty ? "" : ", and delete \(Self.joined(deleted))"
-        return "Recall can move what’s past your limits to Google Drive: "
-            + "\(Self.joined(moved))\(rest)"
+        let deleted: [String] = counts.compactMap { $0 }
+        if deleted.isEmpty { return "there’s nothing to clean up yet" }
+        return "Recall can delete what’s past your limits: \(Self.joined(deleted))"
     }
 
     private static func joined(_ parts: [String]) -> String {

@@ -86,8 +86,7 @@ private struct EndingCall {
                     processID: app.processID,
                     bundleID: app.bundleID,
                     name: "Stand-in",
-                    situation: "has a private window",
-                    fallback: "a private window in Stand-in"
+                    situation: "has a private window"
                 )
             ]
         )

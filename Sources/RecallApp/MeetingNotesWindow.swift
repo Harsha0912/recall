@@ -645,6 +645,8 @@ final class MeetingNotesModel: ObservableObject {
                             quotes: true,
                             invite: held.leavesOutInvite(calendarAllowed: reader.authorized)
                         )
+                    } else if feedback == Self.reloadNote {
+                        feedback = ""
                     }
                 } else if edited, filled, !known.isEmpty {
                     let quoted = draft.sections.values.joined().compactMap(\.source?.recordID)

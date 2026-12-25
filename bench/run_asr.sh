@@ -36,6 +36,10 @@ if [[ "$mode" == "smoke" ]]; then
 else
   clips=(ami_10min librispeech_10min)
   results_dir="$bench_dir/results"
+  if [[ -n "$only_engines" ]]; then
+    mode="partial"
+    results_dir="$bench_dir/results/partial"
+  fi
 fi
 clips_dir="$bench_dir/.cache/clips"
 asr_dir="$results_dir/asr"
@@ -77,6 +81,13 @@ for line in "${ENGINES[@]}"; do
   IFS="|" read -r id runner model tier runs_on in_smoke <<< "$line"
   should_run "$id" "$in_smoke" || continue
 
+  for clip in "${clips[@]}"; do
+    out="$asr_dir/whole/$clip/$id"
+    mkdir -p "$out"
+    printf '{"id": "%s", "runner": "%s", "model": "%s", "tier": "%s", "runs_on": "%s"}\n' \
+      "$id" "$runner" "$model" "$tier" "$runs_on" > "$out/meta.json"
+  done
+
   echo "== $id: warm-up (downloads and compiles the model, not timed)"
   if ! "engines/$runner" "$model" "$clips_dir/ami_10s_warmup.wav" "$asr_dir/warmup-$id.txt"; then
     echo "!! $id failed during warm-up, skipping" >&2
@@ -85,10 +96,6 @@ for line in "${ENGINES[@]}"; do
 
   for clip in "${clips[@]}"; do
     out="$asr_dir/whole/$clip/$id"
-    mkdir -p "$out"
-    printf '{"id": "%s", "runner": "%s", "model": "%s", "tier": "%s", "runs_on": "%s"}\n' \
-      "$id" "$runner" "$model" "$tier" "$runs_on" > "$out/meta.json"
-
     failed="no"
     for run in 1 2 3; do
       echo "== $id: timed run $run of 3 on $clip"
@@ -103,7 +110,7 @@ for line in "${ENGINES[@]}"; do
       continue
     fi
 
-    if [[ "$mode" == "full" ]]; then
+    if [[ "$mode" != "smoke" ]]; then
       for run in 1 2 3; do
         echo "== $id: short run $run of 3 on ami_60s, for the load-free estimate"
         uv run python measure.py --out "$out/short-timing-$run.json" -- \
@@ -122,7 +129,7 @@ for line in "${ENGINES[@]}"; do
   done
 done
 
-if [[ "$mode" == "full" ]]; then
+if [[ "$mode" != "smoke" ]]; then
   for line in "${CHUNKED[@]}"; do
     IFS="|" read -r id chunkings <<< "$line"
     should_run "$id" "yes" || continue

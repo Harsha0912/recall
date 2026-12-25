@@ -61,6 +61,7 @@ public struct FullBackup: Sendable {
     let connect: Connect
     var busyTries = 120
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    var clock: @Sendable () -> Date = { Date() }
 
     public init(
         database: RecallDatabase,
@@ -119,7 +120,8 @@ public struct FullBackup: Sendable {
     }
 
     @discardableResult
-    public func run(now: Date = Date()) async throws -> BackupReceipt {
+    public func run(now fixed: Date? = nil) async throws -> BackupReceipt {
+        let now = fixed ?? clock()
         let state = try activeState()
         do {
             let store = store(state, try await signIn(as: state))
@@ -161,9 +163,10 @@ public struct FullBackup: Sendable {
             await noteRoom(in: store, for: state)
             return receipt
         } catch {
+            let failedAt = fixed ?? clock()
             let isOnlyLate = error as? HistoryBackupError == .deletedMeanwhile
             try? change(state) { state in
-                state.failedAt = isOnlyLate ? nil : now
+                state.failedAt = isOnlyLate ? nil : failedAt
                 if !Self.isInterruption(error) { state.failures = (state.failures ?? 0) + 1 }
                 state.problem = Self.plainText(error)
                 state.problemIsRetried = Self.isRetried(error)

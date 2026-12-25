@@ -599,6 +599,22 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try mac.backup().isDue(now: day.addingTimeInterval(61 * 60)))
     }
 
+    @Test func aLongBackupThatFailsWaitsFromWhenItFailed() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        mac.drive.onRequest { _, what in what.hasPrefix("PUT") ? .offline : nil }
+        let failed = day.addingTimeInterval(70 * 60)
+        let looks = Counter()
+        var timed = try mac.backup()
+        timed.clock = { looks.next() == 1 ? day : failed }
+        let backup = timed
+        await #expect(throws: URLError.self) { _ = try await backup.run() }
+
+        #expect(try mac.state()?.failedAt == failed)
+        #expect(try !mac.backup().isDue(now: failed.addingTimeInterval(59 * 60)))
+        #expect(try mac.backup().isDue(now: failed.addingTimeInterval(61 * 60)))
+    }
+
     @Test func aBackupThatKeepsFailingWaitsLongerEachTime() async throws {
         let mac = try BackedUpMac()
         try await mac.backup().turnOn(code: mac.code, now: day)

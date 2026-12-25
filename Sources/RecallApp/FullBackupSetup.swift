@@ -61,6 +61,8 @@ final class FullBackupSetup {
 
     func copy() { isCopied = copyCode(code.text) }
 
+    func clipboardCleared() { isCopied = false }
+
     func showCode() {
         guard step == .code else { return }
         typed = ""

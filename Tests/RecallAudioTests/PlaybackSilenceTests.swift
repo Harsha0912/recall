@@ -14,8 +14,7 @@ private let chrome = PlaybackSilence(
     processID: 30,
     bundleID: "com.google.Chrome",
     name: "Google Chrome",
-    situation: "has a window that could not be read",
-    fallback: "a Google Chrome window that could not be read"
+    situation: "has a window that could not be read"
 )
 
 private func helper(on: Bool, watched: Bool = true) -> AudioProcess {

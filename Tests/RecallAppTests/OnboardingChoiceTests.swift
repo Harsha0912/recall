@@ -31,7 +31,11 @@ private struct FirstLaunch {
     }
 
     func skip() throws {
-        try OnboardingChoice.skip(skipped: [], firstPauseSaved: pauseSaved, in: folder)
+        try OnboardingChoice.skip(
+            leaving: OnboardingRecord(skipped: []),
+            firstPauseSaved: pauseSaved,
+            in: folder
+        )
     }
 
     var mayStart: Bool { (try? OnboardingRecord.checkCaptureStart(in: folder)) != nil }
@@ -111,7 +115,11 @@ func skipLeavesRecordingAsItIsOnceSetupWasDone(paused: Bool) throws {
     try control.write(RecordingState(paused: paused))
     try OnboardingRecord(skipped: []).save(in: folder)
 
-    try OnboardingChoice.skip(skipped: [.microphone], firstPauseSaved: true, in: folder)
+    try OnboardingChoice.skip(
+        leaving: OnboardingRecord(skipped: [.microphone]),
+        firstPauseSaved: true,
+        in: folder
+    )
 
     #expect(try control.read() == RecordingState(paused: paused))
     #expect(OnboardingRecord.load(from: folder)?.skipped == [.microphone])
@@ -123,7 +131,11 @@ func skipLeavesRecordingAsItIsOnceSetupWasDone(paused: Bool) throws {
     let control = RecordingControl(dataDirectory: folder)
     try control.write(RecordingState())
 
-    try OnboardingChoice.skip(skipped: [], firstPauseSaved: true, in: folder)
+    try OnboardingChoice.skip(
+        leaving: OnboardingRecord(skipped: []),
+        firstPauseSaved: true,
+        in: folder
+    )
 
     #expect(try control.read() == RecordingState())
 }
@@ -132,7 +144,11 @@ func skipLeavesRecordingAsItIsOnceSetupWasDone(paused: Bool) throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
 
-    try OnboardingChoice.skip(skipped: [], firstPauseSaved: true, in: folder)
+    try OnboardingChoice.skip(
+        leaving: OnboardingRecord(skipped: []),
+        firstPauseSaved: true,
+        in: folder
+    )
 
     #expect(try RecordingControl(dataDirectory: folder).read() == RecordingState(paused: true))
 }

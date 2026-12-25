@@ -34,7 +34,11 @@ import Testing
     try #require(control.holdsUnsavedPause)
     try #require(try !pausedOnDisk())
 
-    try OnboardingChoice.skip(skipped: [], firstPauseSaved: true, in: folder)
+    try OnboardingChoice.skip(
+        leaving: OnboardingRecord(skipped: []),
+        firstPauseSaved: true,
+        in: folder
+    )
 
     #expect(try pausedOnDisk())
     #expect(!control.holdsUnsavedPause)

@@ -56,7 +56,7 @@ func bothSettingsKeepAudioAcrossUnreadWindowsAndStillExcludeApps(browser: String
 @Test func aKnownBlockedAddressStillGuardsTheSameBrowserWithBothSettingsOn() throws {
     let silence = SystemAudioPrivacy.silence(from: try survey(bothSettings, blocked: true))
     #expect(silence.whilePlaying.map(\.processID) == [30])
-    #expect(silence.whilePlaying.first?.fallback == "a blocked site in Browser")
+    #expect(silence.whilePlaying.first?.situation == "has a blocked site open")
 }
 
 @Test func missingAccessibilityStillSilencesAudioWithBothSettingsOn() throws {

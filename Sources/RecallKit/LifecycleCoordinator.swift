@@ -437,8 +437,8 @@ public final class LifecycleCoordinator {
         }
         vetoedNotices.insert(reason)
         status.note =
-            "a notice said the session came back while it still reads as away, "
-            + "so capture stays stopped"
+            "a notice said the session came back while it still read as away, "
+            + "so capture stayed stopped"
     }
 
     private func enterLocked(_ reason: AwayReason) {

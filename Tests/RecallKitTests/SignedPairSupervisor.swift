@@ -98,13 +98,16 @@
                 ofItemAtPath: file.path
             )
             func publish() throws -> UpdateDelivery {
-                try UpdateDelivery(
+                let stage = try UpdateStage(in: folder, assessment: coordinator.assessment)
+                return try UpdateDelivery(
                     activation: bridge,
                     coordinator: coordinator,
                     from: origin,
                     installed: installed,
-                    stagedIn: folder,
+                    candidate: stage.candidate,
+                    review: stage.review,
                     segment: segment,
+                    validateStage: stage.validate,
                     idle: { trigger == .daily }
                 )
             }

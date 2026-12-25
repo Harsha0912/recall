@@ -32,6 +32,10 @@ if [[ "$mode" == "smoke" ]]; then
 else
   clip="ami_10min"
   results_dir="$bench_dir/results"
+  if [[ -n "$only_engines" ]]; then
+    mode="partial"
+    results_dir="$bench_dir/results/partial"
+  fi
 fi
 clips_dir="$bench_dir/.cache/clips"
 engines_dir="$results_dir/diarization"
@@ -81,7 +85,7 @@ for line in "${DIARIZERS[@]}"; do
     continue
   fi
 
-  if [[ "$mode" == "full" ]]; then
+  if [[ "$mode" != "smoke" ]]; then
     for run in 1 2 3; do
       echo "== $id: short run $run of 3 on ami_60s, for the load-free estimate"
       uv run python measure.py --out "$out/short-timing-$run.json" -- \

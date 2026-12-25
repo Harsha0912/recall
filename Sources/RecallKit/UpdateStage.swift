@@ -74,28 +74,3 @@ struct UpdateStage {
         return bytes
     }
 }
-
-extension UpdateDelivery {
-    init(
-        activation: UpdateActivation,
-        coordinator: UpdateCoordinator,
-        from origin: UpdateJournal.Origin,
-        installed: URL,
-        stagedIn directory: URL,
-        segment: UpdateTransaction.Segment,
-        idle: @escaping () throws -> Bool
-    ) throws {
-        let stage = try UpdateStage(in: directory, assessment: coordinator.assessment)
-        try self.init(
-            activation: activation,
-            coordinator: coordinator,
-            from: origin,
-            installed: installed,
-            candidate: stage.candidate,
-            review: stage.review,
-            segment: segment,
-            validateStage: stage.validate,
-            idle: idle
-        )
-    }
-}

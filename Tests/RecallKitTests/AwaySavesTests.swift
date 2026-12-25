@@ -120,7 +120,7 @@ private func makeAudioRecorder(
         options: AudioRecorderOptions(streams: [.mic]),
         workFolder: context.dataDirectory.appendingPathComponent("work"),
         watchesSleep: false,
-        isAway: gate.audioCheck
+        isAway: { gate.stopsAudio }
     )
 }
 
@@ -338,7 +338,8 @@ func aTapHeardBeforeReturnCannotRideTheNextBatch(buffered: Bool, event: SystemEv
     let rig = try LifecycleRig()
     let context = try makeContext()
     defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
-    let input = PendingTapInput(buffered: buffered, isAway: rig.gate.audioCheck)
+    let gate = rig.gate
+    let input = PendingTapInput(buffered: buffered, isAway: { gate.stopsAudio })
     let handler = PendingTapHandler()
     let recorder = AudioRecorder(
         context: context,
@@ -347,7 +348,7 @@ func aTapHeardBeforeReturnCannotRideTheNextBatch(buffered: Bool, event: SystemEv
         options: AudioRecorderOptions(streams: [.mic]),
         workFolder: context.dataDirectory.appendingPathComponent("work"),
         watchesSleep: false,
-        isAway: rig.gate.audioCheck
+        isAway: { gate.stopsAudio }
     )
     rig.coordinator.sources = LiveSources(sources: [
         AwayAwareSource(wrapping: recorder, gate: rig.gate)

@@ -65,10 +65,6 @@ import Testing
     #expect(try store.readKey(named: .media) != nil)
 }
 
-@Test func theDatabaseKeyKeepsItsKeychainAccount() {
-    #expect(KeychainKeyStore.defaultAccount == "database-key")
-}
-
 @Test func keychainServiceFollowsTheEnvironmentOverride() {
     #expect(KeychainKeyStore.service(from: [:]) == "io.github.harsha0912.recall")
     #expect(
