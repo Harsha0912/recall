@@ -27,12 +27,13 @@ Only answers that say nothing about the call itself may pass this way: a list th
 - the call's own signs missing, or the call app no longer using a microphone
 - a clear answer that the call is over, also a slow one
 
-A new call still needs a clear answer before any sound is recorded. If no check finishes for 2.4 seconds, the sound ends and the open clip is thrown away, as before.
+A new call still needs a clear answer before any sound is recorded. If no check finishes for 2.4 seconds, the sound ends and the open clip is thrown away.
 
 The log says `call sound kept through an unclear moment;` and the last reading that was unclear, in fixed words.
 
 ## Limits
 
+- Some stops during an unclear moment lose all of the call's sound that isn't saved yet: what was waiting, and up to about 30 seconds from before the last confirmation. These are a pause, a lock, sleep, the screen turning off, the screensaver, another user, stopping the notes, changing that app's setting, turning on Call Mode, a privacy rule, a lost permission, a failed privacy check or recording, quitting Recall, and 2.4 seconds without a finished check. It can also happen when the call app quits. Before this change, the part from before the last confirmation was usually saved at the first unclear answer, unless that answer was slow. A pause could still remove it.
 - Notes that use only the microphone don't wait. They still end at an unclear answer, as before.
 - While another program holds a microphone, Recall can notice a second call program, or a call app that no longer uses one, up to 5 seconds later.
 - If the call app lets go of the microphone for a moment, for example when changing to AirPods, the sound still ends.
