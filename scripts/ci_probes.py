@@ -120,7 +120,7 @@ def run(command, limit, **options):
 
 
 def testing_program(top):
-    listed = run(["/bin/ps", "-axo", "pid=,ppid=,comm="], 5)[1]
+    listed = run(["/bin/ps", "-ww", "-axo", "pid=,ppid=,comm="], 5)[1]
     children = {}
     for line in listed.splitlines():
         parts = line.split(None, 2)
@@ -238,12 +238,15 @@ def show():
         print(f"::group::Every {EVERY} seconds during {step}, UTC")
         print("\n".join(lines))
         print("::endgroup::")
-        for line in read(f"{step}.policy").splitlines():
+        looked = read(f"{step}.policy").splitlines()
+        if not looked and step != "build":
+            looked = ["no test program was looked at"]
+        for line in looked:
             print(f"PROBE policy {step}: {line}")
 
 
 def waits():
-    settings = run(["/usr/sbin/sysctl", "kern.timer_coalescing_enabled"], 5)[1].split()
+    settings = run(["/usr/sbin/sysctl", "kern.timer.coalescing_enabled"], 5)[1].split()
     print(f"PROBE waits: {' '.join(settings)}")
     for tier in range(6):
         names = [f"kern.timer_coalesce_tier{tier}_{end}" for end in ("scale", "ns_max")]
@@ -351,7 +354,7 @@ def direct():
 def two():
     os.makedirs(FOLDER, exist_ok=True)
     tiny = ["swift", "test", "--skip-build", "--filter", TINY]
-    together("two swift test", [tiny, tiny], 34)
+    together("two swift test", [tiny, tiny], 50)
     command = direct()
     if command is None:
         return
