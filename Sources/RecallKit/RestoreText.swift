@@ -9,7 +9,8 @@ package enum RestoreText {
         let when = madeAt.formatted(date: .abbreviated, time: .shortened)
         var text =
             "Your history is back, up to \(when). Up to 5 minutes of video before that can be "
-            + "missing. Only deletes that reached Google Drive were applied. "
+            + "missing, and what an old Mac recorded after that isn’t in it. "
+            + "Only deletes that reached Google Drive were applied. "
             + "Something you deleted while Recall couldn’t reach it can be back. If the "
             + "backup had settings, they replaced the ones here, so check Never Recorded and Hidden "
             + "from AI in Settings before you record. What you excluded on this Mac earlier, or on the old Mac after that "
@@ -71,12 +72,34 @@ package enum RestoreText {
         DriveCopiesLeft.note(in: dataDirectory) == nil ? nil : olderArchiveText
     }
 
-    package static let backUpToo =
-        "Back Up Everything is off on this Mac. Back Up This Mac turns it on with the same code. If "
-        + "you turn it on later in Settings → Storage, you get a new code to save."
+    package static func backUpToo(isFromDrive: Bool) -> String {
+        "Back Up Everything is off on this Mac. Back Up This Mac turns it on with the same code and "
+            + "sends an encrypted copy of this Mac’s history to Google Drive. "
+            + (isFromDrive
+                ? "Older recordings then take up room there twice until you remove the older "
+                    + "backup. " : "")
+            + "If you turn it on later in Settings → Storage, you get a new code to save."
+    }
+
+    package static func backingUp(isFromDrive: Bool) -> String {
+        let started =
+            "Your history is back, and this Mac’s first backup has started. It uses the same "
+            + "recovery code."
+        guard isFromDrive else {
+            return started + " If this history came from another backup, keep that backup, and the "
+                + "old Mac if you have one, until Settings → Storage says this Mac has its own "
+                + "complete backup."
+        }
+        return started + " Keep the older backup until Settings → Storage says this Mac has its "
+            + "own complete backup. If you have an old Mac, keep it too. "
+            + FullBackupStatus.quitOldMac
+    }
 
     package static let oldMacsBackup =
         "The backup it came from stays on Google Drive, and older recordings play from there. Keep "
-        + "it, and the old Mac if you have one, until Settings → Storage says this Mac has its own "
-        + "complete backup. Something you delete here can still be in the older one."
+        + "it until Settings → Storage says this Mac has its own complete backup. Something you "
+        + "delete here can still be in the older one.\n\n"
+        + "If you have an old Mac, keep it until then too. \(FullBackupStatus.quitOldMac) Recall "
+        + "doesn’t record while it’s quit. If it runs there, it can delete recordings that this Mac "
+        + "still needs."
 }

@@ -383,6 +383,7 @@ extension AppDelegate {
         signsInAgain = false
         let model = FullBackupSetup(
             hasOlderBackup: FullBackup.hasEarlierCode(for: context.database, in: dataDirectory),
+            isRestored: (try? context.database.restoredBackup()) != nil,
             signIn: { [weak self] in try await self?.connect(drive.client, session) },
             turnOn: { [weak self] code in
                 try await self?.turnOnFullBackup(code, context.database, session)
@@ -584,9 +585,9 @@ extension AppDelegate {
         alert.informativeText =
             "Recall removes the backup this history came from: its text, database, video and audio "
             + "on Google Drive. This Mac’s own backup stays, and Recall first copies any recording "
-            + "that’s missing from it. If another Mac made the older backup, turn the backup off "
-            + "there first, or it sends everything again. Another Mac restored from the same backup "
-            + "can lose recordings it hasn’t copied yet. You can’t undo this."
+            + "that’s missing from it. If another Mac made the older backup, keep Recall quit there. "
+            + "If it runs with its backup on, it sends everything again. Another Mac restored from "
+            + "the same backup can lose recordings it hasn’t copied yet. You can’t undo this."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Remove Backup").markDestructive()
         guard show(alert) == .alertSecondButtonReturn else { return }

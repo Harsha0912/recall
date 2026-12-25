@@ -185,7 +185,7 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
         #expect(model.hasRestored)
         calls.failure = nil
         await model.backUp()
-        #expect(model.step == .backingUp)
+        #expect(model.step == .backingUp && model.isFromDrive)
         #expect(calls.codes == [code])
     }
 
@@ -202,6 +202,7 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
             model.typed = RecoveryCode().text
             await model.useCode()
             #expect(model.step == (isOn ? .stillOn(restored) : .done(restored)))
+            #expect(!model.isFromDrive)
             #expect(model.hasRestored)
             #expect(!model.turnedOffBackup)
         }

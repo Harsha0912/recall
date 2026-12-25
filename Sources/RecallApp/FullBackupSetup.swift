@@ -17,6 +17,7 @@ final class FullBackupSetup {
 
     let code: RecoveryCode
     let hasOlderBackup: Bool
+    let isRestored: Bool
     private let signIn: () async throws -> Void
     private let turnOn: (RecoveryCode) async throws -> Void
     private let copyCode: (String) -> Bool
@@ -25,6 +26,7 @@ final class FullBackupSetup {
     init(
         code: RecoveryCode = RecoveryCode(),
         hasOlderBackup: Bool = false,
+        isRestored: Bool = false,
         signIn: @escaping () async throws -> Void,
         turnOn: @escaping (RecoveryCode) async throws -> Void,
         copyCode: @escaping (String) -> Bool,
@@ -32,6 +34,7 @@ final class FullBackupSetup {
     ) {
         self.code = code
         self.hasOlderBackup = hasOlderBackup
+        self.isRestored = isRestored
         self.signIn = signIn
         self.turnOn = turnOn
         self.copyCode = copyCode
@@ -124,7 +127,7 @@ struct FullBackupSetupView: View {
             Text("Connect Google Drive").font(.title2).bold()
             experimental
             text(FullBackupStatus.whatWouldGo)
-            text(FullBackupStatus.updateOtherMacs)
+            text(FullBackupStatus.updateOtherMacs(isRestored: model.isRestored))
             problem
             ConnectButtons(isConnecting: model.step == .connecting, onClose: onClose) {
                 await model.connect()
@@ -142,7 +145,7 @@ struct FullBackupSetupView: View {
                     + "paper."
             )
             if model.hasOlderBackup { text(FullBackupStatus.earlierCode) }
-            text(FullBackupStatus.updateOtherMacs)
+            text(FullBackupStatus.updateOtherMacs(isRestored: model.isRestored))
             text(
                 "Don’t save it in Notes or a document on this Mac: Recall may record it there. Don’t "
                     + "share your screen while it’s showing: others can see it."
