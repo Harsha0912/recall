@@ -45,25 +45,43 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
 
+      - name: Measure the saved build folder
+        if: steps.tested.outputs.run == ''
+        continue-on-error: true
+        timeout-minutes: 1
+        run: /usr/bin/python3 -IB scripts/ci_probes.py folders
+
       - name: Build
         if: steps.tested.outputs.run == ''
         timeout-minutes: 20
-        run: scripts/ci.sh build
+        run: |
+          /usr/bin/python3 -IB scripts/ci_probes.py watch build < /dev/null > /dev/null 2>&1 &
+          scripts/ci.sh build
 
       - name: Main tests
         if: steps.tested.outputs.run == ''
         timeout-minutes: 8
-        run: scripts/ci.sh main
+        run: |
+          /usr/bin/python3 -IB scripts/ci_probes.py watch main < /dev/null > /dev/null 2>&1 &
+          scripts/ci.sh main
 
       - name: App tests
         if: steps.tested.outputs.run == ''
         timeout-minutes: 12
-        run: scripts/ci.sh app
+        run: |
+          /usr/bin/python3 -IB scripts/ci_probes.py watch app < /dev/null > /dev/null 2>&1 &
+          scripts/ci.sh app
 
       - name: Test MCP over stdio
         if: steps.tested.outputs.run == ''
         timeout-minutes: 2
         run: scripts/ci.sh mcp
+
+      - name: Print the measurements
+        if: ${{ !cancelled() && steps.tested.outputs.run == '' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: /usr/bin/python3 -IB scripts/ci_probes.py show waits
 
   quick-and-serial:
     runs-on: macos-26
@@ -111,17 +129,27 @@ jobs:
       - name: Build
         if: steps.tested.outputs.run == ''
         timeout-minutes: 20
-        run: scripts/ci.sh build
+        run: |
+          /usr/bin/python3 -IB scripts/ci_probes.py watch build < /dev/null > /dev/null 2>&1 &
+          scripts/ci.sh build
 
       - name: One-at-a-time tests
         if: steps.tested.outputs.run == ''
         timeout-minutes: 15
-        run: scripts/ci.sh serial
+        run: |
+          /usr/bin/python3 -IB scripts/ci_probes.py watch serial < /dev/null > /dev/null 2>&1 &
+          scripts/ci.sh serial
 
       - name: Legacy frame tests
         if: steps.tested.outputs.run == ''
         timeout-minutes: 3
         run: scripts/ci.sh legacy
+
+      - name: Print the measurements
+        if: ${{ !cancelled() && steps.tested.outputs.run == '' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: /usr/bin/python3 -IB scripts/ci_probes.py show two
 
   package:
     if: github.event_name == 'push'
