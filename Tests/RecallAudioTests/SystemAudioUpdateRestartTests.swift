@@ -138,6 +138,8 @@ private struct RestartRig: Sendable {
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
+            deadline: SurveyDeadline(timeout: .seconds(3_600)),
+            sourceDeadline: SurveyDeadline(timeout: .seconds(3_600)),
             filterDeadline: SurveyDeadline(timeout: .seconds(10)) { _ in
                 if let updateTimer {
                     await updateTimer.wait()
