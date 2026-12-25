@@ -132,10 +132,9 @@ def vad_chunks(wav_path: Path) -> list[tuple[float, float]]:
 
 def run_swift_tool(engine_name: str, model: Path, wav: Path, chunks_tsv: Path, out_json: Path) -> dict:
     """Transcribe every chunk with the Swift tool, one process, model loaded once."""
-    if not SWIFT_TOOL.exists():
-        subprocess.run(["swift", "build", "--package-path", str(BENCH_DIR / "chunked"),
-                        "--scratch-path", str(CACHE_DIR / "chunked-build"), "-c", "release"],
-                       check=True)
+    subprocess.run(["swift", "build", "--package-path", str(BENCH_DIR / "chunked"),
+                    "--scratch-path", str(CACHE_DIR / "chunked-build"), "-c", "release"],
+                   check=True)
     subprocess.run([str(SWIFT_TOOL), engine_name, str(model), str(wav), str(chunks_tsv),
                     str(out_json)], check=True)
     return json.loads(out_json.read_text())

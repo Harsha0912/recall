@@ -24,7 +24,7 @@ The diarization half (who spoke when) measures **DER** (diarization error rate, 
   brew install uv ffmpeg whisper-cpp whisperkit-cli
   ```
 
-  The chunked test also builds a small Swift tool in `chunked/` the first time, which fetches FluidAudio and WhisperKit from GitHub.
+  The chunked test also builds a small Swift tool in `chunked/`. The first time, that fetches FluidAudio and WhisperKit from GitHub. Later runs only build it again when it has changed.
 
 Nothing needs an account or an API key. Every model downloads from a public Hugging Face repo or a GitHub release.
 
