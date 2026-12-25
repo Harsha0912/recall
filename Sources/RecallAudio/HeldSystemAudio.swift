@@ -63,7 +63,7 @@ struct HeldSystemAudio: Sendable {
         surveyedAt: ContinuousClock.Instant,
         suspectFrom: ContinuousClock.Instant? = nil,
         dropping silenced: [DropStretch] = [],
-        whileUnclear: Bool = false
+        unclearSince confirmed: ContinuousClock.Instant? = nil
     ) -> (released: [AudioSamples], dropped: [AudioDrop: TimeInterval]) {
         let cleared = min(surveyedAt, suspectFrom ?? surveyedAt)
         let count = pieces.prefix { $0.heardUntil <= cleared }.count
@@ -85,8 +85,13 @@ struct HeldSystemAudio: Sendable {
         pieces.removeFirst(suspect.count)
         heldSamples = pieces.reduce(0) { $0 + $1.samples.count }
         released = unconfirmed + released
-        unconfirmed = whileUnclear ? released : []
-        return (whileUnclear ? [] : released, dropped)
+        unconfirmed = []
+        if let confirmed {
+            let known = released.prefix { $0.heardUntil <= confirmed }.count
+            unconfirmed = Array(released.dropFirst(known))
+            released.removeSubrange(known...)
+        }
+        return (released, dropped)
     }
 
     mutating func drop(heardBefore instant: ContinuousClock.Instant) -> TimeInterval {
@@ -111,6 +116,15 @@ struct HeldSystemAudio: Sendable {
         for piece in gone { miss(piece.samples[...]) }
         heldSamples = pieces.reduce(0) { $0 + $1.samples.count }
         return dropped
+    }
+
+    mutating func dropUncleared() -> TimeInterval {
+        for piece in pieces { miss(piece.samples[...]) }
+        defer {
+            pieces = []
+            heldSamples = 0
+        }
+        return pieces.reduce(0) { $0 + $1.seconds }
     }
 
     mutating func dropAll() -> TimeInterval {

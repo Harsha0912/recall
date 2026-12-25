@@ -767,6 +767,156 @@ struct UnclearCallTests {
         #expect(call.handler.chunks.isEmpty)
     }
 
+    @Test func aConfirmedSentenceIsSavedWhileEveryPrivacyCheckMeetsAnUnclearMoment() async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        for second in 1...10 { call.confirm(at: second) }
+        call.source.push(
+            TestAudio.syllables(seconds: 3.7) + TestAudio.silence(seconds: 4.2),
+            startingAt: call.at(10)
+        )
+        for second in 11...19 {
+            if second.isMultiple(of: 2) {
+                call.confirm(at: second)
+            } else {
+                #expect(call.isUnclear(at: second))
+                await call.input.refreshFilter()
+            }
+        }
+        #expect(call.input.heldSeconds == 0)
+        #expect(await eventually(within: 60) { (try? call.saved().isEmpty) == false })
+        let clip = try #require(try call.saved().first)
+        #expect(clip.startedAt <= call.at(10))
+        #expect(clip.endedAt >= call.at(13.7))
+        #expect(clip.endedAt <= call.at(18))
+        await call.close()
+    }
+
+    @Test func anUnclearCheckHandsOverSoundOnlyUpToTheLastConfirmation() async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        for second in 1...10 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 1.9), startingAt: call.at(10))
+        #expect(call.isUnclear(at: 11))
+        await call.input.refreshFilter()
+        call.confirm(at: 12)
+        call.source.push(Array(repeating: 0.5, count: 4800), startingAt: call.at(12.2))
+        #expect(call.isUnclear(at: 13))
+        let released = call.input.ledger.snapshot.released
+        await call.input.refreshFilter()
+        #expect(abs(call.input.heldSeconds - 0.3) < 0.001)
+        #expect(call.input.ledger.snapshot.released - released > 1.8)
+        #expect(call.isUnclear(at: 14))
+        await call.input.refreshFilter()
+        #expect(abs(call.input.heldSeconds - 0.3) < 0.001)
+        call.hangUp()
+        _ = await call.report()
+        let clip = try #require(try call.saved().first)
+        #expect(clip.startedAt <= call.at(10))
+        #expect(clip.endedAt > call.at(11.5))
+        #expect(clip.endedAt <= call.at(12))
+        #expect(await eventually(within: 60) { !call.handler.chunks.isEmpty })
+        #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
+        await call.close()
+    }
+
+    @Test(arguments: [false, true])
+    func anUnreadableWindowInAnUnclearMomentCostsOnlyWhatNoCheckHadCleared(
+        whileLooking: Bool
+    ) async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        for second in 1...10 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 3.7), startingAt: call.at(8))
+        #expect(call.isUnclear(at: 12))
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds > 1.5)
+        call.confirm(at: 13)
+        call.source.push(Array(repeating: 0.5, count: 8000), startingAt: call.at(13.2))
+        #expect(call.isUnclear(at: 14))
+        var silence = AudioSilence(bundleIDs: [], everything: true)
+        silence.everySoundUnreadOnly = true
+        silence.unreadOnly = ["com.example.browser"]
+        call.survey.answerNext([silence])
+        var checking: Task<Void, Never>?
+        if whileLooking {
+            call.survey.hang()
+            checking = Task { await call.input.refreshFilter() }
+            try #require(await eventually(within: 60) { call.survey.isWaiting })
+            call.survey.finishOneAndHoldTheNext()
+            try #require(await eventually(within: 60) { call.survey.isWaiting })
+        }
+        call.hangUp()
+        if whileLooking {
+            #expect(await eventually(within: 60) { !call.source.isRunning })
+        }
+        call.survey.stopHanging()
+        await checking?.value
+        #expect(await call.report() == false)
+        let clip = try #require(try call.saved().first)
+        #expect(clip.startedAt <= call.at(8))
+        #expect(clip.endedAt > call.at(11.5))
+        #expect(clip.endedAt <= call.at(13))
+        #expect(await eventually(within: 60) { !call.handler.chunks.isEmpty })
+        #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
+        await call.close()
+    }
+
+    private func checkThatMeetsTheHangUp(_ call: EndingCall) async -> Bool {
+        await call.recorder.apply(RecordingState())
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        call.survey.onEachAnswer { [input = call.input] _ in
+            let ending = input.finishMeeting() != nil
+            ended.withLock { $0 = $0 || ending }
+        }
+        await call.input.refreshFilter()
+        return ended.withLock { $0 }
+    }
+
+    @Test func aCheckThatNoticesTheHangUpFirstKeepsWhatWasCleared() async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        for second in 1...10 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 3.7), startingAt: call.at(8))
+        #expect(call.isUnclear(at: 12))
+        await call.input.refreshFilter()
+        call.confirm(at: 13)
+        call.source.push(Array(repeating: 0.5, count: 8000), startingAt: call.at(13.2))
+        #expect(call.isUnclear(at: 14))
+        #expect(await checkThatMeetsTheHangUp(call))
+        await call.recorder.apply(RecordingState())
+        #expect(!call.source.isRunning)
+        let clip = try #require(try call.saved().first)
+        #expect(clip.startedAt <= call.at(8))
+        #expect(clip.endedAt > call.at(11.5))
+        #expect(clip.endedAt <= call.at(13))
+        #expect(await eventually(within: 60) { !call.handler.chunks.isEmpty })
+        #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
+        await call.close()
+    }
+
+    @Test func aPrivateWindowSeenJustAsTheCallEndsStillCostsTheUnclearedSound() async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        for second in 1...8 {
+            call.confirm(at: second)
+            if second == 6 {
+                call.source.push(TestAudio.syllables(seconds: 1.9), startingAt: call.at(6))
+            }
+        }
+        await call.input.refreshFilter()
+        call.source.push(TestAudio.syllables(seconds: 1.7), startingAt: call.at(8.2))
+        for second in 9...10 { call.confirm(at: second) }
+        call.survey.answerNext([call.privateBrowser])
+        #expect(await checkThatMeetsTheHangUp(call))
+        await call.recorder.apply(RecordingState())
+        #expect(!call.source.isRunning)
+        let clip = try #require(try call.saved().first)
+        #expect(clip.startedAt <= call.at(6))
+        #expect(clip.endedAt <= call.at(8.2))
+        await call.close()
+    }
+
     @Test func anUnclearMomentLastsLessThanFiveSeconds() async throws {
         let call = try EndingCall()
         call.input.meeting.useManual(false)
@@ -776,7 +926,7 @@ struct UnclearCallTests {
         #expect(!call.isUnclear(at: 5))
         call.confirm(at: 6)
         #expect(call.input.meeting.approvedApp == call.app)
-        #expect(!call.input.meeting.isUnclear)
+        #expect(call.input.meeting.unclearSince == nil)
         for second in 7...10 { #expect(call.isUnclear(at: second)) }
         #expect(!call.isUnclear(at: 11))
         call.clock.set(call.at(12.6))
@@ -801,7 +951,7 @@ struct UnclearCallTests {
                 pid: call.next.processID
             )
         )
-        #expect(!call.input.meeting.isUnclear)
+        #expect(call.input.meeting.unclearSince == nil)
         call.input.meeting.setSuspended(true, discarding: true)
         #expect(!call.isUnclear(at: 1))
         call.input.meeting.setSuspended(false, discarding: true)

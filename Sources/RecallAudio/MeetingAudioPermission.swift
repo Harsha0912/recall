@@ -57,7 +57,9 @@ final class MeetingAudioPermission: @unchecked Sendable {
         }
     }
 
-    var isUnclear: Bool { lock.withLock { !manual && app != nil && unclear } }
+    var unclearSince: ContinuousClock.Instant? {
+        lock.withLock { !manual && app != nil && unclear ? confirmedAt : nil }
+    }
 
     @discardableResult
     func end(generation: Int? = nil) -> Bool {
