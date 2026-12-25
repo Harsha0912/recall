@@ -1045,22 +1045,22 @@ Both ways can leave these:
 
 ## How much disk
 
-Measured on this Mac (M5 Max, 64 GB, heavy tier, 4112 x 2658 display). "A day" is 8 active hours. `recall status` shows your own numbers: the size of each store, the total against the budget, how fast each grew over the last 3 days, and about how many days are left.
+Video measured on this Mac (M5 Max, 64 GB, heavy tier, 4112 x 2658 display). Text, vectors and audio come from made-up data, see below. "A day" is 8 active hours. `recall status` shows your own numbers: the size of each store, the total against the budget, how fast each grew over the last 3 days, and about how many days are left.
 
 | Store | Per active hour | Per day | Kept for | Steady state with default settings |
 | --- | --- | --- | --- | --- |
-| Screen text and its keyword index | 3.1 MB | 25 MB | 90 days | about 2.3 GB |
-| Meaning search vectors | 2.2 MB | 18 MB | 90 days | about 1.6 GB |
+| Screen text and its keyword index | 0.6 MB | 5 MB | 90 days | about 0.4 GB |
+| Meaning search vectors | 0.4 MB | 4 MB | 90 days | about 0.3 GB |
 | Video, busy screen | 155 MB | 1.2 GB | 14 days | 17 GB |
 | Video, nearly idle screen | 4 MB | 32 MB | 14 days | 0.5 GB |
-| Audio, per stream, while someone speaks | 4.5 MB | 9 MB for 2 hours of speech | 30 days | 0.3 GB for one stream, 0.5 GB for both |
+| Audio, per stream, while someone speaks | 12 MB | 24 MB for 2 hours of speech | 30 days | 0.7 GB for one stream, 1.4 GB for both |
 | Anything, while idle or silent | 0 | 0 | | |
 
 Where the numbers come from:
 
-- Text and vectors: `StorageBenchTests.simulatedHourOfScreenText` (run it with `RECALL_STORAGE_BENCH=/path/out.json swift test --filter simulatedHourOfScreenText`), a made-up hour of a document being edited, a page being scrolled and a chat window, captured every 2 seconds, with 384-dimension vectors like bge-small. Before shared text blocks the same hour took 12.0 MB (7.6 MB text and index, 4.4 MB vectors). Real screens vary: a page you read once costs more than a window you keep editing.
+- Text and vectors: `StorageBenchTests.simulatedHourOfScreenText` (run it with `RECALL_STORAGE_BENCH=/path/out.json swift test --filter simulatedHourOfScreenText`), a made-up hour of a document being edited, a page being scrolled and a chat window, captured every 2 seconds, with 384-dimension vectors like bge-small. On December 24, 2026 it took 1.0 MB and 14 saved screens, measured on a MacBook Air. Before scrolling screens were joined on December 12, the same hour took 5.1 MB. Since then a scrolling window usually updates its saved screen, if at least half of the lines match within a minute, up to 20,000 characters. The table shows only this made-up hour, times 8. No full real day was measured. About 7 recorded hours on one test-heavy day in December 2026 came to about 1.2 MB an hour, see "Compared with Screenpipe". Other made-up days, worked out in a small copy of Recall's storage, came to 6 to 20 MB of text and vectors a day, or 0.5 to 1.8 GB in 90 days. A window whose title changes all the time can add several MB an hour.
 - Video: `recall visual spike`, 10 minutes each (see "Visual record" below). That was at full resolution. Both tiers now record at half, so expect less video than the table shows.
-- Audio: AAC at 24 kbps, about 25 KB per 20 seconds of saved audio. Only speech is saved, so the per-day number is your hours of talking, not your hours at the Mac.
+- Audio: AAC at 24 kbps, about 100 KB for 30 seconds of speech. That was measured once, on December 24, 2026, with one macOS voice and the same encoder settings, outside Recall. No real call was measured. Only speech is saved, so the per-day number is your hours of talking, not your hours at the Mac.
 - The light tier is not measured here. It keeps half the resolution and 7 days of video, so estimate a third of the video numbers until someone measures the 8 GB Air.
 
 Recall writes nothing while there is nothing to record. With the same window on screen, screen text writes nothing to `recall.db` or its WAL (`anHourOfTheSameWindowWritesNothingAfterTheFirstCapture`), and the visual record keeps no frame and writes no file (`anHourOfAnUnchangedScreenKeepsOneFrameAndWritesNoFile`). With the mic on in a quiet room, no audio file, row or transcript is written (`tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck`, `silenceWritesNothingEvenWithoutTheLevelGate`), and a sound with no speech in it is checked by a small voice detector and dropped before it is written (`soundWithoutSpeechIsNeitherSavedNorTranscribed`). The only file that changes while idle is `app-status.json`, rewritten every 30 seconds so `recall status` knows the app is alive.
