@@ -5,7 +5,7 @@ on:
     branches: [test/night-try]
 
 concurrency:
-  group: night-${{ github.ref }}
+  group: more-turns-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -18,11 +18,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - mac: 1
-            seed: 113
+          - mac: 3
+            seed: 313
             order: old new new old
-          - mac: 2
-            seed: 213
+          - mac: 4
+            seed: 413
+            order: new old old new
+          - mac: 5
+            seed: 513
+            order: old new new old
+          - mac: 6
+            seed: 613
             order: new old old new
     name: turns-${{ matrix.mac }}
     runs-on: macos-26
