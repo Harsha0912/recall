@@ -1,13 +1,9 @@
 {
-  "label": "one window after the other 20 times",
+  "label": "look at two slow window tests",
   "commit": "e18717b6fb7a5b047391150359bd934f99b54631",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "repeat-one-test.sh",
-  "arguments": [
-    "[./]aCoveredPageIsNotInThePictureOfThePageOverIt[(/]",
-    "20",
-    "sample"
-  ]
+  "script": "window-samples.sh",
+  "arguments": []
 }
