@@ -13,20 +13,19 @@ permissions:
   actions: read
 
 jobs:
-  turns:
+  pairs:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - mac: 1
-            seed: 113
-            order: old new new old
-          - mac: 2
-            seed: 213
-            order: new old old new
-    name: turns-${{ matrix.mac }}
+          - { mac: 1, seed: 311 }
+          - { mac: 2, seed: 312 }
+          - { mac: 3, seed: 313 }
+          - { mac: 4, seed: 314 }
+          - { mac: 5, seed: 315 }
+    name: pairs-${{ matrix.mac }}
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,25 +42,25 @@ jobs:
           path: zips/new
           run-id: 51844705177
           github-token: ${{ github.token }}
-      - name: Take turns
-        timeout-minutes: 110
+      - name: Quit after a call, both versions in turn
+        timeout-minutes: 75
         env:
           CRASH_SEED: ${{ matrix.seed }}
         run: |
           set -o pipefail
-          echo "TOOLS $GITHUB_SHA" | tee "$RUNNER_TEMP/turns.txt"
-          caffeinate -d -i Tests/CrashRun/turns.sh "$PWD/zips" "$RUNNER_TEMP/kept" 60 "${{ matrix.order }}" 2>&1 | tee -a "$RUNNER_TEMP/turns.txt"
+          echo "TOOLS $GITHUB_SHA" | tee "$RUNNER_TEMP/pairs.txt"
+          caffeinate -d -i Tests/CrashRun/pairs.sh "$PWD/zips" "$RUNNER_TEMP/kept" 36 2>&1 | tee -a "$RUNNER_TEMP/pairs.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: turns-${{ matrix.mac }}
+          name: pairs-${{ matrix.mac }}
           path: |
-            ${{ runner.temp }}/turns.txt
+            ${{ runner.temp }}/pairs.txt
             ${{ runner.temp }}/kept
           retention-days: 7
 
   answer:
-    needs: turns
+    needs: pairs
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -71,6 +70,6 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          pattern: turns-*
+          pattern: pairs-*
           path: all
-      - run: python3 -I Tests/CrashRun/turns.py all
+      - run: python3 -I Tests/CrashRun/pairs.py all

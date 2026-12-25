@@ -6,6 +6,8 @@ CLI, APP = str(app / "Contents/MacOS/recall"), str(app / "Contents/MacOS/RecallA
 REPORTS = [pathlib.Path.home() / "Library/Logs/DiagnosticReports", pathlib.Path("/Library/Logs/DiagnosticReports")]
 LIMIT = 2.0
 PLANT = int(os.environ.get("CRASH_PLANT") or 0)
+PAIRS = int(os.environ.get("CRASH_PAIRS") or 0)
+CALL_SECONDS = (3, 13) if PAIRS else (3, 25)
 DRIVER = "AppleVideoToolboxParavirtualizationDriver::"
 seed = int(os.environ.get("CRASH_SEED") or int(time.time()))
 pick = random.Random(seed)
@@ -810,7 +812,7 @@ def act(recall, name):
             recall.cli("call-mode", "on")
             run("/usr/bin/open", str(work / "Meeting.app"))
             call["opened"] = time.time()
-            time.sleep(8 + pick.uniform(3, 25))
+            time.sleep(8 + pick.uniform(*CALL_SECONDS))
             call["audio"] = audio_line(recall)
             call["player"] = player.read_text().strip() if player.exists() else "no note"
             run("/usr/bin/pkill", "-x", "Meeting")
@@ -934,10 +936,7 @@ def stage():
     return base
 
 
-def session(name, settings, fill, steady, length):
-    say(f"SESSION {name} seed {seed} minutes {length:.0f}")
-    recall = Recall(name, settings)
-    recall.start(wait=10, welcome=True)
+def welcome(recall):
     for title in ("Start recording", "Done"):
         for _ in range(25):
             answer = run(WORK, "press", str(recall.process.pid), title)[1]
@@ -947,6 +946,85 @@ def session(name, settings, fill, steady, length):
         say(" ", answer)
         time.sleep(3)
     recall.opened()
+
+
+def use(version):
+    global APP, CLI
+    folder = pathlib.Path(os.environ["CRASH_OLD"]) if version == "old" else app
+    CLI, APP = str(folder / "Contents/MacOS/recall"), str(folder / "Contents/MacOS/RecallApp")
+
+
+def call_then_quit(recall, number, version, how):
+    began, missed, shown = None, sum(counts[f"{way} did not reach the app"] for way in ("quit", "menu")), "not started"
+    done = len(quits)
+    calls.clear()
+    try:
+        recall.start(wait=5)
+        if recall.alive():
+            resumed(recall)
+            for name in (pick.choice(["search", "search", "settings", "pause"]), "call mode"):
+                history.append(f"{version} {name}@{time.time() - started_at:.0f}")
+                act(recall, name)
+            calls[-1]["judged"] = calls[-1]["seen"] = True
+            shown = f"{recall.state().get('state')}, {calls[-1]['audio'][:60]}, call open {calls[-1]['closed'] - calls[-1]['opened']:.0f} s"
+            time.sleep(pick.choice([0, 0, 1, 3]))
+        if not recall.alive():
+            recall.ended(False)
+            return
+        history.append(f"{version} quit by {how}@{time.time() - started_at:.0f}")
+        began = time.time()
+        recall.quit(how)
+    finally:
+        if began is None or len(quits) == done:
+            say(f"ROUND {number} {version} {how} NOT COUNTED ended before the quit, {shown}")
+        else:
+            took, log = quits[-1], recall.quit_log()
+            asked = next((at for at, words in log if words == "quit asked"), None)
+            split = f"before {asked - began:.1f} after {began + took - asked:.1f}" if asked else "before ? after ?"
+            reached = sum(counts[f"{way} did not reach the app"] for way in ("quit", "menu")) == missed
+            say(f"ROUND {number} {version} {how} TOOK {took:.1f} {split} {'reached' if reached else 'NOT REACHED'} code {recall.process.returncode}, {shown}")
+
+
+def slow_quits(length):
+    global pick
+    recalls, others = {}, random.Random(seed)
+    for version in ("old", "new") if seed % 2 else ("new", "old"):
+        use(version)
+        recalls[version] = recall = Recall(version, None)
+        recall.start(wait=10, welcome=True)
+        welcome(recall)
+        if not health(recall, f"first {version}"):
+            say("THIS MAC IS REALLY LOCKED, stopping")
+            return
+        recall.quit()
+    crowd, driver, end = None, None, time.time() + length * 60
+    for number in range(PAIRS):
+        if time.time() > end:
+            say(f"OUT OF TIME after {number} of {PAIRS} pairs")
+            break
+        for version in ("old", "new") if number % 2 == 0 else ("new", "old"):
+            if driver is None or driver.poll() is not None:
+                if run("/usr/bin/pgrep", "-x", "Safari")[0] == 1:
+                    spawn("/usr/bin/open", "-a", "Safari", stage_base + "/page0.html")
+                driver = spawn(WORK, "drive", others.choice(["write", "web", "switch"]), "60", stage_base, str(work / "print-now"), str(work / "Meeting.app"))
+            if crowd is None or crowd.poll() is not None:
+                crowd = spawn(HELPER, "crowd", "40")
+            pick = random.Random(seed * 1000 + number)
+            use(version)
+            call_then_quit(recalls[version], number + 1, version, "menu" if number // 2 % 2 else "quit")
+            read_reports()
+            read_hangs()
+    for version, recall in recalls.items():
+        use(version)
+        say("HISTORY", version, "rows", checked(recall, None))
+    say(f"PAIRS FINISHED in {time.time() - end + length * 60:.0f} s")
+
+
+def session(name, settings, fill, steady, length):
+    say(f"SESSION {name} seed {seed} minutes {length:.0f}")
+    recall = Recall(name, settings)
+    recall.start(wait=10, welcome=True)
+    welcome(recall)
     if fill or steady:
         recall.quit()
         if fill:
@@ -1176,7 +1254,8 @@ PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "big": (BIG, 76
 seen |= reports()
 settings, fill, steady = PLANS[plan]
 try:
-    first_windows()
+    if not PAIRS:
+        first_windows()
 except Exception as error:
     say("FIRST WINDOW FAILED", repr(error)[:300])
 stage_base = stage()
@@ -1184,7 +1263,10 @@ questions.before = sorted(run(WORK, "asks")[1].splitlines())
 say("QUESTIONS BEFORE", questions.before)
 say("PLAN", plan, "COMMIT", commit, run(WORK, "access")[1])
 try:
-    session(plan, settings, fill, steady, minutes)
+    if PAIRS:
+        slow_quits(minutes)
+    else:
+        session(plan, settings, fill, steady, minutes)
 except StillThere as stuck:
     recall = stuck.args[0]
     recall.check_all()
