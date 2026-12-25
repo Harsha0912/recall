@@ -39,6 +39,34 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
     #expect(visible.map { $0.capturedAt.timeIntervalSince(detailTime) } == [0, 10])
 }
 
+private func openingOffset(_ frames: [FrameRecord]) -> TimeInterval? {
+    let visible = MomentDetailTimeline.frames(frames, near: detailTime)
+    return MomentDetailTimeline.opening(in: visible, at: detailTime).map {
+        visible[$0].capturedAt.timeIntervalSince(detailTime)
+    }
+}
+
+@Test func aMomentOpensWithItsOwnPictureAfterAQuickPageChange() {
+    #expect(openingOffset([detailFrame(-1), detailFrame(2), detailFrame(4)]) == 2)
+    #expect(openingOffset([detailFrame(-1), detailFrame(5)]) == 5)
+}
+
+@Test func aMomentOpensOnTheNearestPicturesDisplayWhenAnotherIsFirstAfterIt() {
+    let frames = [
+        detailFrame(-0.5), detailFrame(1, display: 2), detailFrame(2), detailFrame(3, display: 2),
+    ]
+    #expect(openingOffset(frames) == 2)
+    #expect(MomentDetailTimeline.opening(in: frames, at: detailTime) == 2)
+}
+
+@Test func aMomentOpensWithTheNearestPictureWhenNoneComesSoonAfterIt() {
+    #expect(openingOffset([detailFrame(-1), detailFrame(20)]) == -1)
+    #expect(openingOffset([detailFrame(-1), detailFrame(5.5)]) == -1)
+    #expect(openingOffset([detailFrame(-8), detailFrame(7)]) == 7)
+    #expect(openingOffset([detailFrame(-1)]) == -1)
+    #expect(openingOffset([detailFrame(-40), detailFrame(40)]) == nil)
+}
+
 @Test func matchingAudioIsLimitedToItsTranscriptAndAvailableDuration() {
     let segment = AudioSegment(
         id: 7,

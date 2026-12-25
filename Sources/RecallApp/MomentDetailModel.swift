@@ -141,6 +141,7 @@ final class MomentDetailModel {
             case .screen(let moment):
                 momentID = moment.id
                 var frames = loaded.frames
+                var opening = loaded.opening
                 if frames.isEmpty, context.visualRecord.enabled {
                     let age = now.timeIntervalSince(moment.timestamp)
                     let segment = FrameRecorder.segmentDuration(
@@ -157,16 +158,19 @@ final class MomentDetailModel {
                             for: moment,
                             database: context.database
                         )
+                        opening =
+                            await MomentDetailSnapshot.opening(
+                                in: frames,
+                                for: moment,
+                                database: context.database
+                            ) ?? 0
                         guard !Task.isCancelled, token == loadID, canAccess() else { return }
                     }
                     waitingForFrames = false
                     snapshot?.frames = frames
+                    snapshot?.opening = opening
                 }
-                frameIndex =
-                    frames.indices.min {
-                        abs(frames[$0].capturedAt.timeIntervalSince(item.time))
-                            < abs(frames[$1].capturedAt.timeIntervalSince(item.time))
-                    } ?? 0
+                frameIndex = opening
                 await loadFrame(context: context)
             case .audio(let record):
                 await loadAudio(record: record, context: context, token: token)

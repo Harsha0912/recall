@@ -10,6 +10,7 @@ struct MomentDetailSnapshot: Sendable {
     var moments: [Moment]
     var transcripts: [TranscriptRecord]
     var frames: [FrameRecord] = []
+    var opening = 0
 
     func nearbyTranscripts(for item: SearchItem) -> [TranscriptRecord] {
         guard case .audio(let selected) = item.source else { return transcripts }
@@ -53,7 +54,10 @@ struct MomentDetailSnapshot: Sendable {
         }
         var snapshot = Self(moments: moments, transcripts: transcripts)
         if case .screen(let moment) = item.source {
-            snapshot.frames = try await frames(for: moment, database: context.database)
+            let saved = try await frames(for: moment, database: context.database)
+            snapshot.frames = saved
+            snapshot.opening =
+                await opening(in: saved, for: moment, database: context.database) ?? 0
         }
         let present = try await snapshot.present(with: item, database: context.database)
         guard present.has(item.source) else { throw CocoaError(.fileNoSuchFile) }
@@ -100,16 +104,20 @@ struct MomentDetailSnapshot: Sendable {
         }
         return MomentDetailTimeline.frames(frames, near: moment.timestamp)
     }
+
+    @concurrent
+    static func opening(in frames: [FrameRecord], for moment: Moment, database: RecallDatabase)
+        async -> Int?
+    {
+        MomentDetailTimeline.opening(in: frames, at: moment.timestamp)
+    }
 }
 
 enum MomentDetailTimeline {
     static func frames(_ frames: [FrameRecord], near time: Date) -> [FrameRecord] {
         let ordered = frames.sorted { $0.capturedAt < $1.capturedAt }
-        guard
-            let anchor = ordered.indices.min(by: {
-                abs(ordered[$0].capturedAt.timeIntervalSince(time))
-                    < abs(ordered[$1].capturedAt.timeIntervalSince(time))
-            }), abs(ordered[anchor].capturedAt.timeIntervalSince(time)) <= 30
+        guard let anchor = nearest(in: ordered, to: time),
+            abs(ordered[anchor].capturedAt.timeIntervalSince(time)) <= 30
         else { return [] }
         let display = ordered[anchor].displayID
         let sameDisplay = ordered.filter { $0.displayID == display }
@@ -123,6 +131,17 @@ enum MomentDetailTimeline {
             sameDisplay[last + 1].capturedAt.timeIntervalSince(sameDisplay[last].capturedAt) <= 30
         { last += 1 }
         return Array(sameDisplay[first...last])
+    }
+
+    static func opening(in frames: [FrameRecord], at time: Date) -> Int? {
+        nearest(in: frames, to: time)
+    }
+
+    private static func nearest(in frames: [FrameRecord], to time: Date) -> Int? {
+        frames.indices.min {
+            abs(frames[$0].capturedAt.timeIntervalSince(time))
+                < abs(frames[$1].capturedAt.timeIntervalSince(time))
+        }
     }
 
     static func audioRange(record: TranscriptRecord, segment: AudioSegment, duration: TimeInterval)

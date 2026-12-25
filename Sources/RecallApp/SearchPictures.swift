@@ -245,12 +245,18 @@ actor SearchPictureReader {
                 for: moment,
                 database: context.database
             )
-            return frames.min {
-                abs($0.capturedAt.timeIntervalSince(moment.timestamp))
-                    < abs($1.capturedAt.timeIntervalSince(moment.timestamp))
-            }.map {
-                TimelineFrame(record: $0, momentID: moment.id, momentStart: moment.timestamp)
-            }
+            guard
+                let opening = await MomentDetailSnapshot.opening(
+                    in: frames,
+                    for: moment,
+                    database: context.database
+                )
+            else { return nil }
+            return TimelineFrame(
+                record: frames[opening],
+                momentID: moment.id,
+                momentStart: moment.timestamp
+            )
         case .audio(let record):
             guard record.endedAt > record.startedAt,
                 TimelineEvidence.isSaved(item.source, database: context.database)

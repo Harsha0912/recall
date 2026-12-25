@@ -146,6 +146,51 @@ struct SearchPicturesTests {
         #expect(await reader.picture(for: try fixture.moment(400)) == nil)
     }
 
+    @Test(
+        arguments: [
+            (nil, nil, false, 22),
+            (nil, 40, false, 22),
+            (nil, 26, false, 19.75),
+            (nil, 26, true, 22),
+            (24, 26, false, 22),
+        ] as [(TimeInterval?, TimeInterval?, Bool, TimeInterval)]
+    )
+    func afterAQuickPageChangeARowAndItsMomentShowTheirOwnPage(
+        updated: TimeInterval?,
+        next: TimeInterval?,
+        nextIsRecall: Bool,
+        shown: TimeInterval
+    ) async throws {
+        let fixture = try TimelineFixture()
+        defer { fixture.clean() }
+        _ = try fixture.moment(10, updated: 18, app: "Before")
+        let page = try fixture.moment(20, updated: updated, app: "After")
+        if let next {
+            let bundleID = nextIsRecall ? OwnApp.bundleID : nil
+            _ = try fixture.moment(next, app: "Next", bundleID: bundleID)
+        }
+        try await fixture.movie(19, first: 0xFFFF_0000, second: 0xFFFF_0000)
+        let own = try await fixture.movie(22, first: 0xFF00_00FF, second: 0xFF00_00FF)
+        let reader = SearchPictureReader(context: fixture.context)
+
+        let picture = try #require(await reader.picture(for: page))
+        let color = try TimelineFixture.color(of: NSImage(cgImage: picture.image, size: .zero))
+        #expect((color.blueComponent > 0.8) == (shown == 22))
+        #expect((color.redComponent > 0.8) == (shown != 22))
+        #expect(picture.frame.capturedAt == fixture.start.addingTimeInterval(shown))
+
+        let model = MomentDetailModel()
+        defer { model.stop() }
+        await model.load(item: page, context: fixture.context)
+        #expect(model.frame == picture.frame)
+        #expect(model.snapshot?.frames.count == 4)
+        #expect(model.frameIndex == model.snapshot?.opening)
+
+        try fixture.context.database.video.deleteSegment(id: try #require(own.id))
+        let left = try #require(await reader.picture(for: page))
+        #expect(left.frame.capturedAt == fixture.start.addingTimeInterval(19.75))
+    }
+
     @Test func aMomentThatIsStillGrowingKeepsItsPicture() async throws {
         let fixture = try TimelineFixture()
         defer { fixture.clean() }

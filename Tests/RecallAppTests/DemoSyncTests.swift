@@ -162,11 +162,10 @@ private func screenIssues(at time: Date, frames: [FrameRecord], scenes: [Step], 
 {
     let visible = MomentDetailTimeline.frames(frames, near: time)
     #expect(visible.map(\.capturedAt) == visible.map(\.capturedAt).sorted())
-    guard
-        let frame = visible.min(by: {
-            abs($0.capturedAt.timeIntervalSince(time)) < abs($1.capturedAt.timeIntervalSince(time))
-        })
-    else { return ["missing frame"] }
+    guard let index = MomentDetailTimeline.opening(in: visible, at: time) else {
+        return ["missing frame"]
+    }
+    let frame = visible[index]
     let scene = scenes[Int(try #require(frame.id))]
     let elapsed = frame.capturedAt.timeIntervalSince(origin)
     let offset = Int((elapsed * 1000).rounded()) - expected.ms
