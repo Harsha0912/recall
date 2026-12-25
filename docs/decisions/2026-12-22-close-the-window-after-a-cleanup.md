@@ -1,6 +1,6 @@
 # Close Recall's window after a cleanup that removed something
 
-The cleanup by age and by storage limit runs when Recall starts and then every 6 hours. Recall's window closes after a cleanup that removed something, as it does after Delete Recent, so it shows only what is still saved.
+The cleanup by age and by storage limit runs when Recall starts and then every 6 hours. When less than 5 GB is free, recordings past their date can also go in between, at most once an hour. Recall's window closes after a cleanup that removed something, as it does after Delete Recent, so it shows only what is still saved.
 
 ## What we chose
 

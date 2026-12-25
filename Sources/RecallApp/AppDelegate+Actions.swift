@@ -458,7 +458,13 @@ extension AppDelegate {
     func runRetentionIfDue(now: Date = Date()) {
         guard let context, googleDriveWork.canStartRetentionOrBackUp else { return }
         let steady = CleanupDates.Steady.now
-        guard let turn = retention.start(now: now) else { return }
+        let folder = context.dataDirectory
+        guard
+            let turn = retention.start(
+                now: now,
+                freeSpace: { RetentionJob.freeSpace(in: folder) }
+            )
+        else { return }
         isRetentionRunning = true
         let removals = CleanupRemovals()
         let job = retentionJob(context, onRemoval: removals.note)
@@ -472,7 +478,7 @@ extension AppDelegate {
                 if jump != controller.state.dateJump {
                     controller.update { $0.dateJump = jump }
                 }
-                guard retention.mayClean(turn, after: jump, now: now) else {
+                guard let cleanup = retention.job(job, for: turn, after: jump, now: now) else {
                     guard let jump, statusWriter.retention != jump.line else { return }
                     logger.log("retention: \(jump.line, privacy: .public)")
                     statusWriter.retention = jump.line
@@ -482,7 +488,7 @@ extension AppDelegate {
                 let report = try await removals.closing(
                     { searchPanel.closeAfterCleanup() },
                     after: {
-                        try await runRetention(job, now: now)
+                        try await runRetention(cleanup, now: now)
                     }
                 )
                 await localServer?.clearFrameCache()
@@ -490,7 +496,7 @@ extension AppDelegate {
                 for failure in report.fileErrors {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
-                statusWriter.retention = report.summary
+                statusWriter.retention = retention.statusLine(for: report, after: turn)
                 findEarlierRecordings(afterRemovingSome: report.earlierExpired > 0)
                 retention.finished(report, startedAt: now)
                 let note = retention.cleanups.limitNote
@@ -499,7 +505,7 @@ extension AppDelegate {
                 }
             } catch {
                 logger.error("retention failed: \(String(describing: error), privacy: .public)")
-                statusWriter.retention = "failed: \(error)"
+                statusWriter.retention = retention.statusLine(for: error, after: turn)
             }
             statusWriter.write(controller.state)
         }

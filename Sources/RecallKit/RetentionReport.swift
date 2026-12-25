@@ -21,6 +21,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var pins = 0
     public var isHeld = false
     public var madeRoom = false
+    var isEarly = false
     var driveCopiesStay = false
 
     public init(
@@ -73,13 +74,15 @@ public struct RetentionReport: Equatable, Sendable {
             localOnly == 0
             ? ""
             : ", and \(BudgetReport.localOnlyText(localOnly)) older than \(policy.videoDays) days"
-        let ages = "\(verb) \(audio) and \(video)\(frameText)\(local)."
+        let early = isEarly ? "Early cleanup, with less than 5 GB free: " : ""
+        let ages = "\(early)\(verb) \(audio) and \(video)\(frameText)\(local)."
         let pinned = pins == 0 ? "" : " and \(pins) \(pins == 1 ? "pin" : "pins")"
-        let kept =
+        let text =
             policy.textDays.map {
                 " \(verb) \(textRecords) text records\(pinned) older than \($0) days."
             }
             ?? ((budget?.textRecords ?? 0) == 0 ? " Text is kept." : "")
+        let kept = isEarly ? "" : text
         let backupDays = DatabaseUpgrade.backupDays
         let removed =
             backups.isEmpty
@@ -94,8 +97,13 @@ public struct RetentionReport: Equatable, Sendable {
             kept: earlierRecordings,
             verb: verb
         )
+        let stuck = fileErrors.count
+        let failed =
+            !isEarly || stuck == 0
+            ? "" : " Could not delete \(stuck) \(stuck == 1 ? "item" : "items")."
+        let room = (madeRoom ? Self.roomNote(policy) : "") + failed
         return ages + kept + removed + unread + earlierNote
-            + (madeRoom ? Self.roomNote(policy) : "")
+            + room
             + (budget.map { " " + $0.summary } ?? "")
             + (driveCopiesStay ? " " + DriveCopiesLeft.cleanupNote : "")
             + (isHeld ? " Then stopped, because the old Google Drive archive is on." : "")
@@ -105,7 +113,7 @@ public struct RetentionReport: Equatable, Sendable {
         " The disk was full, so some expired recordings went first, to make room. What went "
             + "before the disk filled up isn't counted."
             + (policy.budgetBytes == nil
-                ? "" : " The storage limit waits until the next cleanup.")
+                ? "" : " The storage limit waits until the next normal cleanup.")
     }
 
     private static func earlierNote(expired: Int, kept: Int, verb: String) -> String {
