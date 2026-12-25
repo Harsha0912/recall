@@ -1,9 +1,9 @@
 {
-  "label": "file pieces main tests",
-  "commit": "a5d3b7c7c46b7d479fb910397930307ed74b8edd",
-  "groups": [
-    "main"
-  ],
+  "label": "build signing check",
+  "commit": "25efc7d1f193c09c022700ef08e744604e4cd0c3",
+  "groups": [],
   "names": [],
-  "times": 1
+  "times": 1,
+  "script": "build-signing.sh",
+  "arguments": []
 }
