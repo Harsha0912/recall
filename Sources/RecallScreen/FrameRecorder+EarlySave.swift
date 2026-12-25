@@ -98,18 +98,6 @@ extension FrameRecorder {
         return save
     }
 
-    func saveLongVideos() {
-        guard capturing, videoGap.hold == nil, state.recordsScreenPixels, !isAway() else { return }
-        let cleared = now().addingTimeInterval(-HeldFrames.longestHold)
-        let long = openSegments.values.filter { open in
-            open.ownWindow == nil && !open.frames.isEmpty
-                && cleared.timeIntervalSince(open.startedAt) >= segmentDuration
-        }
-        guard !long.isEmpty else { return }
-        for open in long { openSegments[open.displayID] = nil }
-        saveEarly(long, endingAt: cleared)
-    }
-
     func settlingEnds(displayID: UInt32, at start: Date) {
         for index in settling.indices
         where settling[index].segment.displayID == displayID && settling[index].end == nil {
