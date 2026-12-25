@@ -2396,6 +2396,8 @@ In the 20-question benchmark one `get_transcript` call returned 32,840 bytes, ab
 
 A smaller budget made one old edge reachable: the timeline's `nextUntil` is rounded down to the second plus one, so a page that stopped inside a second sent the next request back to the same entries forever. A page now never ends inside a second when it is cut by the text budget; it takes the rest of that second's entries, a few at most at one capture every 2 seconds. The same holds when the first second alone has more entries than `limit`: the page takes the whole second, so it can hold a few more than `limit`, and the server reads further than `limit + 1` rows when it needs to so that it sees the end of that second.
 
+Since 2026-12-25 the timeline treats entries that began before `since` and reach into it as one such group: they come together on the last page, because `nextUntil` can't point between them.
+
 ## 2026-12-13: The local server's off line names the menu item
 
 When the server was off, the menu showed "Local server: off. Turn it on in the Recall menu", which pointed at the menu it was already in without naming the item. The same line also shows in `recall status`. It now says "off. Choose Local server (search page) in the Recall menu, or run `recall server on`", so it names the exact item and works in both places.
