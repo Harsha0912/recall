@@ -121,6 +121,8 @@ enum SpeechProof {
             storedAudio: nil
         )
         let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let written = SpeechFolder.memory().written
+        let wall = Clock.wall()
         let cpu = Clock.processCPU()
         for (index, voice) in voices.enumerated() {
             try await pipeline.handle(
@@ -134,6 +136,8 @@ enum SpeechProof {
         }
         await pipeline.finishStretches()
         print("METRIC remarks_cpu_ms \((Clock.processCPU() - cpu) * 1_000)")
+        print("METRIC remarks_wall_ms \((Clock.wall() - wall) * 1_000)")
+        print("METRIC remarks_written_mb \(SpeechFolder.memory().written - written)")
         let lengths = await second.lengths
         print("METRIC second_passes \(lengths.count)")
         print("METRIC two_line_passes \(lengths.filter { lines[$0] == 2 }.count)")

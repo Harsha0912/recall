@@ -100,7 +100,7 @@ def lock():
         stop("only on a cloud Mac")
 
 
-def build(source, work):
+def build(source, work, ways=("both", "skip", "main")):
     lock()
     code = work / "code"
     code.mkdir()
@@ -108,13 +108,12 @@ def build(source, work):
     subprocess.run(["/usr/bin/tar", "-xf", "-", "-C", code], input=pack.stdout, check=True)
     call(["git", "init", "-q", code], 60)
     patches = {"both": None, "skip": "skip.patch", "main": "main.patch"}
-    for way, patch in patches.items():
-        if patch:
-            shutil.rmtree(code / "Sources")
-            shutil.copytree(work / "sources", code / "Sources", symlinks=True)
-            call(["git", "-C", code, "apply", code / "bench/speech-ways" / patch], 60)
-        else:
-            shutil.copytree(code / "Sources", work / "sources", symlinks=True)
+    shutil.copytree(code / "Sources", work / "sources", symlinks=True)
+    for way in ways:
+        shutil.rmtree(code / "Sources")
+        shutil.copytree(work / "sources", code / "Sources", symlinks=True)
+        if patches[way]:
+            call(["git", "-C", code, "apply", code / "bench/speech-ways" / patches[way]], 60)
         call(["git", "-C", code, "add", "-A", "-f", "Sources"], 60)
         tree = call(["git", "-C", code, "write-tree", "--prefix=Sources/"], 60).strip()
         if tree != SOURCES[way]:
@@ -130,8 +129,8 @@ def build(source, work):
             copy = shutil.copytree if more.is_dir() else shutil.copy2
             copy(more, place / more.name, **({"symlinks": True} if more.is_dir() else {}))
         print(f"BUILT {way}, sources {tree}, {time.monotonic() - began:.0f} s", flush=True)
-    programs = {(work / "programs" / way / "RecallBench").read_bytes() for way in SOURCES}
-    if len(programs) != 3:
+    programs = {(work / "programs" / way / "RecallBench").read_bytes() for way in ways}
+    if len(programs) != len(ways):
         stop("two of the programs are the same")
 
 
@@ -333,10 +332,9 @@ def judge(work):
     sys.exit(1 if failed else 0)
 
 
-def run():
+def start(name):
     lock()
-    source = pathlib.Path(__file__).resolve().parent.parent
-    work = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve() / "speech-ways"
+    work = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve() / name
     memory = int(ask("/usr/sbin/sysctl", "-n", "hw.memsize"))
     free = shutil.disk_usage(work.parent).free
     print(f"MAC {ask('/usr/sbin/sysctl', '-n', 'hw.model')}, {ask('/usr/sbin/sysctl', '-n', 'machdep.cpu.brand_string')}, "
@@ -346,6 +344,13 @@ def run():
     if free < FREE:
         stop("too little free space")
     work.mkdir()
+    return work
+
+
+def run():
+    lock()
+    source = pathlib.Path(__file__).resolve().parent.parent
+    work = start("speech-ways")
     build(source, work)
     prepare(source, work)
     print(f"READY after {(time.monotonic() - BEGAN) / 60:.0f} min", flush=True)
@@ -354,9 +359,9 @@ def run():
     judge(work)
 
 
-def whole(work):
+def whole(step):
     try:
-        judge(work) if work else run()
+        step()
     except Exception:
         traceback.print_exc(file=sys.stdout)
         stop("the script itself failed, so nothing is shown")
@@ -364,8 +369,8 @@ def whole(work):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["judge"] and len(sys.argv) == 3:
-        whole(pathlib.Path(sys.argv[2]))
+        whole(lambda: judge(pathlib.Path(sys.argv[2])))
     elif len(sys.argv) == 1:
-        whole(None)
+        whole(run)
     else:
         sys.exit(__doc__)
