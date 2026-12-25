@@ -1,9 +1,9 @@
 {
-  "label": "full disk images",
-  "commit": "d74a881a49c97cd5c6ea3d4bdcadecccdc5d236d",
-  "groups": [],
+  "label": "file pieces main tests",
+  "commit": "a5d3b7c7c46b7d479fb910397930307ed74b8edd",
+  "groups": [
+    "main"
+  ],
   "names": [],
-  "times": 1,
-  "script": "full-disk-images.sh",
-  "arguments": []
+  "times": 1
 }
