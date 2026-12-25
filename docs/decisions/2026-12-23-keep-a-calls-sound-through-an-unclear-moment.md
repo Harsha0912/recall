@@ -10,7 +10,7 @@ This replaces two rules in [Save the last words when a detected call ends](2026-
 
 A confirmed Teams, Webex or Zoom call may be unclear for up to 5 seconds, counted from the last confirmation. New sound still goes through the usual privacy checks, and then waits in memory:
 
-- If the call is confirmed again, the waiting sound is saved with the rest. The next privacy check hands over everything heard up to the last confirmation, also if the call is unclear again by then. So answers that keep changing don't let the wait grow.
+- If the call is confirmed again, the waiting sound is saved with the rest. The next privacy check hands over everything it has cleared, up to the last confirmation, also if the call is unclear again by then. So answers that keep changing don't let the wait grow.
 - If it isn't, the sound ends, and what was heard after the last confirmation is cut off.
 
 Only answers that say nothing about the call itself may pass this way: a list that couldn't be read, the call app not found for a moment, a program without an ID, another program with an open microphone, two readings that differ, and a right answer that took a second or more.
@@ -33,7 +33,7 @@ The log says `call sound kept through an unclear moment;` and the last reading t
 
 ## Limits
 
-- Some stops during an unclear moment lose all of the call's sound that isn't saved yet: what was waiting, and up to about 30 seconds from before the last confirmation. These are a pause, a lock, sleep, the screen turning off, the screensaver, another user, stopping the notes, changing that app's setting, turning on Call Mode, a privacy rule, a lost permission, a failed privacy check or recording, quitting Recall, and 2.4 seconds without a finished check. It can also happen when the call app quits. Before this change, the part from before the last confirmation was usually saved at the first unclear answer, unless that answer was slow. A pause could still remove it.
+- Some stops during an unclear moment lose all of the call's sound that isn't saved yet: what was waiting, and up to about 30 seconds of the open clip from before that. These are a pause, a lock, sleep, the screen turning off, the screensaver, another user, stopping the notes, changing that app's setting, turning on Call Mode, a privacy rule, a lost permission, a failed privacy check or recording, quitting Recall, and 2.4 seconds without a finished check. It can also happen when the call app quits. Before this change, the part from before the last confirmation was usually saved at the first unclear answer, unless that answer was slow. A pause could still remove it.
 - Notes that use only the microphone don't wait. They still end at an unclear answer, as before.
 - While another program holds a microphone, Recall can notice a second call program, or a call app that no longer uses one, up to 5 seconds later.
 - If the call app lets go of the microphone for a moment, for example when changing to AirPods, the sound still ends.
@@ -41,6 +41,6 @@ The log says `call sound kept through an unclear moment;` and the last reading t
 - If two slow answers follow each other after the wait, or in a Google Meet call, the end of the call may not be saved.
 - Another program that keeps a microphone open for 5 seconds still ends the sound.
 - Teams and Webex calls are known only by their app. If somebody leaves one call and joins another within those seconds, and every check in between is unclear, Recall takes the second for the first.
-- A clip made from sound handed over before the first unclear answer stays saved. It can hold up to about a second heard after the last confirmation, rarely up to 2.4. A clip can also be saved during an unclear moment. Its sound ends at the last confirmation.
+- A clip made from sound handed over before the first unclear answer stays saved. It can hold up to about a second heard after the last confirmation, rarely up to 2.4. Sound handed over during the unclear moment ends at the last confirmation.
 - If the call ends while a privacy check is running, the last few seconds that no check had cleared yet can be lost, as before. The review then says it's incomplete.
 - If a sign of the call is missing for one check, the sound still ends. Nobody has seen yet whether that happens in the middle of a real call.
