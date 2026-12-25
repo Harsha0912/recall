@@ -15,5 +15,11 @@ public struct SpeakerTurn: Equatable, Sendable {
 public protocol Diarizer: Sendable {
     func prepare() async throws
 
+    func downloadIfMissing() async throws
+
     func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn]
+}
+
+extension Diarizer {
+    public func downloadIfMissing() async throws {}
 }
