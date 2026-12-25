@@ -14,6 +14,6 @@ The recorder doesn't use this answer. It keeps recording whatever it may read. T
 
 macOS also asks about each chosen app again the next day, and Recall can't read that app until someone answers. That was tried by setting the clock forward.
 
-Not changed yet: `recall permissions` and the README still describe the old switch, and `recall status` says yes to Accessibility with only some apps.
+Not changed yet: `recall permissions` still describes the old switch, and `recall status` says yes to Accessibility with only some apps.
 
 Files: `EveryAppAccess.swift`, `Permissions.swift`, `OverrideWords.swift`, `PermissionGuide.swift`, `PermissionGuideModel.swift`, `PermissionGuidePlacement.swift`, `OnboardingStep.swift`, `OnboardingModel.swift`, `OnboardingWindow.swift`, `OnboardingView.swift`, `SettingsWindow.swift`, `MenuModel.swift`, `AppDelegate.swift`. Tests: `EveryAppAccessTests.swift`, `PermissionOverrideTests.swift`. No test covers the line in `AppDelegate` that hands the answer to the menu.

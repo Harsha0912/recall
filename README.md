@@ -198,7 +198,7 @@ If Recall ever has to start a new history on this Mac, the backup of the lost on
 | Microphone | Saves speech the microphone hears, yours and other people's | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Fill From Calendar…** | Enter a title and names yourself |
 
-**On macOS 27.3 or later,** when macOS asks how much Recall may read, click the gray **Override System Protections**, not the blue **Choose Apps**. Otherwise Recall says "Allowed", but saves only the apps you picked. [The exact steps, and how to change it](docs/first-run.md#2-grant-permissions).
+**On macOS 27.3 or later,** macOS asks how much Recall may read when you allow Accessibility. Click the gray **Override System Protections**, not the blue **Choose Apps**, so Recall can read every app. Recall shows the steps. [More about it](docs/first-run.md#2-grant-permissions).
 
 Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** adds a user-level `recall` entry in Claude Code. If you already have a different one, Recall leaves it alone unless you choose **Replace Entry**. You can [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
 
@@ -206,7 +206,7 @@ On first launch, check that Recall is paused. Choose **Start recording** when re
 
 **Skip for now** and closing the welcome window leave the recording state unchanged. If paused, choose **Resume Recording** in the menu when ready. Until Recall has saved something, the menu says **Setup Not Finished** while it is paused with no end time. It doesn’t when it finds an older history or can’t tell whether there is one. **Finish Setup…** opens the window again. Opening Recall while it runs does too, but only once each time Recall runs, and not after **Finish Setup…** has already opened it. The window comes back if a permission you had not skipped goes missing. To ask again, choose **Settings → Permissions → Request Missing Permissions…**. On source installs, `recall permissions` lists the steps.
 
-If macOS asks you to **Quit & Reopen** after allowing screen recording, do so and recheck the Recall menu. macOS 15 and later can also ask whether Recall may "bypass the system private window picker". That is its question about recording the screen without choosing a window each time. Choose **Allow** to keep screen video and call sound. macOS can ask again later. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
+If macOS asks you to **Quit & Reopen** after allowing screen recording, do so and recheck the Recall menu. macOS 15 and later can also ask whether Recall may "bypass the system private window picker". That is its question about recording the screen without choosing a window each time. Choose **Allow** to keep screen video and call sound. macOS can ask again later. On macOS 27.2 or earlier, if Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
 ### Start at login
 
