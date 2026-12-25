@@ -39,6 +39,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var filter: SystemAudioFilter?
     var appliedFilter: SystemAudioFilter?
     var lastAudibleFilter = SystemAudioFilter.hearingNothing
+    var nameChanges: [DropStretch] = []
+    var keepsOldNames = false
+    var playedHidden: [PlaybackSilence: ContinuousClock.Instant] = [:]
+    var unnamed: Set<PlaybackSilence> = []
+    var unnamedSince: ContinuousClock.Instant?
+    var checkBegan: ContinuousClock.Instant?
     var filterTask: Task<Void, Never>?
     var updateCall: FilterUpdateCall?
     var updatesBegun = 0
@@ -74,6 +80,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let logSurvey: @Sendable (String) -> Void
     let ownApp: ListedApp?
     let previews: PreviewAudioGate
+    let ancestors: @Sendable (Int32) -> [Int32]
+    let namesApps: Bool
+    static func canNameApps(
+        on version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> Bool {
+        version.majorVersion == 26
+            && (version.minorVersion, version.patchVersion) >= (6, 2)
+    }
     var selfExcludedSince: ContinuousClock.Instant? {
         didSet { previews.systemLeavesOutRecall(from: selfExcludedSince) }
     }
@@ -108,8 +122,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             AudioLog.logger.log("\($0, privacy: .public)")
         },
         ownApp: ListedApp? = .playerHost,
-        previews: PreviewAudioGate = .shared
+        previews: PreviewAudioGate = .shared,
+        ancestors: @escaping @Sendable (Int32) -> [Int32] = {
+            CoreAudioOutputWatch.ancestors(of: $0)
+        },
+        namesApps: Bool = false
     ) {
+        self.ancestors = ancestors
+        self.namesApps = namesApps
         meeting = MeetingAudioPermission(now: now)
         self.logSurvey = logSurvey
         self.ownApp = ownApp
@@ -434,7 +454,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             _ = await resetSession(matching: current)
             throw CancellationError()
         }
-        let ownLeftOut = leavesOutOwnApp(session: current)
+        let ownLeftOut = leavesOutOwnApp(through: effective, session: current)
         let active = lock.withLock {
             guard session == current else { return false }
             sourceStarted = true
@@ -506,6 +526,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 launchObserver = nil
                 guards = []
                 formerGuards = [:]
+                nameChanges = []
+                keepsOldNames = false
+                playedHidden = [:]
+                unnamed = []
+                unnamedSince = nil
+                checkBegan = nil
                 forcedMute = false
                 silencedForPlayback = false
             }
@@ -674,8 +700,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
-    func leavesOutOwnApp(session current: Int) -> Bool {
+    func leavesOutOwnApp(through filter: SystemAudioFilter, session current: Int) -> Bool {
         guard let ownApp else { return false }
+        if case .naming(let named) = filter {
+            return !named.contains { $0.processID == ownApp.processID }
+        }
         return source.leavesOut(ownApp, session: current)
     }
 }

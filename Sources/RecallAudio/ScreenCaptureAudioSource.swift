@@ -146,6 +146,25 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
                     uniquingKeysWith: { first, _ in first }
                 )
             )
+        case .naming(let named):
+            func isNamed(_ app: SCRunningApplication) -> Bool {
+                named.contains(
+                    ListedApp(processID: app.processID, bundleID: app.bundleIdentifier)
+                )
+            }
+            return (
+                SCContentFilter(
+                    display: display,
+                    including: content.applications.filter(isNamed),
+                    exceptingWindows: []
+                ),
+                Dictionary(
+                    content.applications.filter { !isNamed($0) }.map {
+                        ($0.processID, $0.bundleIdentifier)
+                    },
+                    uniquingKeysWith: { first, _ in first }
+                )
+            )
         case .leavingOut(let excluded):
             let apps = content.applications.filter { excluded.contains($0.processID) }
             return (

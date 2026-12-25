@@ -27,7 +27,7 @@ extension SystemAudioInput {
         of wanted: [PlaybackSilence],
         surveyedAt: ContinuousClock.Instant,
         session current: Int
-    ) throws -> (unmapped: [String], loud: [PlaybackSilence]) {
+    ) throws -> (unmapped: [PlaybackSilence: String], loud: Set<PlaybackSilence>) {
         let started = now()
         let processes = outputWatch?.processes()
         let finished = now()
@@ -39,8 +39,11 @@ extension SystemAudioInput {
             history.settle(surveyStartedAt: surveyedAt, finishedAt: finished)
             history.forget(settledBefore: oldestHeard(at: finished) - .seconds(1))
             return (
-                wanted.filter { !history.isMapped($0) }.map(unmappedLine),
-                wanted.filter { history.isLoud($0) }
+                Dictionary(
+                    wanted.filter { !history.isMapped($0) }.map { ($0, unmappedLine($0)) },
+                    uniquingKeysWith: { first, _ in first }
+                ),
+                Set(wanted.filter { history.isLoud($0) })
             )
         }
     }
@@ -55,6 +58,7 @@ extension SystemAudioInput {
         guards = next
         let oldest = oldestHeard(at: time)
         formerGuards = formerGuards.filter { $0.value >= oldest }
+        nameChanges.removeAll { $0.until.map { $0 < oldest } == true }
     }
 
     private func oldestHeard(at time: ContinuousClock.Instant) -> ContinuousClock.Instant {
@@ -70,7 +74,15 @@ extension SystemAudioInput {
     }
 
     func playbackRanges() -> [DropStretch] {
-        (guards + formerGuards.keys).flatMap { history.ranges(for: $0) }
+        let former = formerGuards.keys.flatMap { app in
+            history.ranges(for: app).map { range in
+                guard unnamed.contains(app), let end = unnamedSince else { return range }
+                var range = range
+                range.until = min(range.until ?? end, end)
+                return range
+            }
+        }
+        return guards.flatMap { history.ranges(for: $0) } + former + nameChanges
     }
 
     func outputChanged(_ event: AudioOutputEvent, session current: Int) {

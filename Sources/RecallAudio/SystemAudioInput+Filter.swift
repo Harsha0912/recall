@@ -128,12 +128,16 @@ extension SystemAudioInput {
             }
             silencedForPlayback = note.forPlayback
             filter = next
+            keepsOldNames = note.keepsOldNames
+            unnamed = note.unnamed
+            checkBegan = surveyedAt
             if next != .hearingNothing { silenceIfUnsafe() }
             markSilence()
-            let underlying = note.playbackExclusions.map(SystemAudioFilter.leavingOut) ?? next
+            let underlying = note.exclusions ?? note.underlying ?? next
             let newlyExcluded =
                 underlying != .hearingNothing && underlying.leavesOutMore(than: lastAudibleFilter)
-            let tightening = next.leavesOutMore(than: previous) || newlyExcluded
+            let tightening =
+                next.leavesOutMore(than: previous) || newlyExcluded || note.unnamesAnApp
             return (tightening, scheduleFilterUpdate(resuming: resuming))
         }
         guard let change else { return }
@@ -270,6 +274,7 @@ extension SystemAudioInput {
         while let (target, call) = beginFilterUpdate(session: current) {
             let applied: SystemAudioFilter?
             var ownLeftOut = false
+            let began = now()
             let outcome = await updateFilter(target, call: call, session: current)
             guard lock.withLock({ session == current && filter != nil }) else { return }
             switch outcome {
@@ -287,7 +292,7 @@ extension SystemAudioInput {
                     return
                 }
                 applied = target
-                ownLeftOut = leavesOutOwnApp(session: current)
+                ownLeftOut = leavesOutOwnApp(through: target, session: current)
                 Self.log(target)
             case .failed(let error):
                 applied = nil
@@ -301,8 +306,25 @@ extension SystemAudioInput {
                         ledger.dropped(.settling, held.drop(heardBefore: settled))
                     }
                     needsFilterSurvey = false
-                    if applied != .hearingNothing { lastAudibleFilter = applied }
+                    if applied != .hearingNothing {
+                        let settled = now() + Self.nameChangeMargin.after
+                        if applied.namesApps || lastAudibleFilter.namesApps {
+                            nameChanges.append(
+                                DropStretch(
+                                    from: min(
+                                        began - Self.nameChangeMargin.before,
+                                        checkBegan ?? began
+                                    ),
+                                    until: settled,
+                                    reason: .settling
+                                )
+                            )
+                        }
+                        unnamedSince = applied.namesApps ? unnamedSince ?? settled : nil
+                        lastAudibleFilter = applied
+                    }
                 } else {
+                    unnamedSince = nil
                     ledger.dropped(.settling, held.dropAll())
                 }
                 if !ownLeftOut {
@@ -332,6 +354,8 @@ extension SystemAudioInput {
     }
 
     static let failedUpdatesBeforeRestart = 3
+    static let longPlay: Duration = .seconds(1)
+    static let nameChangeMargin = (before: Duration.milliseconds(250), after: Duration.seconds(1))
 
     func remember(_ note: SurveyNote, session current: Int) {
         let line = note.logLine
@@ -590,22 +614,71 @@ extension SystemAudioInput {
             silenced: silence.bundleIDs
         )
         if let ownApp, apps.contains(ownApp) { excluded.insert(ownApp.processID) }
-        let wanted =
-            silence.whilePlaying
-            + running.filter { unlisted.contains($0.bundleID.lowercased()) }
-            .map(PlaybackSilence.excludedWithNoWindow)
+        let windowless = running.filter { unlisted.contains($0.bundleID.lowercased()) }
+        let hidden = windowless.map(PlaybackSilence.excludedWithNoWindow)
         ledger.surveys.phase("sound processes")
-        let (unmapped, loud) = try checkPlayback(
-            of: wanted,
+        let checked = try checkPlayback(
+            of: silence.whilePlaying + hidden,
             surveyedAt: surveyedAt,
             session: current
         )
+        let playing = checked.loud.intersection(hidden)
+        let isUnknown = hidden.contains { checked.unmapped[$0] != nil }
+        let (keepsPlaying, wasGuarded) = lock.withLock { () -> (Bool, Bool) in
+            guard session == current else { return (false, false) }
+            playedHidden = Dictionary(
+                uniqueKeysWithValues: playing.map { ($0, playedHidden[$0] ?? surveyedAt) }
+            )
+            let isLong = playedHidden.values.contains { surveyedAt - $0 >= Self.longPlay }
+            return (
+                isLong || (!playing.isEmpty && sourceStarted && lastAudibleFilter.namesApps),
+                Set(hidden).isSubset(of: guards)
+            )
+        }
+        let mutesTooLong = isUnknown || keepsPlaying
+        let names = self.names(
+            among: apps,
+            leavingOut: excluded,
+            windowless: windowless,
+            running: running,
+            silenced: silence.bundleIDs
+        )
+        let named = mutesTooLong ? names.filter : nil
+        let audible = named ?? .leavingOut(excluded)
+        let without =
+            named == nil
+            ? []
+            : Set(hidden.map(\.name)).sorted().map {
+                "\($0) is excluded and has no window; "
+                    + "other apps without a window may not be recorded meanwhile"
+            }
+        let wanted = silence.whilePlaying + (named == nil ? hidden : [])
+        let unmapped = wanted.compactMap { checked.unmapped[$0] }
+        let loud = wanted.filter(checked.loud.contains)
+        let unnamesAnApp = names.unnamesAnApp
+        let keepsOldNames = named != nil && names.keepsOldNames
+        let unnamed = named == nil ? [] : Set(hidden)
+        let exclusions =
+            named != nil && !isUnknown && wasGuarded ? SystemAudioFilter.leavingOut(excluded) : nil
         guard !wanted.isEmpty else {
-            return (.leavingOut(excluded), SurveyNote(text: nil, details: silence.details))
+            return (
+                audible,
+                SurveyNote(
+                    text: without.isEmpty ? nil : without.joined(separator: "; "),
+                    details: silence.details,
+                    unnamesAnApp: unnamesAnApp,
+                    keepsOldNames: keepsOldNames,
+                    unnamed: unnamed,
+                    exclusions: exclusions
+                )
+            )
         }
         if !unmapped.isEmpty {
             let text = "silenced: " + Array(Set(unmapped)).sorted().joined(separator: "; ")
-            return (.hearingNothing, SurveyNote(text: text, details: silence.details))
+            return (
+                .hearingNothing,
+                SurveyNote(text: text, details: silence.details, unnamesAnApp: unnamesAnApp)
+            )
         }
         if !loud.isEmpty {
             let text = "silenced: " + loud.map(\.playingLine).joined(separator: "; ")
@@ -615,15 +688,91 @@ extension SystemAudioInput {
                     text: text,
                     details: silence.details,
                     guards: wanted,
-                    playbackExclusions: excluded
+                    underlying: audible,
+                    unnamesAnApp: unnamesAnApp,
+                    keepsOldNames: keepsOldNames,
+                    unnamed: unnamed,
+                    exclusions: exclusions
                 )
             )
         }
-        let text = wanted.map(\.waitingLine).joined(separator: "; ")
+        let text = (without + wanted.map(\.waitingLine)).joined(separator: "; ")
         return (
-            .leavingOut(excluded),
-            SurveyNote(text: text, details: silence.details, guards: wanted)
+            audible,
+            SurveyNote(
+                text: text,
+                details: silence.details,
+                guards: wanted,
+                unnamesAnApp: unnamesAnApp,
+                keepsOldNames: keepsOldNames,
+                unnamed: unnamed,
+                exclusions: exclusions
+            )
         )
+    }
+
+    private struct Names {
+        var filter: SystemAudioFilter?
+        var unnamesAnApp = false
+        var keepsOldNames = false
+    }
+
+    private func names(
+        among apps: [ListedApp],
+        leavingOut excluded: Set<Int32>,
+        windowless: [ListedApp],
+        running: [ListedApp],
+        silenced: Set<String>
+    ) -> Names {
+        let (earlier, isApplied) = lock.withLock { () -> (Set<ListedApp>, Bool) in
+            guard sourceStarted, case .naming(let named) = lastAudibleFilter else {
+                return ([], false)
+            }
+            return (named, appliedFilter == lastAudibleFilter && !stuck.isSuspect)
+        }
+        let mayName = namesApps && !windowless.isEmpty
+        guard mayName || !earlier.isEmpty else { return Names() }
+        let hidden = Set(windowless.map(\.processID))
+        var apart = excluded.union(hidden)
+        if let ownApp { apart.insert(ownApp.processID) }
+        let chains = Dictionary(
+            apart.union((apps + earlier).map(\.processID)).map { ($0, ancestors($0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let starters = Set(apart.flatMap { chains[$0] ?? [] })
+        func isRelated(_ processID: Int32) -> Bool {
+            apart.contains(processID) || starters.contains(processID)
+                || !apart.isDisjoint(with: chains[processID] ?? [])
+        }
+        func isKnown(_ processID: Int32) -> Bool { chains[processID]?.last == 1 }
+        func isAnothers(_ app: ListedApp) -> Bool {
+            apps.contains { $0.processID == app.processID && $0 != app }
+        }
+        let unnames = !earlier.allSatisfy { app in
+            guard !isRelated(app.processID), !isAnothers(app),
+                SystemAudioExclusions.processIDs(
+                    running: [(app.processID, app.bundleID)],
+                    silenced: silenced
+                ).isEmpty
+            else { return false }
+            let hasQuit = chains[app.processID]?.isEmpty == true
+            return hasQuit
+                || (isKnown(app.processID) && (apps.contains(app) || running.contains(app)))
+        }
+        let isClear =
+            !apps.contains { hidden.contains($0.processID) } && hidden.allSatisfy(isKnown)
+            && apart.allSatisfy { chains[$0]?.isEmpty == true || isKnown($0) }
+        guard mayName, isClear else { return Names(unnamesAnApp: unnames) }
+        let named = Set(
+            apps.filter {
+                !$0.bundleID.isEmpty && isKnown($0.processID) && !isRelated($0.processID)
+                    && !isAnothers($0)
+            }
+        )
+        if isApplied, !unnames, named.isSubset(of: earlier) {
+            return Names(filter: .naming(earlier), keepsOldNames: named != earlier)
+        }
+        return Names(filter: .naming(named), unnamesAnApp: unnames)
     }
 
     func markSilence() {
@@ -634,6 +783,8 @@ extension SystemAudioInput {
         switch filter {
         case .leavingOut(let excluded):
             AudioLog.logger.log("system audio filter: leaving out \(excluded.count) apps")
+        case .naming(let named):
+            AudioLog.logger.log("system audio filter: only \(named.count) named apps")
         case .only:
             AudioLog.logger.log("system audio filter: one approved app")
         case .hearingNothing:
@@ -656,11 +807,15 @@ struct SurveyNote: Equatable, Sendable {
     var text: String?
     var details: [String] = []
     var guards: [PlaybackSilence] = []
-    var playbackExclusions: Set<Int32>?
+    var underlying: SystemAudioFilter?
     var forcedMute = false
     var unclearUntil: ContinuousClock.Instant?
+    var unnamesAnApp = false
+    var keepsOldNames = false
+    var unnamed: Set<PlaybackSilence> = []
+    var exclusions: SystemAudioFilter?
 
-    var forPlayback: Bool { playbackExclusions != nil }
+    var forPlayback: Bool { underlying != nil }
 
     var logLine: String {
         (["system audio survey: \(text ?? "nothing silenced")"] + details).joined(separator: "; ")

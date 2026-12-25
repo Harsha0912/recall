@@ -115,7 +115,7 @@ extension SystemAudioInput {
                 spare?.end()
                 return
             }
-            guard spare == nil, endingSession != current, !awaitsCheck,
+            guard spare == nil, endingSession != current, !awaitsCheck, !keepsOldNames,
                 stuck.shouldTry(at: now())
             else { return }
             stuck.beginTry()
@@ -136,6 +136,8 @@ extension SystemAudioInput {
         switch filter {
         case .hearingNothing: return false
         case .only(let app): return StuckCaptureWatch.plays(app, in: processes)
+        case .naming(let named):
+            return named.contains { StuckCaptureWatch.plays($0, in: processes) }
         case .leavingOut(let excluded):
             let names = Dictionary(
                 runningApps().map { ($0.processID, $0) },

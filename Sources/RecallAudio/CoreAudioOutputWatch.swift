@@ -195,7 +195,7 @@ public final class CoreAudioOutputWatch: AudioOutputWatch, @unchecked Sendable {
         return value.takeRetainedValue() as String
     }
 
-    private static func ancestors(of processID: Int32) -> [Int32] {
+    static func ancestors(of processID: Int32) -> [Int32] {
         var chain: [Int32] = []
         var current = processID
         while current > 1, chain.count < 16 {

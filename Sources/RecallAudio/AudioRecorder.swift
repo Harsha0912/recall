@@ -67,7 +67,8 @@ public actor AudioRecorder: CaptureSource {
                     savedControl: savedControl,
                     windowEvents: windowEvents,
                     outputWatch: CoreAudioOutputWatch(),
-                    reportsSurveyCounts: reportsStreamCounts
+                    reportsSurveyCounts: reportsStreamCounts,
+                    namesApps: SystemAudioInput.canNameApps()
                 ),
             ],
             options: options,

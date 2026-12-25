@@ -31,7 +31,11 @@ struct SystemAudioRig {
         keepsSilence: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
-        isAway: @escaping @Sendable () -> Bool = { false }
+        isAway: @escaping @Sendable () -> Bool = { false },
+        namesApps: Bool = false,
+        ownApp: ListedApp? = nil,
+        previews: PreviewAudioGate = PreviewAudioGate(),
+        ancestors: (@Sendable (Int32) -> [Int32])? = nil
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let clock = TestClock(start)
@@ -51,7 +55,14 @@ struct SystemAudioRig {
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
             outputWatch: outputWatch,
-            ledger: ledger
+            ledger: ledger,
+            ownApp: ownApp,
+            previews: previews,
+            ancestors: ancestors
+                ?? { processID in
+                    (source.listed + alsoRunning).contains { $0.processID == processID } ? [1] : []
+                },
+            namesApps: namesApps
         )
         self.clock = clock
         self.survey = survey

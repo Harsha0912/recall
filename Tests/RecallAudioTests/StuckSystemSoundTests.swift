@@ -120,7 +120,11 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
 
     func permission() -> AudioPermission { .granted }
 
-    func listedApps(session: Int) async throws -> [ListedApp] { [call, player] }
+    private var apps = [call, player]
+
+    func setApps(_ apps: [ListedApp]) { lock.withLock { self.apps = apps } }
+
+    func listedApps(session: Int) async throws -> [ListedApp] { lock.withLock { apps } }
 
     func start(
         session: Int,
@@ -256,6 +260,7 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
                 switch filter {
                 case .hearingNothing: false
                 case .only(let app): app.processID == sound.key
+                case .naming(let named): named.contains { $0.processID == sound.key }
                 case .leavingOut(let excluded): !excluded.contains(sound.key)
                 }
             return heard ? total + sound.value : total
@@ -305,9 +310,14 @@ private struct StuckRig {
     let windowEvents = FakeWindowEvents()
     let recorder: AudioRecorder
 
-    init(playing: [ListedApp]) async throws {
+    init(
+        playing: [ListedApp],
+        listed: [ListedApp] = [call, player],
+        namesApps: Bool = false
+    ) async throws {
         let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
         let source = StickingSource(clock: clock)
+        source.setApps(listed)
         let watch = FakeOutputWatch(
             playing.enumerated().map { index, app in
                 AudioProcess(
@@ -326,7 +336,7 @@ private struct StuckRig {
             audioEpoch: { conditions.audioEpoch },
             savedControl: { conditions.control },
             windowEvents: windowEvents,
-            runningApps: { [call, player] },
+            runningApps: { [call, player] + listed.filter { $0 != call && $0 != player } },
             now: { clock.instant },
             refreshInterval: nil,
             deadline: SurveyDeadline(sleep: { _ in await surveyTimer.wait() }),
@@ -334,7 +344,9 @@ private struct StuckRig {
             listenDeadline: SurveyDeadline(sleep: { _ in await listenTimer.wait() }),
             outputWatch: watch,
             ledger: AudioHoldLedger(write: { _ in }),
-            ownApp: nil
+            ownApp: nil,
+            ancestors: { _ in [1] },
+            namesApps: namesApps
         )
         let context = try makeTestContext()
         recorder = AudioRecorder(
@@ -452,6 +464,23 @@ private struct StuckRig {
     let saved = await rig.savedSeconds(of: callLevel)
     #expect(saved >= 20)
     #expect(saved <= 36)
+}
+
+@Test(arguments: [false, true])
+func aSecondCaptureNamesOnlyAppsThatAreStillListed(anotherCloses: Bool) async throws {
+    let other = ListedApp(processID: 30, bundleID: "com.example.other")
+    let rig = try await StuckRig(playing: [call], listed: [call, other], namesApps: true)
+    await rig.play([call.processID: callLevel], from: 0, until: 6)
+    if anotherCloses { rig.source.setApps([call]) }
+    rig.source.setStuck(true)
+
+    await rig.play([call.processID: callLevel], from: 6, until: 36)
+
+    let named: Set<ListedApp> = anotherCloses ? [call] : [call, other]
+    #expect(rig.source.startFilters.first == .naming([call, other]))
+    #expect(rig.source.spareCount > 0)
+    #expect(rig.source.startFilters.dropFirst().allSatisfy { $0 == .naming(named) })
+    #expect(await rig.savedSeconds(of: callLevel) >= 15)
 }
 
 @Test func zerosOpenNoNewCaptureWhileNothingPlays() async throws {
