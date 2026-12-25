@@ -350,7 +350,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         }
         close()
         guard let proceed else { return }
-        RunLoopCall.soon { MainActor.assumeIsolated { proceed() } }
+        RunLoopCall.quit { proceed() }
     }
 
     func close() {

@@ -101,7 +101,7 @@ extension AppDelegate {
         let allowed = updateStopAllowed(stop)
         logger.log("update stop request \(allowed ? "accepted" : "refused", privacy: .public)")
         guard allowed else { return }
-        RunLoopCall.soon { [weak self] in
+        RunLoopCall.quit(passesMessages: false) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 guard self.controller.control.currentOrPaused().updateStop == stop,

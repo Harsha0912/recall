@@ -493,7 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 statusWriter.quitRefusedAt = request.requestedAt
                 statusWriter.write(controller.state)
             } else {
-                RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+                RunLoopCall.quit { NSApp.terminate(nil) }
             }
         }
     }

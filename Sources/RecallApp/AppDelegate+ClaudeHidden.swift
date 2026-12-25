@@ -81,9 +81,7 @@ extension AppDelegate {
                 logger.error("Could not check the history before changing a screen sharing filter")
                 lookup = .failure(error)
             }
-            RunLoop.main.perform(inModes: [.common]) {
-                MainActor.assumeIsolated { finish(lookup) }
-            }
+            RunLoopCall.soon { finish(lookup) }
         }
     }
 

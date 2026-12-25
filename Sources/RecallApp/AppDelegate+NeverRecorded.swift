@@ -36,10 +36,8 @@ extension AppDelegate {
             let restarted = await sources.restartScreen { list.endChange() }
             let gap = ContinuousClock.now - began
             Task { @MainActor in
-                RunLoop.main.perform(inModes: [.common]) {
-                    MainActor.assumeIsolated {
-                        self?.neverRecordedApplied(restarted, after: gap, askedFrom: place)
-                    }
+                RunLoopCall.soon {
+                    self?.neverRecordedApplied(restarted, after: gap, askedFrom: place)
                 }
             }
         }
