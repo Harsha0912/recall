@@ -19,7 +19,8 @@ struct SavingStop: Equatable, Sendable {
         + "minutes may be missing. While this lasts, Recall also can’t delete old recordings to "
         + "make room."
     static let advice =
-        "Quit Recall and open it again. If this message comes back, opening it again won’t help. "
+        "Quit Recall and open it again. It may then record again, sometimes only for a while. If "
+        + "this message comes back, you can do that again, but Recall can’t repair this yet. "
         + "Recall didn’t delete your history. Leave Recall’s data folder as it is."
 
     @MainActor

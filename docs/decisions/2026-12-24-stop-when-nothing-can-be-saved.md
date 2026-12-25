@@ -12,7 +12,7 @@ Measured with a made-up history, one damaged page at a time, in 11 places: all 2
 
 **It must never stop by mistake.** A busy database, a full disk, a disk that is gone and a missing `recall.db` don't count and behave as before. If one of the four tries works, recording goes on, and the next failed save starts a new look.
 
-**The window** says the same the first time and when it comes back: open Recall again, and if the message returns, that won't help. It also says that old recordings can't be deleted to make room. It doesn't bring Recall to the front, so it doesn't take the keyboard from another app. It [holds nothing up](2026-12-23-an-open-message-holds-nothing-up.md), including a quit, and doesn't appear while Recall is quitting.
+**The window** says the same the first time and when it comes back: open Recall again. It may then record again until something reads the damaged part, and that can be right away. If the message returns, the same can help again, but Recall can't repair the history yet. The window also says that old recordings can't be deleted to make room. It doesn't bring Recall to the front, so it doesn't take the keyboard from another app. It [holds nothing up](2026-12-23-an-open-message-holds-nothing-up.md), including a quit, and doesn't appear while Recall is quitting.
 
 **What stays open:** search, Timeline and meeting notes, so typed notes aren't lost. Looking things up may fail until Recall is opened again. The local server for AI apps stops with the recorders. Until Recall is opened again, it starts only if someone switches it off and on. Remote access for paired AI apps stays as it was, and still stops for a pause or a lock.
 
