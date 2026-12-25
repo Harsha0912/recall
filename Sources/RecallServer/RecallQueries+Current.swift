@@ -732,9 +732,10 @@ extension RecallQueries {
     }
 
     private static func note(_ header: String, _ lines: [String], leftOut: Int) -> String {
+        let (entries, them) = leftOut == 1 ? ("entry", "it") : ("entries", "them")
         let more =
-            "\(leftOut) more entries left out; get_recent_activity and get_web_searches "
-            + "list them."
+            "\(leftOut) more \(entries) left out; get_recent_activity and get_web_searches "
+            + "list \(them)."
         return ([header] + lines + (leftOut > 0 ? [more] : [])).joined(separator: "\n")
     }
 
