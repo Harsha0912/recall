@@ -1,3 +1,4 @@
+import CoreML
 import FluidAudio
 import Foundation
 
@@ -10,6 +11,14 @@ public actor FluidOfflineDiarizer: Diarizer {
         var config = OfflineDiarizerConfig.default
         config.segmentation.batchSize = windowsPerBatch
         return config
+    }
+
+    static var modelConfiguration: MLModelConfiguration {
+        let configuration = MLModelConfiguration()
+        if #available(macOS 15, *) {
+            configuration.computeUnits = .cpuAndNeuralEngine
+        }
+        return configuration
     }
 
     private let progress: ModelProgressHandler?
@@ -56,7 +65,7 @@ public actor FluidOfflineDiarizer: Diarizer {
         do {
             progress?(Self.modelName, 0)
             let loaded = SharedManager(value: OfflineDiarizerManager(config: Self.config))
-            try await loaded.value.prepareModels()
+            try await loaded.value.prepareModels(configuration: Self.modelConfiguration)
             progress?(Self.modelName, 1)
             if let manager {
                 return manager
