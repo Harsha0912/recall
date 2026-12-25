@@ -1,3 +1,4 @@
+import CoreML
 import FluidAudio
 import Foundation
 import Testing
@@ -11,6 +12,15 @@ import Testing
     expected.segmentation.batchSize = 8
 
     #expect(String(describing: ours) == String(describing: expected))
+}
+
+@Test func theSecondSpeakerPassStaysOffTheGraphicsChipFromMacOS15() {
+    let units = FluidOfflineDiarizer.modelConfiguration.computeUnits
+    if #available(macOS 15, *) {
+        #expect(units == .cpuAndNeuralEngine)
+    } else {
+        #expect(units == .all)
+    }
 }
 
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["RECALL_LIVE_ASR"] == "1"))
