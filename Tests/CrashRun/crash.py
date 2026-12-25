@@ -990,7 +990,8 @@ def session(name, settings, fill, steady, length):
     names, weights = list(ACTIONS), list(ACTIONS.values())
     first = pick.sample(names, len(names))
     driver = None
-    while time.time() < end:
+    most = int(os.environ.get("CRASH_STEPS") or 10**9)
+    while time.time() < end and number < most:
         if driver is None or driver.poll() is not None:
             if run("/usr/bin/pgrep", "-x", "Safari")[0] == 1:
                 spawn("/usr/bin/open", "-a", "Safari", stage_base + "/page0.html")
@@ -1022,6 +1023,7 @@ def session(name, settings, fill, steady, length):
             say("TOO MANY PROBLEMS, stopping this session")
             break
         time.sleep(pick.choice([0, 0, 0.3, 1, 3]))
+    say(f"USE STEPS {number} of {most if most < 10**9 else 'no limit'} in {time.time() - end + length * 60:.0f} s")
     for child in (driver, crowd):
         if child and child.poll() is None:
             child.terminate()
