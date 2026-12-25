@@ -21,12 +21,22 @@ public actor FluidOfflineDiarizer: Diarizer {
         return configuration
     }
 
+    typealias Load = @Sendable (OfflineDiarizerManager, MLModelConfiguration) async throws -> Void
+
     private let progress: ModelProgressHandler?
+    private let load: Load
     private var manager: SharedManager?
     private var lastFailure: (date: Date, error: TranscriptionError)?
 
     public init(progress: ModelProgressHandler? = nil) {
+        self.init(progress: progress) { manager, configuration in
+            try await manager.prepareModels(configuration: configuration)
+        }
+    }
+
+    init(progress: ModelProgressHandler? = nil, load: @escaping Load) {
         self.progress = progress
+        self.load = load
     }
 
     public func prepare() async throws {
@@ -65,7 +75,7 @@ public actor FluidOfflineDiarizer: Diarizer {
         do {
             progress?(Self.modelName, 0)
             let loaded = SharedManager(value: OfflineDiarizerManager(config: Self.config))
-            try await loaded.value.prepareModels(configuration: Self.modelConfiguration)
+            try await load(loaded.value, Self.modelConfiguration)
             progress?(Self.modelName, 1)
             if let manager {
                 return manager
