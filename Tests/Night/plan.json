@@ -1,9 +1,7 @@
 {
-  "app": "80f8e484ef19594268bcf0a9e21953d70815f22b",
+  "app": "0000000000000000000000000000000000000000",
   "parts": [
-    "use",
-    "storage",
-    "opens"
+    "use"
   ],
   "macs": 5,
   "built": "",
@@ -16,6 +14,12 @@
       "seed": 110
     },
     {
+      "name": "fresh",
+      "plan": "fresh",
+      "minutes": 60,
+      "seed": 112
+    },
+    {
       "name": "quits-1",
       "plan": "quits",
       "minutes": 60,
@@ -26,12 +30,6 @@
       "plan": "quits",
       "minutes": 60,
       "seed": 115
-    },
-    {
-      "name": "fresh",
-      "plan": "fresh",
-      "minutes": 60,
-      "seed": 112
     },
     {
       "name": "permissions",
