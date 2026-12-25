@@ -647,7 +647,7 @@ private final class BackedUpMac: @unchecked Sendable {
             let now = first.addingTimeInterval(days * dayLong)
             await #expect(throws: URLError.self) { _ = try await mac.backup().run(now: now) }
             #expect(try mac.state()?.tryingSince == first)
-            #expect(try warning(now) == (days > 3 ? "Backup Has Stopped" : nil))
+            #expect(try warning(now) == (days > 3 ? "Backup Is Taking Long" : nil))
         }
         mac.drive.onRequest { _, _ in nil }
         let last = first.addingTimeInterval(4 * dayLong)

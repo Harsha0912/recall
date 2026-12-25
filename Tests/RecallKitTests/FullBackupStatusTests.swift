@@ -952,7 +952,10 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
             #expect(status.menuWarning == nil && status.firstLine(now: now) == nil)
         }
         let (late, now) = running(tryingFor: 73)
-        #expect(late.menuWarning == "Backup Has Stopped")
+        #expect(late.menuWarning == "Backup Is Taking Long")
+        var ended = late
+        ended.isRunning = false
+        #expect(ended.menuWarning == "Backup Has Stopped")
         let lines = late.lines(now: now)
         #expect(
             lines.first
@@ -971,7 +974,7 @@ private func text(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Stri
             needsSignIn: false,
             now: now
         )
-        #expect(status.menuWarning == "Backup Has Stopped")
+        #expect(status.menuWarning == "Backup Is Taking Long")
         #expect(
             status.firstLine(now: now)
                 == "No backup has finished for 3 days. There’s no complete backup yet."
