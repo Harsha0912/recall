@@ -1,0 +1,150 @@
+diff --git a/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift b/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
+index 92734c05f..5a2026597 100644
+--- a/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
++++ b/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
+@@ -1,4 +1,3 @@
+-import CoreML
+ import FluidAudio
+ import Foundation
+ 
+@@ -13,36 +12,12 @@ public actor FluidOfflineDiarizer: Diarizer {
+         return config
+     }
+ 
+-    static func modelConfiguration(wholeFile: Bool) -> MLModelConfiguration {
+-        let configuration = MLModelConfiguration()
+-        if #available(macOS 15, *), !wholeFile {
+-            configuration.computeUnits = .cpuAndNeuralEngine
+-        }
+-        return configuration
+-    }
+-
+-    typealias Load = @Sendable (OfflineDiarizerManager, MLModelConfiguration) async throws -> Void
+-
+     private let progress: ModelProgressHandler?
+-    private let wholeFile: Bool
+-    private let load: Load
+     private var manager: SharedManager?
+     private var lastFailure: (date: Date, error: TranscriptionError)?
+ 
+-    public init(wholeFile: Bool = false, progress: ModelProgressHandler? = nil) {
+-        self.init(
+-            wholeFile: wholeFile,
+-            progress: progress,
+-            load: { manager, configuration in
+-                try await manager.prepareModels(configuration: configuration)
+-            }
+-        )
+-    }
+-
+-    init(wholeFile: Bool, progress: ModelProgressHandler? = nil, load: @escaping Load) {
+-        self.wholeFile = wholeFile
++    public init(progress: ModelProgressHandler? = nil) {
+         self.progress = progress
+-        self.load = load
+     }
+ 
+     public func prepare() async throws {
+@@ -81,7 +56,7 @@ public actor FluidOfflineDiarizer: Diarizer {
+         do {
+             progress?(Self.modelName, 0)
+             let loaded = SharedManager(value: OfflineDiarizerManager(config: Self.config))
+-            try await load(loaded.value, Self.modelConfiguration(wholeFile: wholeFile))
++            try await loaded.value.prepareModels()
+             progress?(Self.modelName, 1)
+             if let manager {
+                 return manager
+diff --git a/Sources/RecallAudio/Engines/SpeechModels.swift b/Sources/RecallAudio/Engines/SpeechModels.swift
+index 297bc5477..fab7637b6 100644
+--- a/Sources/RecallAudio/Engines/SpeechModels.swift
++++ b/Sources/RecallAudio/Engines/SpeechModels.swift
+@@ -18,9 +18,8 @@ public enum SpeechModels {
+     }
+ 
+     public static func offlineDiarizer(
+-        wholeFile: Bool = false,
+         progress: ModelProgressHandler? = nil
+     ) -> any Diarizer {
+-        FluidOfflineDiarizer(wholeFile: wholeFile, progress: progress)
++        FluidOfflineDiarizer(progress: progress)
+     }
+ }
+diff --git a/Sources/RecallAudio/SpeakerRelabel.swift b/Sources/RecallAudio/SpeakerRelabel.swift
+index ac8ffccc7..510202f5a 100644
+--- a/Sources/RecallAudio/SpeakerRelabel.swift
++++ b/Sources/RecallAudio/SpeakerRelabel.swift
+@@ -8,7 +8,10 @@ public enum SpeakerRelabel {
+         stretchStart: Date,
+         labels: inout SpeakerLabels
+     ) -> [TranscriptRecord] {
+-        let records = renamable(records)
++        let records = records.filter { record in
++            guard let label = record.speaker else { return true }
++            return SpeakerLabels.isNumbered(label)
++        }
+         guard !records.isEmpty, !turns.isEmpty else { return [] }
+         let offlineIDs = speakerIDs(for: records, turns: turns, stretchStart: stretchStart)
+         let names = newNames(
+@@ -29,18 +32,6 @@ public enum SpeakerRelabel {
+         return changed
+     }
+ 
+-    static func canChange(_ records: [TranscriptRecord]) -> Bool {
+-        let records = renamable(records)
+-        return records.count > 1 || records.contains { $0.speaker == nil }
+-    }
+-
+-    private static func renamable(_ records: [TranscriptRecord]) -> [TranscriptRecord] {
+-        records.filter { record in
+-            guard let label = record.speaker else { return true }
+-            return SpeakerLabels.isNumbered(label)
+-        }
+-    }
+-
+     private static func speakerIDs(
+         for records: [TranscriptRecord],
+         turns: [SpeakerTurn],
+diff --git a/Sources/RecallAudio/SpeechStretch.swift b/Sources/RecallAudio/SpeechStretch.swift
+index 4e577ffe0..5eb995ca7 100644
+--- a/Sources/RecallAudio/SpeechStretch.swift
++++ b/Sources/RecallAudio/SpeechStretch.swift
+@@ -53,12 +53,7 @@ struct StretchRelabeler: Sendable {
+     let stream: AudioStream
+     let database: RecallDatabase
+ 
+-    func turns(for stretch: SpeechStretch, naming records: [TranscriptRecord]) async throws
+-        -> [SpeakerTurn]
+-    {
+-        guard SpeakerRelabel.canChange(records.filter(stretch.transcripts.contains)) else {
+-            return []
+-        }
++    func turns(for stretch: SpeechStretch) async throws -> [SpeakerTurn] {
+         try await diarizer.prepare()
+         return try await diarizer.speakerTurns(samples: stretch.samples)
+     }
+diff --git a/Sources/RecallAudio/StreamWorker+Stretch.swift b/Sources/RecallAudio/StreamWorker+Stretch.swift
+index 2cb35aeb0..328558063 100644
+--- a/Sources/RecallAudio/StreamWorker+Stretch.swift
++++ b/Sources/RecallAudio/StreamWorker+Stretch.swift
+@@ -46,7 +46,7 @@ extension StreamWorker {
+         guard let relabeler, generation == stretchGeneration else { return }
+         do {
+             let records = try relabeler.records(for: finished)
+-            let turns = try await relabeler.turns(for: finished, naming: records)
++            let turns = try await relabeler.turns(for: finished)
+             guard generation == stretchGeneration else { return }
+             let result = try relabeler.apply(
+                 records,
+diff --git a/Sources/RecallCLI/TranscribeCommand.swift b/Sources/RecallCLI/TranscribeCommand.swift
+index f9012e9e6..977cddc8b 100644
+--- a/Sources/RecallCLI/TranscribeCommand.swift
++++ b/Sources/RecallCLI/TranscribeCommand.swift
+@@ -76,7 +76,7 @@ struct TranscribeCommand: AsyncParsableCommand {
+                 return nil
+             }
+             return wholeFile
+-                ? SpeechModels.offlineDiarizer(wholeFile: true, progress: progress.report)
++                ? SpeechModels.offlineDiarizer(progress: progress.report)
+                 : SpeechModels.liveDiarizer(progress: progress.report)
+         }
+         let relabel = !noSpeakers && !noRelabel

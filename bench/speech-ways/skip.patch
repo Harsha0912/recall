@@ -1,0 +1,84 @@
+diff --git a/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift b/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
+index 92734c05f..5a2026597 100644
+--- a/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
++++ b/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
+@@ -1,4 +1,3 @@
+-import CoreML
+ import FluidAudio
+ import Foundation
+ 
+@@ -13,36 +12,12 @@ public actor FluidOfflineDiarizer: Diarizer {
+         return config
+     }
+ 
+-    static func modelConfiguration(wholeFile: Bool) -> MLModelConfiguration {
+-        let configuration = MLModelConfiguration()
+-        if #available(macOS 15, *), !wholeFile {
+-            configuration.computeUnits = .cpuAndNeuralEngine
+-        }
+-        return configuration
+-    }
+-
+-    typealias Load = @Sendable (OfflineDiarizerManager, MLModelConfiguration) async throws -> Void
+-
+     private let progress: ModelProgressHandler?
+-    private let wholeFile: Bool
+-    private let load: Load
+     private var manager: SharedManager?
+     private var lastFailure: (date: Date, error: TranscriptionError)?
+ 
+-    public init(wholeFile: Bool = false, progress: ModelProgressHandler? = nil) {
+-        self.init(
+-            wholeFile: wholeFile,
+-            progress: progress,
+-            load: { manager, configuration in
+-                try await manager.prepareModels(configuration: configuration)
+-            }
+-        )
+-    }
+-
+-    init(wholeFile: Bool, progress: ModelProgressHandler? = nil, load: @escaping Load) {
+-        self.wholeFile = wholeFile
++    public init(progress: ModelProgressHandler? = nil) {
+         self.progress = progress
+-        self.load = load
+     }
+ 
+     public func prepare() async throws {
+@@ -81,7 +56,7 @@ public actor FluidOfflineDiarizer: Diarizer {
+         do {
+             progress?(Self.modelName, 0)
+             let loaded = SharedManager(value: OfflineDiarizerManager(config: Self.config))
+-            try await load(loaded.value, Self.modelConfiguration(wholeFile: wholeFile))
++            try await loaded.value.prepareModels()
+             progress?(Self.modelName, 1)
+             if let manager {
+                 return manager
+diff --git a/Sources/RecallAudio/Engines/SpeechModels.swift b/Sources/RecallAudio/Engines/SpeechModels.swift
+index 297bc5477..fab7637b6 100644
+--- a/Sources/RecallAudio/Engines/SpeechModels.swift
++++ b/Sources/RecallAudio/Engines/SpeechModels.swift
+@@ -18,9 +18,8 @@ public enum SpeechModels {
+     }
+ 
+     public static func offlineDiarizer(
+-        wholeFile: Bool = false,
+         progress: ModelProgressHandler? = nil
+     ) -> any Diarizer {
+-        FluidOfflineDiarizer(wholeFile: wholeFile, progress: progress)
++        FluidOfflineDiarizer(progress: progress)
+     }
+ }
+diff --git a/Sources/RecallCLI/TranscribeCommand.swift b/Sources/RecallCLI/TranscribeCommand.swift
+index f9012e9e6..977cddc8b 100644
+--- a/Sources/RecallCLI/TranscribeCommand.swift
++++ b/Sources/RecallCLI/TranscribeCommand.swift
+@@ -76,7 +76,7 @@ struct TranscribeCommand: AsyncParsableCommand {
+                 return nil
+             }
+             return wholeFile
+-                ? SpeechModels.offlineDiarizer(wholeFile: true, progress: progress.report)
++                ? SpeechModels.offlineDiarizer(progress: progress.report)
+                 : SpeechModels.liveDiarizer(progress: progress.report)
+         }
+         let relabel = !noSpeakers && !noRelabel

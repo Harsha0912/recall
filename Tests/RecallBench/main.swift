@@ -12,7 +12,12 @@ let audioHistory = Int(ProcessInfo.processInfo.environment["RECALL_BENCH_AUDIO"]
 let only = Set(arguments.dropFirst())
 
 if arguments.count == 3, arguments[1].hasPrefix("speech-") {
-    try await SpeechProof.run(arguments[1], work: URL(fileURLWithPath: arguments[2]))
+    let work = URL(fileURLWithPath: arguments[2])
+    if ["speech-fetch", "speech-names", "speech-loads"].contains(arguments[1]) {
+        try await SpeechNames.run(arguments[1], work: work)
+    } else {
+        try await SpeechProof.run(arguments[1], work: work)
+    }
     exit(0)
 }
 
