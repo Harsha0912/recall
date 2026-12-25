@@ -383,7 +383,7 @@ package struct FullBackupStatus: Equatable, Sendable {
             return "Backup Stopped: \(stopNow.menuReason)"
         }
         if isMissing { return "Backup Is Missing" }
-        if hasStopped { return "Backup Has Stopped" }
+        if hasStopped { return isRunning ? "Backup Is Taking Long" : "Backup Has Stopped" }
         if let recordingsStop, recordingsStop != .noConnection || areRecordingsLate {
             return "Recordings Stopped: \(recordingsStop.menuReason)"
         }
