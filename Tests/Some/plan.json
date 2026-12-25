@@ -1,9 +1,9 @@
 {
-  "label": "build signing check",
-  "commit": "25efc7d1f193c09c022700ef08e744604e4cd0c3",
+  "label": "picture arrival times",
+  "commit": "e18717b6fb7a5b047391150359bd934f99b54631",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "build-signing.sh",
+  "script": "picture-arrivals.sh",
   "arguments": []
 }
