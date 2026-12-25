@@ -93,6 +93,37 @@ private final class Mac: @unchecked Sendable {
         return file
     }
 
+    func addVideo() throws -> String {
+        let file = try media.write(
+            Data("video".utf8),
+            kind: .video,
+            startedAt: day,
+            fileExtension: "mp4"
+        )
+        let url = folder.appendingPathComponent(file)
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        _ = try database.video.insertSegment(
+            VideoSegment(
+                displayID: 1,
+                file: file,
+                startedAt: day,
+                endedAt: day.addingTimeInterval(300),
+                bytes: try #require(size),
+                width: 100,
+                height: 100
+            )
+        )
+        return file
+    }
+
+    func cleanUp(on hardware: HardwareTier, at now: Date) throws {
+        _ = try RetentionJob(
+            database: database,
+            mediaFolder: MediaFolder(dataDirectory: folder),
+            policy: .resolve(config: RecallConfig(dataDirectory: folder), hardware: hardware)
+        ).run(now: now)
+    }
+
     func deleteSound(_ index: Int) throws {
         _ = try RecentDeleter(
             database: database,
@@ -278,6 +309,55 @@ private final class Mac: @unchecked Sendable {
         #expect(try new.onDrive() == Set(files))
         #expect(oldNames.isSubset(of: old.drive.names()))
         #expect(try new.backup().hasOldMacsBackup())
+    }
+
+    @Test(arguments: [false, true])
+    func anOldMacThatKeepsRunningRemovesWhatOnlyTheNewOneStillHas(
+        newMacHasTurnedOn: Bool
+    ) async throws {
+        let old = try Mac()
+        let video = try old.addVideo()
+        try await old.turnOn()
+        try await old.copy()
+        #expect(try old.onDrive() == [video])
+        let new = try await old.restored()
+        if newMacHasTurnedOn { try await new.turnOn() }
+
+        let nextWeek = day.addingTimeInterval(8 * 86_400)
+        try old.cleanUp(on: .light, at: nextWeek)
+        try await old.copy()
+        try new.cleanUp(on: .light, at: nextWeek)
+
+        #expect(try new.database.mediaFilePaths() == [video])
+        #expect(!new.has(video))
+        #expect(!new.drive.names().contains { $0.hasSuffix(video) })
+        await #expect(throws: RestoreError.notOnDrive(video)) { try await new.play(video) }
+    }
+
+    @Test(arguments: [false, true])
+    func theNewMacKeepsPlayingWhileTheOldOneIsQuitOrOnceItHasItsOwnCopies(
+        oldMacIsQuit: Bool
+    ) async throws {
+        let old = try Mac()
+        let video = try old.addVideo()
+        try await old.turnOn()
+        try await old.copy()
+        let new = try await old.restored()
+        if !oldMacIsQuit {
+            try await new.turnOn()
+            #expect(try await new.copy().count == RecordingsCount())
+        }
+
+        let nextWeek = day.addingTimeInterval(8 * 86_400)
+        if !oldMacIsQuit {
+            try old.cleanUp(on: .light, at: nextWeek)
+            try await old.copy()
+            #expect(try old.onDrive().isEmpty)
+        }
+        try new.cleanUp(on: .light, at: nextWeek)
+
+        #expect(!new.has(video))
+        #expect(try await new.play(video) == Data("video".utf8))
     }
 
     @Test func eachMacOnlyTouchesItsOwnFiles() async throws {
