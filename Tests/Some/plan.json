@@ -1,12 +1,9 @@
 {
-  "label": "two windows at once 20 times",
-  "commit": "589a86fe0bf7df0e7217944590ef88f7246c164a",
+  "label": "full disk images",
+  "commit": "d74a881a49c97cd5c6ea3d4bdcadecccdc5d236d",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "repeat-one-test.sh",
-  "arguments": [
-    "[./]aCoveredPageIsNotInThePictureOfThePageOverIt[(/]",
-    "20"
-  ]
+  "script": "full-disk-images.sh",
+  "arguments": []
 }
