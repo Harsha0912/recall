@@ -355,7 +355,7 @@ A chunk that is being transcribed at that moment still finishes. If its audio wa
 
 Once a delete finishes, the deleted items no longer show up in new searches, a newly opened Timeline or answers to AI apps, and Recall can't open them any more. "Known limits" says more about copies on the disk. With a large history, a delete can take ten seconds or more. Part of that time is Recall waiting for the drive to really store the changes, which helps protect your history in a power cut.
 
-Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text, transcripts and pins are deleted after 90 days (`storage.textRetentionDays`). Sound and video that Recall kept while nothing could be saved, and still can't add to the database, stay longer. `recall delete` with a long enough `--last` removes them, and so does **Delete Recent** within the last day. To run it now:
+Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text, transcripts and pins are deleted after 90 days (`storage.textRetentionDays`). Sound and video that Recall kept while nothing could be saved, and still can't add to the database, stay longer. `recall delete` removes those from the last 7 days, and **Delete Recent** those from the last day. Until Recall can add them to the database, nothing in the app removes older ones. To run it now:
 
 ```sh
 recall retention run --dry-run   # says what it would delete
