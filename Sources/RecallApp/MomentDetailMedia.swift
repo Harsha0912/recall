@@ -109,11 +109,29 @@ struct MomentDetailSnapshot: Sendable {
     static func opening(in frames: [FrameRecord], for moment: Moment, database: RecallDatabase)
         async -> Int?
     {
-        MomentDetailTimeline.opening(in: frames, at: moment.timestamp)
+        guard !frames.isEmpty else { return nil }
+        let start = moment.timestamp
+        let reach = MomentDetailTimeline.firstPictureDelay + MomentDetailTimeline.unreadPageLimit
+        guard
+            let times = try? database.moments.pageTimes(
+                of: moment.id,
+                from: start,
+                to: start.addingTimeInterval(reach)
+            )
+        else { return MomentDetailTimeline.opening(in: frames, at: start, next: start) }
+        return MomentDetailTimeline.opening(
+            in: frames,
+            at: start,
+            seenUntil: times.lastChange,
+            next: times.next
+        )
     }
 }
 
 enum MomentDetailTimeline {
+    static let firstPictureDelay: TimeInterval = 5
+    static let unreadPageLimit: TimeInterval = 10
+
     static func frames(_ frames: [FrameRecord], near time: Date) -> [FrameRecord] {
         let ordered = frames.sorted { $0.capturedAt < $1.capturedAt }
         guard let anchor = nearest(in: ordered, to: time),
@@ -133,8 +151,23 @@ enum MomentDetailTimeline {
         return Array(sameDisplay[first...last])
     }
 
-    static func opening(in frames: [FrameRecord], at time: Date) -> Int? {
-        nearest(in: frames, to: time)
+    static func opening(
+        in frames: [FrameRecord],
+        at time: Date,
+        seenUntil: Date? = nil,
+        next: Date? = nil
+    ) -> Int? {
+        guard let closest = nearest(in: frames, to: time) else { return nil }
+        let soonAfter = frames.indices.filter { index in
+            let frame = frames[index]
+            guard frame.displayID == frames[closest].displayID,
+                (0...firstPictureDelay).contains(frame.capturedAt.timeIntervalSince(time))
+            else { return false }
+            if let seenUntil, frame.capturedAt <= seenUntil { return true }
+            guard let next else { return true }
+            return next.timeIntervalSince(frame.capturedAt) >= unreadPageLimit
+        }
+        return soonAfter.min { frames[$0].capturedAt < frames[$1].capturedAt } ?? closest
     }
 
     private static func nearest(in frames: [FrameRecord], to time: Date) -> Int? {

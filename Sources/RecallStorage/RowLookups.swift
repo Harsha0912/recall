@@ -23,6 +23,35 @@ extension MomentStore {
             return found
         }
     }
+
+    package func pageTimes(of id: UUID, from start: Date, to end: Date) throws -> PageTimes {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT timestamp, updated_at, id = ?3 FROM moments
+                WHERE timestamp >= ?1 AND timestamp < ?2
+                    AND (id = ?3 OR \(Self.originalSQL("")))
+                ORDER BY timestamp
+                """
+            )
+            try TimeRange.bind(start, end, to: statement)
+            try statement.bind(id.uuidString, at: 3)
+            var times = PageTimes()
+            while try statement.step() {
+                if statement.int(at: 2) == 1 {
+                    times.lastChange = statement.isNull(at: 1) ? nil : statement.date(at: 1)
+                } else if times.next == nil {
+                    times.next = statement.date(at: 0)
+                }
+            }
+            return times
+        }
+    }
+}
+
+package struct PageTimes: Equatable, Sendable {
+    package var lastChange: Date?
+    package var next: Date?
 }
 
 extension TranscriptStore {

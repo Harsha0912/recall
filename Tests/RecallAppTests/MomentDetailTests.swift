@@ -67,6 +67,24 @@ private func openingOffset(_ frames: [FrameRecord]) -> TimeInterval? {
     #expect(openingOffset([detailFrame(-40), detailFrame(40)]) == nil)
 }
 
+@Test func aPictureCloseBeforeTheNextPageCountsOnlyWhileThisPageWasStillRead() {
+    let frames = [detailFrame(-1), detailFrame(3)]
+    func opening(seenUntil: TimeInterval? = nil, next: TimeInterval) -> Int? {
+        MomentDetailTimeline.opening(
+            in: frames,
+            at: detailTime,
+            seenUntil: seenUntil.map { detailTime.addingTimeInterval($0) },
+            next: detailTime.addingTimeInterval(next)
+        )
+    }
+    #expect(opening(next: 5.5) == 0)
+    #expect(opening(next: 12.5) == 0)
+    #expect(opening(next: 13) == 1)
+    #expect(opening(seenUntil: 2, next: 5.5) == 0)
+    #expect(opening(seenUntil: 3, next: 5.5) == 1)
+    #expect(opening(next: 0) == 0)
+}
+
 @Test func matchingAudioIsLimitedToItsTranscriptAndAvailableDuration() {
     let segment = AudioSegment(
         id: 7,

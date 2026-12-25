@@ -191,6 +191,36 @@ struct SearchPicturesTests {
         #expect(left.frame.capturedAt == fixture.start.addingTimeInterval(19.75))
     }
 
+    @Test(arguments: ["hidden", "emptied"])
+    func aHiddenOrEmptiedNextPageStillCountsAsTheNextPage(_ kind: String) async throws {
+        let fixture = try TimelineFixture()
+        defer { fixture.clean() }
+        let context = fixture.context
+        if kind == "hidden" {
+            try JSONSerialization.data(withJSONObject: ["claudeHiddenBundleIDs": ["test.Vault"]])
+                .write(to: context.dataDirectory.appendingPathComponent("config.json"))
+        }
+        let page = try fixture.moment(20, app: "After")
+        let neighbor = try fixture.moment(26, app: "Vault")
+        if kind == "emptied" {
+            guard case .screen(var emptied) = neighbor.source else { return }
+            emptied.windowTitle = ""
+            emptied.text = ""
+            try context.database.moments.update(emptied)
+        }
+        try await fixture.movie(19, first: 0xFFFF_0000, second: 0xFFFF_0000)
+        try await fixture.movie(22, first: 0xFF00_00FF, second: 0xFF00_00FF)
+
+        let picture = await SearchPictureReader(context: context).picture(for: page)
+        let model = MomentDetailModel()
+        defer { model.stop() }
+        await model.load(item: page, context: context)
+
+        let expected = fixture.start.addingTimeInterval(19.75)
+        #expect(picture?.frame.capturedAt == expected)
+        #expect(model.frame?.capturedAt == expected)
+    }
+
     @Test func aMomentThatIsStillGrowingKeepsItsPicture() async throws {
         let fixture = try TimelineFixture()
         defer { fixture.clean() }
