@@ -36,14 +36,6 @@ private func makeTools(_ folder: URL, meaning: Bool) async throws -> MCPTools {
     return MCPTools(queries: queries, dataFolder: folder.path)
 }
 
-private func answer(_ tools: MCPTools, _ arguments: [String: JSONValue]) async throws -> String {
-    let result = await tools.call("search", arguments: arguments)
-    guard case .array(let blocks) = result.objectValue?["content"] else {
-        throw APIError.badRequest("Missing content")
-    }
-    return try #require(blocks.first?.objectValue?["text"]?.stringValue)
-}
-
 private func reply(_ json: String) throws -> SearchReply {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
