@@ -1,0 +1,128 @@
+diff --git a/Sources/RecallAudio/Diarizer.swift b/Sources/RecallAudio/Diarizer.swift
+index 9ec2b1275..b04ca0bc0 100644
+--- a/Sources/RecallAudio/Diarizer.swift
++++ b/Sources/RecallAudio/Diarizer.swift
+@@ -15,11 +15,5 @@ public struct SpeakerTurn: Equatable, Sendable {
+ public protocol Diarizer: Sendable {
+     func prepare() async throws
+ 
+-    func downloadIfMissing() async throws
+-
+     func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn]
+ }
+-
+-extension Diarizer {
+-    public func downloadIfMissing() async throws {}
+-}
+diff --git a/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift b/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
+index a89ba6644..5a2026597 100644
+--- a/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
++++ b/Sources/RecallAudio/Engines/FluidOfflineDiarizer.swift
+@@ -24,23 +24,6 @@ public actor FluidOfflineDiarizer: Diarizer {
+         _ = try await loadedManager()
+     }
+ 
+-    public func downloadIfMissing() async throws {
+-        guard !Self.isDownloaded(in: DiarizerModels.defaultModelsDirectory()) else { return }
+-        _ = try await loadedManager()
+-        manager = nil
+-    }
+-
+-    static func isDownloaded(in folder: URL) -> Bool {
+-        let files = FileManager.default
+-        return ModelNames.OfflineDiarizer.requiredModels.allSatisfy { name in
+-            let model = folder.appendingPathComponent(name)
+-            guard name.hasSuffix(".mlmodelc") else { return files.fileExists(atPath: model.path) }
+-            let inside = (try? files.subpathsOfDirectory(atPath: model.path)) ?? []
+-            return inside.contains("coremldata.bin")
+-                && !inside.contains { $0.hasSuffix(".partial") }
+-        }
+-    }
+-
+     public func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
+         let manager = try await loadedManager()
+         self.manager = nil
+diff --git a/Sources/RecallAudio/SpeakerRelabel.swift b/Sources/RecallAudio/SpeakerRelabel.swift
+index ac8ffccc7..510202f5a 100644
+--- a/Sources/RecallAudio/SpeakerRelabel.swift
++++ b/Sources/RecallAudio/SpeakerRelabel.swift
+@@ -8,7 +8,10 @@ public enum SpeakerRelabel {
+         stretchStart: Date,
+         labels: inout SpeakerLabels
+     ) -> [TranscriptRecord] {
+-        let records = renamable(records)
++        let records = records.filter { record in
++            guard let label = record.speaker else { return true }
++            return SpeakerLabels.isNumbered(label)
++        }
+         guard !records.isEmpty, !turns.isEmpty else { return [] }
+         let offlineIDs = speakerIDs(for: records, turns: turns, stretchStart: stretchStart)
+         let names = newNames(
+@@ -29,18 +32,6 @@ public enum SpeakerRelabel {
+         return changed
+     }
+ 
+-    static func canChange(_ records: [TranscriptRecord]) -> Bool {
+-        let records = renamable(records)
+-        return records.count > 1 || records.contains { $0.speaker == nil }
+-    }
+-
+-    private static func renamable(_ records: [TranscriptRecord]) -> [TranscriptRecord] {
+-        records.filter { record in
+-            guard let label = record.speaker else { return true }
+-            return SpeakerLabels.isNumbered(label)
+-        }
+-    }
+-
+     private static func speakerIDs(
+         for records: [TranscriptRecord],
+         turns: [SpeakerTurn],
+diff --git a/Sources/RecallAudio/SpeechStretch.swift b/Sources/RecallAudio/SpeechStretch.swift
+index 7b12839cd..5eb995ca7 100644
+--- a/Sources/RecallAudio/SpeechStretch.swift
++++ b/Sources/RecallAudio/SpeechStretch.swift
+@@ -53,13 +53,7 @@ struct StretchRelabeler: Sendable {
+     let stream: AudioStream
+     let database: RecallDatabase
+ 
+-    func turns(for stretch: SpeechStretch, naming records: [TranscriptRecord]) async throws
+-        -> [SpeakerTurn]
+-    {
+-        guard SpeakerRelabel.canChange(records.filter(stretch.transcripts.contains)) else {
+-            try await diarizer.downloadIfMissing()
+-            return []
+-        }
++    func turns(for stretch: SpeechStretch) async throws -> [SpeakerTurn] {
+         try await diarizer.prepare()
+         return try await diarizer.speakerTurns(samples: stretch.samples)
+     }
+diff --git a/Sources/RecallAudio/StreamWorker+Stretch.swift b/Sources/RecallAudio/StreamWorker+Stretch.swift
+index 2cb35aeb0..328558063 100644
+--- a/Sources/RecallAudio/StreamWorker+Stretch.swift
++++ b/Sources/RecallAudio/StreamWorker+Stretch.swift
+@@ -46,7 +46,7 @@ extension StreamWorker {
+         guard let relabeler, generation == stretchGeneration else { return }
+         do {
+             let records = try relabeler.records(for: finished)
+-            let turns = try await relabeler.turns(for: finished, naming: records)
++            let turns = try await relabeler.turns(for: finished)
+             guard generation == stretchGeneration else { return }
+             let result = try relabeler.apply(
+                 records,
+diff --git a/Tests/RecallBench/SpeechProof.swift b/Tests/RecallBench/SpeechProof.swift
+index 910348c24..6c4df3716 100644
+--- a/Tests/RecallBench/SpeechProof.swift
++++ b/Tests/RecallBench/SpeechProof.swift
+@@ -30,12 +30,6 @@ actor CountedDiarizer: Diarizer {
+ 
+     init(_ inner: (any Diarizer)?) { self.inner = inner }
+ 
+-    func downloadIfMissing() async throws {
+-        let start = Clock.wall()
+-        try await inner?.downloadIfMissing()
+-        looks.append((Clock.wall() - start) * 1_000)
+-    }
+-
+     func prepare() async throws { try await inner?.prepare() }
+ 
+     func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {

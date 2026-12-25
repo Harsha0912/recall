@@ -1,0 +1,42 @@
+{
+  "voices": [],
+  "sentences": [
+    "The train was late again, so I walked the last part.",
+    "Could you bring the green folder on Monday?",
+    "We painted the kitchen in a lighter yellow.",
+    "He left his umbrella under the table in the cafe.",
+    "The recipe needs two eggs and a little more flour.",
+    "I would rather start early and finish before lunch.",
+    "Sounds good to me.",
+    "The museum is closed on the first Tuesday of the month.",
+    "Maybe we should ask the neighbours first.",
+    "There was snow on the hills when we arrived yesterday."
+  ],
+  "seeds": [
+    85066188,
+    94234732,
+    35933604,
+    84210532,
+    51259608,
+    42220921,
+    46398446,
+    8720151,
+    78235492,
+    455308,
+    38780067,
+    72500992,
+    85475121,
+    31414646,
+    56926554,
+    41664831,
+    79141935,
+    4921797,
+    123805,
+    29397976
+  ],
+  "noise": [
+    0.0005,
+    0.002,
+    0.005
+  ]
+}

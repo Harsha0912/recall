@@ -1,0 +1,153 @@
+{
+  "voice": "Samantha",
+  "sentences": [
+    {
+      "text": "Yes.",
+      "lines": 1
+    },
+    {
+      "text": "I moved the meeting to Thursday because the room was taken.",
+      "lines": 1
+    },
+    {
+      "text": "No.",
+      "lines": 1
+    },
+    {
+      "text": "Can you send me the second version of the drawing?",
+      "lines": 1
+    },
+    {
+      "text": "Right.",
+      "lines": 1
+    },
+    {
+      "text": "The garden needs water twice a week in summer.",
+      "lines": 1
+    },
+    {
+      "text": "That sounds good to me. Let me know when you get home.",
+      "lines": 2
+    },
+    {
+      "text": "Okay.",
+      "lines": 1
+    },
+    {
+      "text": "Put the blue box on the lower shelf next to the door.",
+      "lines": 1
+    },
+    {
+      "text": "He was late. They started without him.",
+      "lines": 2
+    }
+  ],
+  "soundSeed": 41,
+  "noiseSeed": 1,
+  "talkPause": [
+    0.2,
+    0.7
+  ],
+  "conversationPause": [
+    3,
+    15
+  ],
+  "wordLines": [
+    {
+      "voice": "Samantha",
+      "text": "Yes.",
+      "pause": 8.0
+    },
+    {
+      "voice": "Samantha",
+      "text": "I moved the meeting to Thursday because the room was taken.",
+      "pause": 9.0
+    },
+    {
+      "voice": "Daniel",
+      "text": "No.",
+      "pause": 7.0
+    },
+    {
+      "voice": "Samantha",
+      "text": "Can you send me the second version of the drawing?",
+      "pause": 0.5
+    },
+    {
+      "voice": "Daniel",
+      "text": "Of course. I will send it before lunch, together with the list.",
+      "pause": 0.4
+    },
+    {
+      "voice": "Samantha",
+      "text": "Thank you. Please add the new kitchen window as well.",
+      "pause": 0.6
+    },
+    {
+      "voice": "Daniel",
+      "text": "The window is already in the drawing. Only the door is missing.",
+      "pause": 0.5
+    },
+    {
+      "voice": "Samantha",
+      "text": "Then we can show it to the builder on Friday morning.",
+      "pause": 0.3
+    },
+    {
+      "voice": "Daniel",
+      "text": "Friday works for me, but not before ten o'clock.",
+      "pause": 10.0
+    },
+    {
+      "voice": "Karen",
+      "text": "He was late. They started without him.",
+      "pause": 6.0
+    },
+    {
+      "voice": "Karen",
+      "text": "The garden needs water twice a week in summer.",
+      "pause": 0.3
+    },
+    {
+      "voice": "Karen",
+      "text": "Put the blue box on the lower shelf next to the door.",
+      "pause": 0.4
+    },
+    {
+      "voice": "Karen",
+      "text": "The old bridge is closed until the end of the month.",
+      "pause": 0.3
+    },
+    {
+      "voice": "Karen",
+      "text": "There were about forty people in the hall when the music stopped.",
+      "pause": 0.5
+    },
+    {
+      "voice": "Karen",
+      "text": "She wrote the letter by hand and posted it the same evening.",
+      "pause": 0.4
+    },
+    {
+      "voice": "Karen",
+      "text": "The recipe asks for two eggs, a cup of flour and a little salt.",
+      "pause": 0.3
+    },
+    {
+      "voice": "Karen",
+      "text": "We counted twelve swans on the lake before breakfast.",
+      "pause": 0.4
+    },
+    {
+      "voice": "Karen",
+      "text": "The last bus goes at eleven, so we should leave soon.",
+      "pause": 12.0
+    },
+    {
+      "voice": "Daniel",
+      "text": "Okay.",
+      "pause": 9.0
+    }
+  ],
+  "wordSeed": 77
+}
