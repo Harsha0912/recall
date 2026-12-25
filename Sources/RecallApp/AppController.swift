@@ -10,6 +10,7 @@ final class AppController {
 
     var onChange: (MenuState) -> Void = { _ in }
     var onSave: () -> Void = {}
+    private weak var watcher: RecordingObservation?
 
     init(control: RecordingControl) {
         self.control = control
@@ -108,7 +109,13 @@ final class AppController {
         }
     }
 
+    func follow(_ watcher: RecordingObservation) {
+        self.watcher = watcher
+        controlChanged(watcher.initial)
+    }
+
     func controlChanged(_ newState: RecordingState) {
+        watcher?.recheckIfDifferent(from: newState)
         state.control = newState
         state.pausedUntil = newState.pausedUntil
         onChange(state)

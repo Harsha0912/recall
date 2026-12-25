@@ -474,3 +474,80 @@ func aPauseThatCannotBeSavedStillPausesTheApp(timed: Bool) throws {
     #expect(controller.state.lostChoiceNotice == nil)
     #expect(UpdateWait.keepingPause(controller.control) == nil)
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(5)), arguments: [true, false])
+func theMenuNoticesThatAnotherWayUndidItsClick(clicksPause: Bool) async throws {
+    let controller = makeController(saved: RecordingState(paused: !clicksPause))
+    let control = controller.control
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let watcher = control.observe { state in
+        Task { @MainActor in controller.controlChanged(state) }
+    }
+    defer { watcher.cancel() }
+    controller.follow(watcher)
+
+    try controller.perform(clicksPause ? .pause : .resume)
+    #expect(controller.state.control.paused == clicksPause)
+    try control.update { $0.paused = !clicksPause }
+
+    while controller.state.control.paused == clicksPause {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(controller.state.control == control.currentOrPaused())
+}
+
+private func unlessOvertaken(_ change: () throws -> Void) throws {
+    do {
+        try change()
+    } catch let error as RecordingControlError where error.isUnsavedChange {}
+}
+
+@MainActor
+private final class Deliveries {
+    var count = 0
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(5)))
+func quickChangesFromTheMenuAndAnotherWaySettleOnTheFile() async throws {
+    let controller = makeController()
+    let control = controller.control
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let told = Deliveries()
+    let watcher = control.observe { state in
+        Task { @MainActor in
+            told.count += 1
+            controller.controlChanged(state)
+        }
+    }
+    defer { watcher.cancel() }
+    controller.follow(watcher)
+
+    let another = Task.detached {
+        for step in 0..<90 {
+            try unlessOvertaken {
+                _ = try control.update {
+                    $0.paused = step.isMultiple(of: 3)
+                    $0.callMode = step.isMultiple(of: 2)
+                }
+            }
+            try await Task.sleep(for: .milliseconds(13))
+        }
+    }
+    for step in 0..<60 {
+        try unlessOvertaken {
+            try controller.perform(step.isMultiple(of: 2) ? .pause : .resume)
+        }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    try await another.value
+
+    while controller.state.control != control.currentOrPaused() {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    let before = told.count
+    try await Task.sleep(for: .seconds(3))
+    #expect(told.count - before <= 2)
+    #expect(controller.state.control == control.currentOrPaused())
+}
