@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u -o pipefail
 out=$(mktemp -d "$RUNNER_TEMP/restore-pages.XXXXXX")
-test_file=Tests/RecallAppTests/RestorePagePicturesTests.swift
+test_file=$PWD/Tests/RecallAppTests/RestorePagePicturesTests.swift
 [ -e "$test_file" ] && { echo "The test file is already there."; exit 2; }
 trap 'rm -f "$test_file"' EXIT
 cat > "$out/hand.swift" <<'HAND'
@@ -115,9 +115,17 @@ private struct NoConnection: Error, CustomStringConvertible {
 
     var window: NSWindow? { NSApp.windows.first { $0 is RecoveryCodeWindow && $0.isVisible } }
 
+    static let steps: FileHandle? = {
+        let size = ProcessInfo.processInfo.environment["PAGE_SIZE"] ?? "none"
+        let file = folder + "/" + size + "-steps.txt"
+        FileManager.default.createFile(atPath: file, contents: nil)
+        return FileHandle(forWritingAtPath: file)
+    }()
+
     static func say(_ line: String) {
         print(line)
         fflush(stdout)
+        try? steps?.write(contentsOf: Data((line + "\n").utf8))
     }
 
     func check(_ isRight: Bool, _ what: String) {
@@ -186,6 +194,7 @@ private struct NoConnection: Error, CustomStringConvertible {
             onClose: { [weak self] in self?.isClosed = true },
             content: content
         )
+        Self.say("     step: opened \(name)")
         window?.sharingType = .readOnly
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -349,22 +358,31 @@ private struct NoConnection: Error, CustomStringConvertible {
 }
 
 @MainActor @Test func restorePagePictures() async throws {
+    Page.say("     step: the test has started")
     let wanted = ProcessInfo.processInfo.environment["PAGE_SIZE"] ?? ""
     let sides = wanted.split(separator: "x").compactMap { Int($0) }
     try #require(sides.count == 2)
     KeptMainLoop.keep()
+    for _ in 0..<2_000 where !KeptMainLoop.isKept {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(KeptMainLoop.isKept)
+    Page.say("     step: the main loop is kept")
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.regular)
     NSApp.finishLaunching()
+    await Page.live(0.5)
+    Page.say("     step: finished launching, events are handled")
     let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
     let modes =
         CGDisplayCopyAllDisplayModes(CGMainDisplayID(), options) as? [CGDisplayMode] ?? []
     func distance(_ mode: CGDisplayMode) -> Int {
         abs(mode.width - sides[0]) + abs(mode.height - sides[1])
     }
-    let mode = modes.filter { $0.width >= 1000 && $0.height >= 600 }
+    let mode = modes.filter { $0.width >= 1000 && $0.height >= 500 }
         .min { (distance($0), -$0.pixelWidth) < (distance($1), -$1.pixelWidth) }
     if let mode { CGDisplaySetDisplayMode(CGMainDisplayID(), mode, nil) }
+    Page.say("     step: asked for the screen size")
     await Page.live(4)
     let size = NSScreen.screens.first?.frame.size ?? .zero
     Page.say("     screen \(size), room \(NSScreen.screens.first?.visibleFrame ?? .zero)")
@@ -405,18 +423,67 @@ private enum Words {
     static let after: [String] = []
 }
 WORDS
+cat > "$out/runner.py" <<'RUNNER'
+import os, signal, subprocess, sys, time
+
+limit, log, words = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
+
+
+def below(root):
+    rows = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    children, names = {}, {}
+    for row in rows.splitlines():
+        pid, parent, name = row.split(None, 2)
+        children.setdefault(int(parent), []).append(int(pid))
+        names[int(pid)] = name
+    found, waiting = [], [root]
+    while waiting:
+        pid = waiting.pop()
+        found.append(pid)
+        waiting += children.get(pid, [])
+    return [(pid, names.get(pid, "?")) for pid in found]
+
+
+with open(log, "wb") as output:
+    process = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
+    try:
+        code = process.wait(timeout=limit)
+        code = 128 - code if code < 0 else code
+    except subprocess.TimeoutExpired:
+        code = 124
+        started = below(process.pid)
+        print(f"     still running after {limit} s:", flush=True)
+        for pid, name in started:
+            print(f"     {pid} {name[:150]}", flush=True)
+        for pid, name in started:
+            if "testing-helper" in name or "xctest" in name:
+                sample = subprocess.run(["/usr/bin/sample", str(pid), "2", "-mayDie"], capture_output=True, text=True)
+                print("\n".join("     " + row[:180] for row in sample.stdout.splitlines()[:70]), flush=True)
+        for pid, _ in started:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.wait()
+        time.sleep(1)
+sys.exit(code)
+RUNNER
 xcrun swiftc -swift-version 5 -O "$out/hand.swift" -o "$out/hand" || exit 1
 echo "macOS $(sw_vers -productVersion)"; "$out/hand" trust; "$out/hand" modes
-perl -e 'alarm shift; exec @ARGV' 900 swift build --build-tests -Xswiftc -enable-incremental-file-hashing --disable-index-store -debug-info-format none \
-  > "$out/build.log" 2>&1 || { grep -E 'error:' "$out/build.log" | sort -u | head -20; tail -5 "$out/build.log"; exit 1; }
+limited() { /usr/bin/python3 -I "$out/runner.py" "$@"; }
+flags=(-Xswiftc -enable-incremental-file-hashing --disable-index-store -debug-info-format none)
+limited 900 "$out/build.log" swift build --build-tests "${flags[@]}" \
+  || { grep -E 'error:' "$out/build.log" | sort -u | head -20; tail -5 "$out/build.log"; exit 1; }
 ran=0; failed=0
-for size in ${*:-1024x640 1440x900}; do
+for size in ${*:-1024x576 1024x768 1600x900}; do
   echo "== $size"
-  PAGE_OUT="$out" PAGE_SIZE="$size" perl -e 'alarm shift; exec @ARGV' 300 \
-    swift test --skip-build --no-parallel --filter '^RecallAppTests\.restorePagePictures' > "$out/$size.log" 2>&1
+  export PAGE_OUT="$out" PAGE_SIZE="$size"
+  limited 240 "$out/$size.log" swift test --skip-build "${flags[@]}" --no-parallel \
+    --filter '^RecallAppTests\.restorePagePictures'
   code=$?
-  counted=$(sed -n 's/^COUNTED \([0-9]*\) \([0-9]*\)$/\1 \2/p' "$out/$size.log" | tail -1)
-  grep -E '^(ok  |RED |     )|^✘|error:' "$out/$size.log"
+  steps="$out/$size-steps.txt"; touch "$steps"
+  grep -vE '^COUNTED ' "$steps"; grep -E '^✘|error:' "$out/$size.log"
+  counted=$(sed -n 's/^COUNTED \([0-9]*\) \([0-9]*\)$/\1 \2/p' "$steps" | tail -1)
   if [ -n "$counted" ] && [ $code = 0 ]; then
     ran=$((ran + ${counted% *})); failed=$((failed + ${counted#* }))
   else
@@ -432,5 +499,6 @@ for picture in *.png; do
   /usr/bin/base64 -b 1000 -i "$file"
   echo "PICTURE END"
 done
+rm -f "$test_file"
 echo "CHECKS: $ran ran, $failed failed"
 [ "$failed" = 0 ]
