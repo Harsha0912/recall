@@ -23,10 +23,14 @@ Each open AI chat has its own `recall mcp`. It kept the history open until the c
 
 The first question after five quiet minutes waits for the history to open, and a search by meaning waits for the model to start.
 
-Two rare cases where a chat that kept the history open would still have answered fully:
+Cases where a chat that kept the history open would still have answered fully:
 
 - The disk is full and Recall isn't running. Opening needs a little space, so the helper says it couldn't open the history and tries again at the next question.
 - The question comes at the moment an update replaces the program. Search then uses keywords until the next quiet time.
+- An update brought a new layout while the history was closed. This helper can't read it, says so, and asks for a new session, also at every later question. An open helper would have held that layout up instead.
+- An update brought another search model. Search then uses keywords until a new session starts.
+
+"Uses keywords" is about the usual search. A question that asks only for search by meaning gets an error instead.
 
 ## Older helpers
 
