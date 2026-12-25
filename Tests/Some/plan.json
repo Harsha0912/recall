@@ -1,9 +1,9 @@
 {
-  "label": "window pictures",
-  "commit": "6926e41db37b487cfaec5655fe682f0f240e1b10",
+  "label": "See-through window in a picture",
+  "commit": "689c022fe46b46ce4d4ebe8b71f1ecd40c711396",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "restore-pages-rehearsal.sh",
+  "script": "see-through-window.sh",
   "arguments": []
 }
