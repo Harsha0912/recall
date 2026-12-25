@@ -1,6 +1,7 @@
 import Foundation
 import RecallTestSupport
 import Testing
+import os
 
 @testable import RecallEmbeddings
 
@@ -58,7 +59,7 @@ import Testing
         body: """
             read -r line
             exec 0<&-
-            echo '{"ready":true}'
+            echo '{"ready":true,"model":"fake-worker"}'
             read -r release < "$0.gate"
             """
     )
@@ -96,7 +97,7 @@ import Testing
         body: """
             read -r line
             exec 0<&-
-            echo '{"ready":true}'
+            echo '{"ready":true,"model":"fake-worker"}'
             exit 3
             """
     )
@@ -193,7 +194,7 @@ private struct GatedWorker {
                       echo "$line" >> "$0.texts"
                       read -r release < "$0.gate"
                       echo '{"vector":[0.6,0.8]}' ;;
-                    *) echo '{"ready":true}' ;;
+                    *) echo '{"ready":true,"model":"fake-worker"}' ;;
                   esac
                 done
                 """
@@ -205,8 +206,8 @@ private struct GatedWorker {
         log = URL(fileURLWithPath: script.executable.path + ".texts")
     }
 
-    func engine() -> WorkerEmbeddingEngine {
-        script.engine(requestTimeout: patience)
+    func engine(quietLimit: Duration? = nil) -> WorkerEmbeddingEngine {
+        script.engine(requestTimeout: patience, quietLimit: quietLimit)
     }
 
     func release(_ count: Int) {
@@ -298,7 +299,7 @@ private func until(_ ready: () async -> Bool) async throws {
                   number=${line#*number-}
                   number=${number%%-*}
                   echo "{\\"vector\\":[$number,1]}" ;;
-                *) echo '{"ready":true}' ;;
+                *) echo '{"ready":true,"model":"fake-worker"}' ;;
               esac
             done
             """
@@ -322,4 +323,181 @@ private func until(_ ready: () async -> Bool) async throws {
 
     #expect(script.launches() == 1)
     await (engine as any EmbeddingEngine).stop()
+}
+
+private final class Gate: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: false)
+
+    var isOpen: Bool { state.withLock { $0 } }
+
+    func open() { state.withLock { $0 = true } }
+
+    func openedFirst() -> Bool {
+        state.withLock { isOpen in
+            defer { isOpen = true }
+            return !isOpen
+        }
+    }
+}
+
+@Test func aQuietWorkerIsLetGoAndTheNextCallGetsAFreshOne() async throws {
+    let worker = try FakeWorkerScript()
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine(requestTimeout: patience, quietLimit: .milliseconds(20))
+    let gate = Gate()
+    await engine.onLettingGo { try? await until { gate.isOpen } }
+
+    _ = try await engine.embed(["first"], as: .query)
+    let first = try #require(await engine.workerProcessIdentifier)
+    gate.open()
+
+    try await until { await engine.workerProcessIdentifier == nil }
+    try await until { kill(first, 0) != 0 && errno == ESRCH }
+    #expect(try await engine.embed(["next"], as: .query) == [[0.6, 0.8]])
+    #expect(worker.launches() == 2)
+    await engine.stop()
+}
+
+@Test func aCallLongerThanTheQuietLimitKeepsItsWorker() async throws {
+    let worker = try FakeWorkerScript(
+        body: """
+            while IFS= read -r line; do
+              case "$line" in
+                *'"text"'*) sleep 1; echo '{"vector":[0.6,0.8]}' ;;
+                *) echo '{"ready":true,"model":"fake-worker"}' ;;
+              esac
+            done
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine(requestTimeout: patience, quietLimit: .milliseconds(20))
+
+    #expect(try await engine.embed(["slow", "slow"], as: .query).count == 2)
+
+    #expect(worker.launches() == 1)
+    await engine.stop()
+}
+
+@Test func aCallThatArrivesWhileItsWorkerIsEndingKeepsThatWorker() async throws {
+    let worker = try FakeWorkerScript()
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine(requestTimeout: patience, quietLimit: .milliseconds(20))
+    let ending = Gate()
+    let late = OSAllocatedUnfairLock<Task<[[Float]], any Error>?>(initialState: nil)
+    await engine.onLettingGo { [weak engine] in
+        guard let engine, ending.openedFirst() else { return }
+        let call = Task { try await engine.embed(["late"], as: .query) }
+        await Task.detached {
+            try? await until { await engine.callsWaiting == 1 }
+        }.value
+        late.withLock { $0 = call }
+    }
+
+    _ = try await engine.embed(["first"], as: .query)
+    try await until { late.withLock { $0 != nil } }
+    let call = try #require(late.withLock { $0 })
+
+    #expect(try await call.value == [[0.6, 0.8]])
+    #expect(worker.launches() == 1)
+    await engine.stop()
+}
+
+@Test func aShortCallThatEndsFirstLeavesTheWorkerToALongerOne() async throws {
+    let worker = try GatedWorker()
+    defer { worker.close() }
+    let engine = worker.engine(quietLimit: .milliseconds(1))
+
+    async let long = engine.embed(["first", "second", "third"], as: .document)
+    try await until { worker.texts() == ["first"] }
+    async let short = engine.embed(["question"], as: .query)
+    try await until { await engine.callsWaiting == 1 }
+    worker.release(2)
+    #expect(try await short.count == 1)
+    try await until { worker.texts() == ["first", "question", "second"] }
+    try await Task.sleep(for: .milliseconds(500))
+    worker.release(2)
+
+    #expect(try await long.count == 3)
+    #expect(worker.script.launches() == 1)
+    await (engine as any EmbeddingEngine).stop()
+}
+
+@Test func callsAroundTheMomentAWorkerEndsAllGetTheirVectors() async throws {
+    let worker = try FakeWorkerScript()
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine(requestTimeout: patience, quietLimit: .milliseconds(2))
+
+    for round in 0..<40 {
+        #expect(try await engine.embed(["round \(round)"], as: .query) == [[0.6, 0.8]])
+        try await Task.sleep(for: .microseconds(round * 100))
+    }
+    await engine.stop()
+}
+
+@Test func twoCallsAtOnceAfterAQuietTimeShareOneFreshWorker() async throws {
+    let gate = FileManager.default.temporaryDirectory
+        .appendingPathComponent("worker-gate-\(UUID().uuidString)")
+    try Data().write(to: gate)
+    defer { try? FileManager.default.removeItem(at: gate) }
+    let worker = try FakeWorkerScript(
+        body: "while [ ! -e '\(gate.path)' ]; do sleep 0.05; done\n"
+            + FakeWorkerScript.standardBody
+    )
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine(requestTimeout: patience, quietLimit: .milliseconds(20))
+    _ = try await engine.embed(["first"], as: .query)
+    try await until { await engine.workerProcessIdentifier == nil }
+    try FileManager.default.removeItem(at: gate)
+
+    async let one = engine.embed(["one"], as: .query)
+    async let two = engine.embed(["two"], as: .query)
+    defer { try? Data().write(to: gate) }
+    try await until { await engine.callsWaiting == 1 }
+    try Data().write(to: gate)
+
+    #expect(try await [one, two] == [[[0.6, 0.8]], [[0.6, 0.8]]])
+    #expect(worker.launches() == 2)
+    await engine.stop()
+}
+
+@Test func withoutAQuietLimitTheWorkerStays() async throws {
+    let worker = try FakeWorkerScript()
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine()
+
+    _ = try await engine.embed(["first"], as: .document)
+    let first = await engine.workerProcessIdentifier
+    try await Task.sleep(for: .milliseconds(400))
+
+    #expect(first != nil)
+    #expect(await engine.workerProcessIdentifier == first)
+    await engine.stop()
+}
+
+@Test(arguments: [
+    (#","model":"fake-worker""#, true), (#","model":"newer-model""#, false), ("", false),
+])
+func onlyAWorkerWithTheSameModelIsUsed(model: String, isUsed: Bool) async throws {
+    let worker = try FakeWorkerScript(
+        body: """
+            while IFS= read -r line; do
+              case "$line" in
+                *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
+                *) echo '{"ready":true\(model)}' ;;
+              esac
+            done
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: worker.folder) }
+    let engine = worker.engine()
+
+    if isUsed {
+        #expect(try await engine.embed(["text"], as: .query) == [[0.6, 0.8]])
+    } else {
+        await #expect(throws: EmbeddingWorkerError.failed("the worker did not confirm the model")) {
+            try await engine.embed(["text"], as: .query)
+        }
+        #expect(await engine.workerProcessIdentifier == nil)
+    }
+    await engine.stop()
 }
