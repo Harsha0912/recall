@@ -13,61 +13,9 @@ permissions:
   contents: read
 
 jobs:
-  main-and-app:
+  quick:
     runs-on: macos-26
-    timeout-minutes: 45
-    outputs:
-      tree: ${{ steps.files.outputs.tree }}
-      reused: ${{ steps.tested.outputs.run }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Record which files are tested
-        id: files
-        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
-
-      - name: Check whether these exact files already passed
-        id: tested
-        if: github.event_name == 'push'
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: /usr/bin/python3 -IB scripts/ci_tested.py
-
-      - name: Restore the build folder
-        if: steps.tested.outputs.run == ''
-        uses: actions/cache/restore@v6
-        with:
-          path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
-          restore-keys: |
-            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
-
-      - name: Build
-        if: steps.tested.outputs.run == ''
-        timeout-minutes: 20
-        run: scripts/ci.sh build
-
-      - name: Main tests
-        if: steps.tested.outputs.run == ''
-        timeout-minutes: 8
-        run: scripts/ci.sh main
-
-      - name: App tests
-        if: steps.tested.outputs.run == ''
-        timeout-minutes: 12
-        run: scripts/ci.sh app
-
-      - name: Test MCP over stdio
-        if: steps.tested.outputs.run == ''
-        timeout-minutes: 2
-        run: scripts/ci.sh mcp
-
-  quick-and-serial:
-    runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 15
     outputs:
       tree: ${{ steps.files.outputs.tree }}
       reused: ${{ steps.tested.outputs.run }}
@@ -99,6 +47,29 @@ jobs:
         timeout-minutes: 5
         run: scripts/ci.sh quick
 
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs:
+      tree: ${{ steps.files.outputs.tree }}
+      reused: ${{ steps.tested.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Record which files are tested
+        id: files
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether these exact files already passed
+        id: tested
+        if: github.event_name == 'push'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -IB scripts/ci_tested.py
+
       - name: Restore the build folder
         if: steps.tested.outputs.run == ''
         uses: actions/cache/restore@v6
@@ -113,15 +84,98 @@ jobs:
         timeout-minutes: 20
         run: scripts/ci.sh build
 
-      - name: One-at-a-time tests
-        if: steps.tested.outputs.run == ''
-        timeout-minutes: 15
-        run: scripts/ci.sh serial
-
-      - name: Legacy frame tests
+      - name: List all tests and check how they are divided
         if: steps.tested.outputs.run == ''
         timeout-minutes: 3
-        run: scripts/ci.sh legacy
+        run: /usr/bin/python3 -IB scripts/ci_parts.py list
+
+      - name: Pack the build
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 3
+        run: |
+          set -o pipefail
+          /usr/bin/tar -cf - .build | zstd -q -T0 -3 -o "$RUNNER_TEMP/build.tar.zst"
+
+      - name: Hand over the build
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v7
+        with:
+          name: built
+          path: ${{ runner.temp }}/build.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+      - name: Hand over the list of tests
+        if: steps.tested.outputs.run == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: parts-all
+          path: ${{ runner.temp }}/parts/all.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  tests:
+    needs: build
+    if: needs.build.outputs.reused == ''
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [a, b, c, d]
+    env:
+      MAC: ${{ matrix.mac }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get the list of tests
+        uses: actions/download-artifact@v8
+        with:
+          name: parts-all
+          path: ${{ runner.temp }}/parts
+
+      - name: Stop if this Mac or its files differ
+        run: /usr/bin/python3 -IB scripts/ci_parts.py same
+
+      - name: Get the build
+        timeout-minutes: 5
+        uses: actions/download-artifact@v8
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+
+      - name: Unpack the build
+        timeout-minutes: 3
+        run: |
+          set -o pipefail
+          zstd -q -d -c "$RUNNER_TEMP/built/build.tar.zst" | /usr/bin/tar -xpf -
+
+      - name: Tests
+        timeout-minutes: 12
+        run: scripts/ci.sh "mac-$MAC"
+
+      - name: Compare what ran with the list
+        run: /usr/bin/python3 -IB scripts/ci_parts.py check "$MAC"
+
+      - name: Test MCP over stdio
+        if: matrix.mac == 'a'
+        timeout-minutes: 2
+        run: scripts/ci.sh mcp
+
+      - name: Hand over the result
+        uses: actions/upload-artifact@v7
+        with:
+          name: parts-mac-${{ matrix.mac }}
+          path: ${{ runner.temp }}/parts/mac-${{ matrix.mac }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
   package:
     if: github.event_name == 'push'
@@ -159,53 +213,43 @@ jobs:
 
   build-lint-test:
     if: always()
-    needs: [main-and-app, quick-and-serial, package]
+    needs: [quick, build, tests, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get the results
+        if: needs.tests.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: parts-*
+          path: ${{ runner.temp }}/parts
+          merge-multiple: true
+
       - name: Require every part to have passed
         env:
           EVENT: ${{ github.event_name }}
-          MAIN_AND_APP: ${{ needs.main-and-app.result }}
-          QUICK_AND_SERIAL: ${{ needs.quick-and-serial.result }}
+          REF: ${{ github.ref }}
+          QUICK: ${{ needs.quick.result }}
+          BUILD: ${{ needs.build.result }}
+          TESTS: ${{ needs.tests.result }}
           PACKAGE: ${{ needs.package.result }}
-          FIRST_TREE: ${{ needs.main-and-app.outputs.tree }}
-          SECOND_TREE: ${{ needs.quick-and-serial.outputs.tree }}
-          FIRST_REUSED: ${{ needs.main-and-app.outputs.reused }}
-          SECOND_REUSED: ${{ needs.quick-and-serial.outputs.reused }}
+          QUICK_TREE: ${{ needs.quick.outputs.tree }}
+          BUILD_TREE: ${{ needs.build.outputs.tree }}
+          QUICK_REUSED: ${{ needs.quick.outputs.reused }}
+          BUILD_REUSED: ${{ needs.build.outputs.reused }}
           RUNS: ${{ github.server_url }}/${{ github.repository }}/actions/runs
-        run: |
-          echo "main-and-app: $MAIN_AND_APP, quick-and-serial: $QUICK_AND_SERIAL, package: $PACKAGE"
-          wanted=success
-          if [[ "$EVENT" == pull_request ]]; then
-            wanted=skipped
-          fi
-          if [[ "$MAIN_AND_APP" != success || "$QUICK_AND_SERIAL" != success || "$PACKAGE" != "$wanted" ]]; then
-            echo "::error::A part of this check failed, was cancelled or didn't run."
-            exit 1
-          fi
-          if [[ ! "$FIRST_TREE" =~ ^[0-9a-f]{40}$ || "$FIRST_TREE" != "$SECOND_TREE" ]]; then
-            echo "::error::The parts didn't test the same files."
-            exit 1
-          fi
-          echo "$FIRST_TREE" > tested.txt
-          report() {
-            if [[ -n "$2" ]]; then
-              echo "::notice title=$1 skipped::These exact files already passed in $RUNS/$2"
-              echo "- $1: skipped, these exact files already passed in $RUNS/$2" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "- $1: ran here and passed" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          }
-          report main-and-app "$FIRST_REUSED"
-          report quick-and-serial "$SECOND_REUSED"
+        run: python3 -IB scripts/ci_parts.py finish
 
       - name: Record the tested files
         if: github.event_name == 'pull_request'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: tested-${{ needs.main-and-app.outputs.tree }}
+          name: tested-${{ needs.build.outputs.tree }}
           path: tested.txt
           if-no-files-found: error
           overwrite: true

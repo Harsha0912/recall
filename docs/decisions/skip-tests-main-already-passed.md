@@ -4,7 +4,7 @@ December 21, 2026
 
 In 18 of the last 24 merges, `main` tested exactly the files its pull request had just tested.
 
-`scripts/ci_tested.py` lets `main` skip the two test jobs when all of this is true:
+`scripts/ci_tested.py` lets `main` skip the quick checks, the test build and the tests when all of this is true:
 
 - the commit on `main` is the merge of a pull request in this repository
 - that pull request's own head has a completed, passing run of `ci.yml` in this repository, with every part passed
