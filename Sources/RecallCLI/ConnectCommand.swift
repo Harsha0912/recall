@@ -138,7 +138,7 @@ struct ConnectCommand: ParsableCommand {
             print(Self.promptHookNote(promptHook))
         } catch {
             print("Could not add the hooks to \(settings.path): \(error)")
-            print("The MCP tools still work.")
+            print(Self.hooksNotAddedNote(promptHook))
         }
         print("Done. Start a new Claude Code session and ask it what you worked on today.")
         print("Then `recall status --claude` shows whether it asked Recall.")
@@ -385,6 +385,11 @@ struct ConnectCommand: ParsableCommand {
         case .failed:
             return "Recall couldn’t remove its \(name) entry from Claude Code. Run \(removal)."
         }
+    }
+
+    static func hooksNotAddedNote(_ promptHook: Bool) -> String {
+        "The MCP tools still work."
+            + (promptHook ? "" : " An earlier prompt hook may still be on.")
     }
 
     static func promptHookNote(_ added: Bool) -> String {

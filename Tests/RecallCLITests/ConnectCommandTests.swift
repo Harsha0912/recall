@@ -97,4 +97,6 @@ import Testing
     }
     #expect(ConnectCommand.promptHookNote(true).contains("without --prompt-hook to remove"))
     #expect(ConnectCommand.promptHookNote(false).contains("Add --prompt-hook"))
+    #expect(ConnectCommand.hooksNotAddedNote(false).contains("hook may still be on"))
+    #expect(ConnectCommand.hooksNotAddedNote(true) == "The MCP tools still work.")
 }
