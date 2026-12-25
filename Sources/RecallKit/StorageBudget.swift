@@ -47,17 +47,8 @@ public struct BudgetPlan: Equatable, Sendable {
 
     public var statusLine: String? {
         guard isOver else { return nil }
-        let start = "Over budget:   \(Bytes.text(sizes.total)) of \(Bytes.text(budget)). "
-        if let shortfall {
-            return start + "The next retention run deletes nothing: " + shortfall.sentence + ". "
-                + shortfall.advice
-        }
-        var steps: [String] = []
-        if !videoSegments.isEmpty || !localOnly.isEmpty { steps.append("the oldest video") }
-        if !audioSegments.isEmpty { steps.append("the oldest audio") }
-        if needsText { steps.append("the oldest text and its pins") }
-        return start + "The next retention run deletes " + steps.joined(separator: ", then ")
-            + ", keeping the last 24 hours."
+        return "Over budget:   \(Bytes.text(sizes.total)) of \(Bytes.text(budget)). "
+            + "To see what the next cleanup can delete, run `recall retention run --dry-run`."
     }
 }
 
@@ -89,6 +80,8 @@ public struct BudgetReport: Equatable, Sendable {
 
     public var isOver: Bool { after > budget }
 
+    public var couldNotMeasure: Bool { after == 0 && !errors.isEmpty }
+
     var removedRecordings: Bool {
         !dryRun
             && (!videoSegments.isEmpty || !audioSegments.isEmpty || localOnly > 0
@@ -97,10 +90,14 @@ public struct BudgetReport: Equatable, Sendable {
 
     public var summary: String {
         let failures =
-            errors.isEmpty ? "" : " It stopped on an error: \(errors.joined(separator: "; "))."
+            errors.isEmpty ? "" : " It ran into an error: \(errors.joined(separator: "; "))."
         let copies =
             "\(backups.count) database \(backups.count == 1 ? "copy" : "copies") from before "
             + "an upgrade"
+        guard before > 0 || errors.isEmpty else {
+            return "Disk use could not be measured, so the \(Bytes.text(budget)) budget was not "
+                + "checked: \(errors.joined(separator: "; "))."
+        }
         guard before > budget else {
             return "Disk use \(Bytes.text(before)) is within the \(Bytes.text(budget)) budget."
                 + failures
@@ -127,7 +124,7 @@ public struct BudgetReport: Equatable, Sendable {
             if !backups.isEmpty { parts.insert(copies, at: 0) }
             if needsText { parts.append("the oldest text and its pins") }
             return over + " Would delete " + parts.joined(separator: ", ")
-                + ", oldest first, keeping the last 24 hours."
+                + ", oldest first, keeping the last 24 hours." + failures
         }
         var deleted = [
             "\(videoSegments.count) video files", "\(audioSegments.count) audio files",
@@ -138,9 +135,10 @@ public struct BudgetReport: Equatable, Sendable {
             deleted.append("\(textRecords) text records")
         }
         if pins > 0 { deleted.append("\(pins) \(pins == 1 ? "pin" : "pins")") }
+        let size = after == 0 ? "" : ", now \(Bytes.text(after))"
         let line =
             over + " Deleted " + deleted.joined(separator: ", ")
-            + ", oldest first, now \(Bytes.text(after))."
+            + ", oldest first\(size)."
         guard isOver, !keepsHistory else { return line + failures }
         return line + " Still over budget." + failures
     }
@@ -232,6 +230,11 @@ public struct StorageBudget: Sendable {
             sizes.video - goneHere.video.reduce(0) { $0 + Int64($1.bytes) } - goneLocalBytes
         )
         sizes.audio = max(0, sizes.audio - goneHere.audio.reduce(0) { $0 + Int64($1.bytes) })
+        if !gone.copies.isEmpty {
+            let folder = mediaFolder.dataDirectory
+            let copies = DatabaseUpgrade.countedBytes(of: gone.copies, in: folder)
+            sizes.backups = max(0, sizes.backups - copies)
+        }
         let keepAfter = now.addingTimeInterval(-Self.newestKept)
         let limit = lowSpace?.limit(used: sizes.total) ?? budget
         var plan = BudgetPlan(
@@ -367,6 +370,7 @@ public struct StorageBudget: Sendable {
         } catch {
             report.errors.append("\(error)")
         }
+        report.backups.removeAll(where: gone.copies.contains)
         return report
     }
 
@@ -585,15 +589,18 @@ public struct StorageBudget: Sendable {
         var video: [VideoSegment]
         var audio: [AudioSegment]
         var localOnly: [LocalOnlyMaterial]
+        var copies: Set<String>
 
         init(
             video: [VideoSegment] = [],
             audio: [AudioSegment] = [],
-            localOnly: [LocalOnlyMaterial] = []
+            localOnly: [LocalOnlyMaterial] = [],
+            copies: Set<String> = []
         ) {
             self.video = video
             self.audio = audio
             self.localOnly = localOnly
+            self.copies = copies
         }
     }
 

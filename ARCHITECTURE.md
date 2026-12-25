@@ -746,7 +746,7 @@ Some windows give Accessibility little or nothing to read: games, remote desktop
 
 `RecallDatabase.connect` holds the schema lock, reads `user_version` and, for an existing file below the latest version, hands it to `DatabaseUpgrade`. That opens the file in exclusive locking mode (which fails while any other process has it open), checkpoints, copies it to `recall.db-backup-*`, and runs the migrations with a progress callback. The app passes a callback that sets `MenuState.upgrade`; CLI commands print progress to standard error; `recall status` reads `recall.db-upgrading.json` while the lock is held. `RetentionJob` removes backups older than `DatabaseUpgrade.backupDays`.
 
-`StorageBudget.plan` decides the budget step from current sizes, deletable media (ended over 24 hours ago, audio only once transcribed) and, when allowed, older text. `enforce` carries it out, `dryRun` reports it, and `recall status` prints `BudgetPlan.statusLine`.
+`StorageBudget.plan` decides the budget step from current sizes, deletable media (ended over 24 hours ago, audio only once transcribed) and, when allowed, older text. `enforce` carries it out, `dryRun` reports it, and `recall status` prints `BudgetPlan.statusLine`, which only says that Recall is over and points to the dry run.
 
 ## Where the live wiring lives
 

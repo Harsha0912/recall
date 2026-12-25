@@ -55,7 +55,7 @@ struct RetentionRunCommand: ParsableCommand {
         for failure in report.fileErrors {
             FileHandle.standardError.write(Data("could not delete \(failure)\n".utf8))
         }
-        if !report.fileErrors.isEmpty || report.isHeld {
+        if !report.fileErrors.isEmpty || report.isHeld || report.budget?.couldNotMeasure == true {
             throw ExitCode.failure
         }
     }

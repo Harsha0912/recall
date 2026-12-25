@@ -87,12 +87,6 @@ public struct RetentionJob: Sendable {
             databaseCopies: copies.count,
             earlier: report.earlierExpired
         )
-        if report.textRecords > 0, let days = policy.textDays {
-            old.texts += try database.windowCopyCount(
-                from: now.addingTimeInterval(-Double(days) * Self.day),
-                to: now.addingTimeInterval(-OwnWindowReview.copyLife(textDays: days))
-            )
-        }
         old.olderText = budget?.needsText ?? false
         if hasBackup {
             let neverSent = try RestoredBackup.neverSent(in: database)
@@ -221,14 +215,24 @@ public struct RetentionJob: Sendable {
         report.localOnly = local.expired?.removed ?? report.localOnly
         report.fileErrors += local.errors
         if dryRun {
-            noteEarlier(readEarlier())
-            report.budget = storageBudget()?.dryRun(
-                now: now,
-                leaving: StorageBudget.Leaving(
-                    video: report.videoSegments,
-                    audio: report.audioSegments,
-                    localOnly: expiring
+            if report.textRecords > 0, let textCutoff {
+                report.textRecords += try database.windowCopyCount(
+                    from: textCutoff,
+                    to: copyTextCutoff
                 )
+            }
+            let found = readEarlier()
+            noteEarlier(found)
+            let leaving = StorageBudget.Leaving(
+                video: report.videoSegments,
+                audio: report.audioSegments,
+                localOnly: expiring,
+                copies: Set(report.backups)
+            )
+            let earlierBytes = (found ?? []).filter(isPastItsAge).reduce(0) { $0 + $1.bytes }
+            report.budget = storageBudget(freed: bytes(of: leaving) + earlierBytes)?.dryRun(
+                now: now,
+                leaving: leaving
             )
             report.noteDriveCopies(in: directory)
             return report
@@ -320,7 +324,18 @@ public struct RetentionJob: Sendable {
         }
     }
 
-    private func storageBudget() -> StorageBudget? {
+    private func bytes(of leaving: StorageBudget.Leaving) -> Int64 {
+        let video = leaving.video.filter { isOnThisMac($0.file) }.reduce(0) { $0 + $1.bytes }
+        let audio = leaving.audio.filter { isOnThisMac($0.file) }.reduce(0) { $0 + $1.bytes }
+        let localOnly = leaving.localOnly.reduce(0) { $0 + $1.bytes }
+        let copies = DatabaseUpgrade.countedBytes(
+            of: leaving.copies,
+            in: mediaFolder.dataDirectory
+        )
+        return Int64(video + audio) + localOnly + copies
+    }
+
+    private func storageBudget(freed: Int64 = 0) -> StorageBudget? {
         guard let budgetBytes = policy.budgetBytes else { return nil }
         var budget = StorageBudget(
             database: database,
@@ -332,7 +347,7 @@ public struct RetentionJob: Sendable {
             budget.lowSpace = LowSpaceLimit(
                 policy: policy,
                 free: freeSpace(mediaFolder.dataDirectory).map {
-                    $0 + BackupSpace(in: mediaFolder.dataDirectory).total
+                    $0 + BackupSpace(in: mediaFolder.dataDirectory).total + freed
                 },
                 lastUsed: lastCleanup.flatMap { $0.used > 0 ? $0.used : nil },
                 recorded: recordedSinceLastCleanup()

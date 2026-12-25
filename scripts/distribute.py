@@ -550,7 +550,7 @@ def notarize(tools, archive, profile, evidence, label):
     if isinstance(submission, str) and SUBMISSION.fullmatch(submission):
         tools.run([XCRUN, "notarytool", "log", submission, "--keychain-profile", profile, evidence / f"{label}-log.json"])
     if data.get("status") != "Accepted":
-        refuse("notarization", f"{label} was {data.get('status')!r}; read {label}-log.json in the private evidence folder")
+        refuse("notarization", f"{label} was {data.get('status')!r}; read {tools.show(evidence / f'{label}-log.json')}")
     issues = notary_issues(evidence / f"{label}-log.json")
     if issues:
         print(f"    notary reported {issues} warning(s) for {label}; see {label}-log.json")

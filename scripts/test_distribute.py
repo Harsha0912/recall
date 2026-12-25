@@ -690,6 +690,9 @@ class Release(Base):
                 code, _, err = self.release(self.app() if label == "app" else self.root / "build" / "Recall.app", out)
                 self.assertEqual(code, 1)
                 self.assertIn("error: notarization:", err)
+                log = Path(err.strip().rsplit("; read ", 1)[1])
+                self.assertEqual(log.name, f"{label}-log.json")
+                self.assertTrue((log.parent / f"{label}-submit.json").is_file(), err)
                 self.assertFalse(out.exists())
                 self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(".out")], [])
 

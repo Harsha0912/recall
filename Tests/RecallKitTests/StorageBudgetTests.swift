@@ -296,8 +296,8 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
     let plan = try fixture.plan(budget: start - media)
     let line = try #require(plan.statusLine)
     #expect(line.hasPrefix("Over budget:"))
-    #expect(line.contains("deletes nothing"))
-    #expect(line.contains("storage.deleteOldTextWhenFull is off"))
+    #expect(line.contains("run `recall retention run --dry-run`"))
+    #expect(!line.contains("nothing"))
 }
 
 @Test func theLastDayAndAudioNotYetTranscribedAreNeverDeleted() throws {
@@ -368,7 +368,7 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
     let half = try fixture.total() / 2
 
     let plan = try fixture.plan(budget: half, deletesOldText: true)
-    #expect(plan.statusLine?.contains("the oldest text and its pins") == true)
+    #expect(plan.needsText)
     let report = try fixture.run(budget: half, deletesOldText: true)
 
     #expect(try fixture.database.pins.newest().map(\.title) == ["New"])
@@ -868,7 +868,7 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     let budget = try #require(report.budget)
     #expect(budget.videoSegments.count == 2)
     #expect(budget.errors.count == 1)
-    #expect(budget.summary.contains("It stopped on an error"))
+    #expect(budget.summary.contains("It ran into an error"))
 }
 
 @Test func uncheckpointedGrowthCountsOnlyOnceInTheBudget() throws {

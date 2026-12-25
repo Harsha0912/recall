@@ -232,9 +232,17 @@ public struct DatabaseUpgrade: Sendable {
     }
 
     public static func backupBytes(in directory: URL) -> Int64 {
-        backups(in: directory).reduce(0) { total, backup in
+        bytes(of: backups(in: directory).map(\.name), in: directory)
+    }
+
+    package static func countedBytes(of copies: Set<String>, in directory: URL) -> Int64 {
+        bytes(of: copies.subtracting(SafetyCopy.names(in: directory)), in: directory)
+    }
+
+    private static func bytes(of names: some Sequence<String>, in directory: URL) -> Int64 {
+        names.reduce(0) { total, name in
             ["", "-wal", "-shm"].reduce(total) {
-                $0 + fileSize(directory.appendingPathComponent(backup.name + $1).path)
+                $0 + fileSize(directory.appendingPathComponent(name + $1).path)
             }
         }
     }
