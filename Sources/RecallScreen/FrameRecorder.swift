@@ -152,7 +152,9 @@ public actor FrameRecorder: CaptureSource {
         self.videoSpace = videoSpace
         self.removalInterval = removalInterval
         self.savedControl = savedControl
-        answeredDelete = savedControl?().discardBuffersRequestedAt
+        answeredDelete = (savedControl?().discardBuffersRequestedAt).flatMap { request in
+            abs(now().timeIntervalSince(request)) < FrameRecorder.deleteReach ? nil : request
+        }
         self.recentFrames = recentFrames
         self.liveCoverage = liveCoverage
         self.earlySaveTiming = earlySaveTiming

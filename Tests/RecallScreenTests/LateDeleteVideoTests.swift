@@ -92,6 +92,14 @@ func aDeleteNobodyHeardReachesFiveSecondsPastItself(start: Double, kept: Int) as
     #expect(try late.savedPictures() == kept)
 }
 
+@Test(arguments: [(95.0, 1), (96, 0), (100, 0), (104, 0), (105, 1)])
+func aRecorderMadeDuringADeleteDropsWhatBeginsThen(request: Double, kept: Int) async throws {
+    let late = try LateDelete(earlier: moment(request))
+    await late.frames.handle(squareFrame(x: 0, at: 100))
+    await late.frames.saveOpenSegments(endingAt: moment(101))
+    #expect(try late.savedPictures() == kept)
+}
+
 @Test func aDeleteFromBeforeTheRecorderStartedCostsNoVideo() async throws {
     let late = try LateDelete(earlier: moment(1))
     await late.frames.handle(squareFrame(x: 0, at: 2))

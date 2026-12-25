@@ -185,7 +185,7 @@ extension FrameRecorder {
 
     private var isSavedPaused: Bool { savedControl?().paused == true }
 
-    private static let deleteReach: TimeInterval = 5
+    static let deleteReach: TimeInterval = 5
 
     private func isDeletionWaiting(forVideoFrom start: Date) -> Bool {
         guard let request = savedControl?().discardBuffersRequestedAt, request != answeredDelete
