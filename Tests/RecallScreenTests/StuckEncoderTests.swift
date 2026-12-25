@@ -139,8 +139,7 @@ private struct StuckRig {
             ),
             ledger: FrameLedger(write: { [log] line in log.withLock { $0.append(line) } }),
             isAway: { [list = test.context.exclusions] in list.isChanging },
-            earlySaveTiming: EarlySaveTiming(wait: { _ in }),
-            videoSpace: VideoSpace(interval: .seconds(3_600))
+            earlySaveTiming: EarlySaveTiming(wait: { _ in })
         )
     }
 

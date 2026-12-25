@@ -34,10 +34,7 @@ extension FrameRecorder {
         guard wantsCapture else { return }
         if capturing {
             guard let reason = videoSpace.hold(in: context.dataDirectory, recovering: false)
-            else {
-                saveLongVideos()
-                return
-            }
+            else { return }
             videoGap.stop(reason, at: now())
             recentFrames?.forgetAll()
         } else if videoGap.hold == nil || restartTask != nil {
