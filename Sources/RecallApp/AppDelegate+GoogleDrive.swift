@@ -155,7 +155,7 @@ extension AppDelegate {
                 + "if nothing else needs it."
             : "This version of Recall can’t reach Google Drive to delete them."
         return "Once this is off, you can’t turn it on again, and your time and space limits "
-            + "apply. At the next cleanup, Recall deletes recordings, text and old database copies past "
+            + "apply. At the next cleanups, Recall deletes recordings, text and old database copies past "
             + "them from this Mac, also recordings that never reached Google Drive. If Back Up "
             + "Everything is on, they go from that backup too. To keep them longer, choose Cancel "
             + "and raise the limits in config.json first.\n\n"

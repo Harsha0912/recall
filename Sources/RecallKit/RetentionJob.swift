@@ -7,6 +7,7 @@ public struct RetentionJob: Sendable {
     let mediaFolder: MediaFolder
     var policy: RetentionPolicy
     var keepsDatabaseCopies = false
+    var isEarly = false
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
     private let lastCleanup: CleanupMark?
@@ -120,6 +121,17 @@ public struct RetentionJob: Sendable {
         keepsMedia: Bool = false,
         stopsWhenHeld: Bool = false
     ) throws -> RetentionReport {
+        guard !isEarly else {
+            var report = try onlyRecordingsByAge.run(
+                now: now,
+                dryRun: dryRun,
+                keepsMedia: keepsMedia,
+                stopsWhenHeld: stopsWhenHeld
+            )
+            report.policy = policy
+            report.isEarly = true
+            return report
+        }
         do {
             return try clean(
                 now: now,

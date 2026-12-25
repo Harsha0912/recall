@@ -368,7 +368,8 @@ private struct Rig {
     let first = try rig.clean(policy) { rig.onDisk([old]) == [old] }
 
     #expect(first.madeRoom && first.budget == nil && first.policy == policy)
-    #expect(first.summary.contains("The storage limit waits until the next cleanup."))
+    let waits = "The storage limit and old database copies wait until the next normal cleanup."
+    #expect(first.summary.contains(waits))
     #expect(rig.onDisk(kept + [old]) == Set(kept))
     #expect(try rig.database.moments.count() == 1)
 

@@ -362,7 +362,9 @@ recall retention run
 
 `recall status` shows the last run.
 
-Deleting something from the history needs a little free space first. If the disk is completely full, a cleanup first deletes the files of expired recordings to make that room, one at a time and at most 10. Then it deletes the rest of what has expired. The storage limit and database copies from before an upgrade wait until the next cleanup. If the disk stays full, or no video or sound has expired, the cleanup can fail. The app tries again after 6 hours. Some expired recordings may be gone by then.
+When less than 5 GB is free, the app also cleans up in between, at most once an hour. It deletes video and audio that are past their dates and tidies up leftover files, as every cleanup does. It never deletes text and doesn't apply the storage limit. `recall status` mentions such a run if something in it failed, or if the last normal cleanup didn't work. If something was deleted, Recall's window closes.
+
+Deleting something from the history needs a little free space first. If the disk is completely full, a cleanup first deletes the files of expired recordings to make that room, one at a time and at most 10. Then it deletes the rest of what has expired. The storage limit and database copies from before an upgrade wait until the next normal cleanup. If the disk stays full, or no video or sound has expired, the cleanup can fail. The app tries again within 6 hours. Some expired recordings may be gone by then.
 
 If the Mac's date is suddenly more than 2 days later than Recall expected, this cleanup waits a day. After more than a week, or 3 days if any limit is under 14 days, it waits until you confirm the date in Settings > Storage. A Mac that was switched off that long looks the same. After more than 2 days asleep it waits 10 minutes. If the date is put right, the cleanup carries on by itself. The app has to be open for a wait to end, so `recall retention run` alone keeps waiting. Delete Recent and `recall delete` never wait.
 

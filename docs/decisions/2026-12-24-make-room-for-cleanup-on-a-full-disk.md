@@ -8,7 +8,7 @@ Deleting from the database needs a little free space first. On a completely full
 - **Expired recordings go first.** Those of Recall's own windows lead, then the oldest. One goes alone, then up to 100 at a time. If the disk is full again, it goes back to one.
 - **A file before its row, if it has to.** If the database can't delete even one recording, Recall deletes the file of the first one. That makes room, and then the row can go. It does this for at most 10 files in one cleanup. On a full disk image, macOS refused to rename a file or cut it to nothing, but it did delete one.
 - **Then the whole cleanup runs again:** text, pins, leftover files and recordings from an earlier history.
-- **The storage limit waits until the next cleanup.** It deletes recordings that aren't past their date. When a cleanup stopped on a full disk, the limit never ran before either.
+- **The storage limit waits until the next normal cleanup.** It deletes recordings that aren't past their date. When a cleanup stopped on a full disk, the limit never ran before either.
 - **Database copies from before an upgrade wait too.** With very little room, a later step can still fail without stopping the cleanup, and then the copy should be there. A cleanup that isn't stopped by the full disk treats them as before.
 
 ## What never goes first

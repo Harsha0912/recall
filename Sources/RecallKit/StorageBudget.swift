@@ -110,7 +110,7 @@ public struct BudgetReport: Equatable, Sendable {
             videoSegments.isEmpty, audioSegments.isEmpty, localOnly == 0
         {
             return over + " \(dryRun ? "Would delete nothing" : "Nothing was deleted"). What was "
-                + "added counts toward the next cleanup." + failures
+                + "added counts toward the next normal cleanup." + failures
         }
         if let shortfall {
             let start =
