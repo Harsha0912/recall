@@ -104,6 +104,11 @@ jobs:
           set -o pipefail
           for program in Terminal TextEdit Safari; do pkill -x "$program" || true; done
           caffeinate -d -i Tests/CrashRun/crash.sh run "$APP" "$WORK" ${{ matrix.plan }} ${{ matrix.minutes }} 2>&1 | tee "$RUNNER_TEMP/${{ matrix.name }}.log"
+      - name: Save Recall's own log
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: Tests/Night/own-log.sh "$RUNNER_TEMP/app-own.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -111,6 +116,8 @@ jobs:
           path: |
             ${{ runner.temp }}/${{ matrix.name }}.log
             /private/tmp/recallcrash/stuck
+            /private/tmp/recallcrash/*/app-*.log
+            ${{ runner.temp }}/app-own.log
           retention-days: 3
       - name: Collect macOS reports about Recall
         if: always()
