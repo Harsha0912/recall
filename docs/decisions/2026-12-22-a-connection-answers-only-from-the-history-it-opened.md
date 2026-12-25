@@ -1,6 +1,6 @@
 # A connection answers only from the history it opened
 
-`recall mcp`, the local server and the remote link keep `recall.db` open. If someone deletes, moves or replaces the data folder, macOS keeps that open file alive. The connection could keep answering from it. It could also write `claude-status.json` at the old path, which brought back a deleted folder or landed in another history.
+`recall mcp`, the local server and the remote link keep `recall.db` open. Since December 24, `recall mcp` closes it after five quiet minutes and opens only the same file again, see [A quiet AI chat closes the history](2026-12-24-a-quiet-ai-chat-closes-the-history.md). If someone deletes, moves or replaces the data folder, macOS keeps that open file alive. The connection could keep answering from it. It could also write `claude-status.json` at the old path, which brought back a deleted folder or landed in another history.
 
 `RecallDatabase` now remembers which file it opened. `isInPlace` checks that the data folder still leads to that same file. `MCPServer`, `RemoteMCP` and `Router` check it before a request starts and again when the answer is ready. This includes a picture. If the check fails, the answer is a short error that says to restart Recall and reconnect. The app's picture channel sends the same error for tools, prompts and resources. Other messages there still close the connection. **Copy Context** makes the same two checks and copies nothing if the history changed.
 
@@ -23,7 +23,7 @@ Each request adds about six quick file lookups at most. Nothing runs between req
 - Overwriting the contents of `recall.db` in place keeps the same file, so this check does not notice it.
 - An answer already sent cannot be taken back. A change in the instant between the last check and the send can still slip through.
 - Some writes still use the folder's path right after a check or while opening: the local server's token, its pause request, the AI app setup receipt, the session file, the picture connection record and the lock file. A change in that instant could still put one of them in the wrong folder.
-- An idle connection keeps a deleted database file on disk until it closes.
+- An idle connection keeps a deleted database file on disk until it closes. For `recall mcp` that is at most five quiet minutes.
 - The app still checks every 5 seconds before it closes its own windows and stops recording. Saves in that time go to the old file. After that, the local server and the remote link stop, so a client sees a closed connection.
 
 `HistoryMovedTests` covers deletion, a move, a replacement and a changed folder link, before and during a request. It also covers Recall's own cleanup, which keeps the same file. `OpenedFileTests` covers a swap, a move or a deletion while the database opens.
