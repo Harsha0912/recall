@@ -27,6 +27,7 @@ final class OnboardingModel {
     @ObservationIgnored private var changedAt: ContinuousClock.Instant?
     @ObservationIgnored private var asked: Set<Permission> = []
     @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
+    @ObservationIgnored var surelyReadsEveryApp: () -> Bool = EveryAppAccess.surelyReadsEveryApp
     @ObservationIgnored var answered: @MainActor () -> Void = {}
     @ObservationIgnored var leaves: @MainActor () -> Void = {}
 
@@ -115,7 +116,10 @@ final class OnboardingModel {
     func refresh() {
         let kept = keepsRecording
         steps = OnboardingStep.steps(for: check(), permissions: permissions)
-        let arrived = asked.subtracting(missing)
+        var arrived = asked.subtracting(steps.filter { !$0.isComplete }.map(\.permission))
+        if arrived.contains(.accessibility), !surelyReadsEveryApp() {
+            arrived.remove(.accessibility)
+        }
         asked.subtract(arrived)
         if !arrived.isEmpty { answered() }
         let hidden = menuBarItemShown() == false
@@ -226,8 +230,11 @@ final class OnboardingModel {
     func allow(_ permission: Permission) async {
         guard permissions.contains(permission) else { return }
         leaves()
-        let before = check().state(of: permission)
-        if before != .granted, permission != .screenRecording { asked.insert(permission) }
+        let report = check()
+        let before = report.state(of: permission)
+        if before != .granted || report.isPartial(permission), permission != .screenRecording {
+            asked.insert(permission)
+        }
         guard !PermissionGuide.guided.contains(permission) else { return guide(permission) }
         endGuide()
         await ask(permission)

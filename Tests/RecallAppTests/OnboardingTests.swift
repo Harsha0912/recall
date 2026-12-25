@@ -706,6 +706,7 @@ func finishingSetupReplacesTheReopenedWindowThatCannotStart(moved: Bool) throws 
         guide: { _ in },
         endGuide: {}
     )
+    model.surelyReadsEveryApp = { true }
     model.answered = { returned += 1 }
 
     current = report(.granted, .denied, .notAsked)
@@ -728,6 +729,54 @@ func finishingSetupReplacesTheReopenedWindowThatCannotStart(moved: Bool) throws 
 
     await model.allow(.microphone)
     #expect(returned == 2)
+    model.refresh()
+    #expect(returned == 2)
+}
+
+@MainActor
+@Test func setupStaysBackWhileOnlySomeAppsAreAllowed() async {
+    func access(_ state: PermissionState, someApps: Bool) -> PermissionReport {
+        PermissionReport(
+            accessibility: state,
+            screenRecording: .denied,
+            microphone: .notAsked,
+            readsOnlyChosenApps: someApps
+        )
+    }
+    var current = access(.denied, someApps: false)
+    var returned = 0
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { current },
+        ask: { _ in },
+        openSettings: { _ in },
+        guide: { _ in },
+        endGuide: {}
+    )
+    var isSure = true
+    model.surelyReadsEveryApp = { isSure }
+    model.answered = { returned += 1 }
+
+    await model.allow(.accessibility)
+    current = access(.granted, someApps: true)
+    model.refresh()
+    #expect(returned == 0)
+    current = access(.denied, someApps: false)
+    model.refresh()
+    current = access(.granted, someApps: false)
+    isSure = false
+    model.refresh()
+    #expect(returned == 0)
+    isSure = true
+    model.refresh()
+    #expect(returned == 1)
+
+    current = access(.granted, someApps: true)
+    model.refresh()
+    await model.allow(.accessibility)
+    model.refresh()
+    #expect(returned == 1)
+    current = access(.granted, someApps: false)
     model.refresh()
     #expect(returned == 2)
 }

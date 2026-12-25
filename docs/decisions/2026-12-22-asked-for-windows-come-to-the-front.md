@@ -48,12 +48,20 @@ System Settings is in front by then, twice more within about a second, because m
 front just after the answer. While System Settings runs and a question from macOS is still open, it
 waits. After about 10 seconds it gives up. It stays back if an app other than Finder,
 System Settings or macOS's own questions is in front, or if another Recall window has the keyboard. It
-stops as soon as someone presses another **Allow…** or opens System Settings. It does nothing at login,
-after an update, or when a permission only flickers. If macOS goes back to another app by itself after
+stops as soon as someone presses another **Allow…**, or opens System Settings after the window has come
+forward once. It does nothing at login, when a permission only flickers, or for one that nobody asked
+for in setup. If macOS goes back to another app by itself after
 the question, the window stays behind too: Recall can't tell that from someone who went there. Screen
 recording is left out, because macOS then asks to **Quit & Reopen**, and that brings setup back as
 before. macOS doesn't tell Recall when its window picker question is answered, so nothing
 changes there.
+
+In the one run we watched on macOS 27.3.1, Accessibility already counted as allowed while someone was
+still picking single apps in System Settings, before the first app was in the list. So after the
+Accessibility switch, the window comes forward only once macOS says that Recall may read every app.
+With only some apps, or without a clear answer, it stays back, because the next step is in System
+Settings. The microphone question still brings it forward. Older versions can't answer that, so there
+the switch is enough.
 
 The meeting notes window still uses the polite call. It's being redesigned, and coming to the front
 would need the same way back when it closes.
