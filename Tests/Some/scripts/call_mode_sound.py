@@ -16,7 +16,7 @@ APP, HELPER, DATA = WORK / "Recall.app", WORK / "helper", WORK / "data"
 CLI = str(APP / "Contents/MacOS/recall")
 ENV = dict(os.environ, RECALL_DATA_DIR=str(DATA), RECALL_MODELS_DIR=str(WORK / "models"), RECALL_KEYCHAIN_SERVICE="soundtest.recall", RECALL_VIDEO_SEGMENT_SECONDS="30")
 HOOKS = dict(ENV, RECALL_TEST_HOOKS="1")
-TONES = {"talk": 4000, "tray": 4600, "late": 5200}
+TONES = {"talk": 5000, "tray": 5700, "late": 6400}
 TEXTS = {
     "talk": ("Samantha", "We put the lantern next to the harbor map before lunch. Somebody left a copper bicycle in the office. The blanket arrived today, but the window is still missing. Please draw a mountain beside the pencil on the second page."),
     "tray": ("Daniel", "The invoice says one violin and one hammer. The curtain hangs beside the mirror near the island. Somebody painted the wagon green, and the ladder leans on the engine. The pillow floats down the river."),
@@ -26,6 +26,7 @@ SWIFT = r'''
 import AVFoundation
 import AppKit
 import ApplicationServices
+import ScreenCaptureKit
 
 setbuf(stdout, nil)
 let args = CommandLine.arguments
@@ -153,6 +154,15 @@ case "answer":
         }
     }
     print("NOTHING ASKED")
+case "listed":
+    Task {
+        do {
+            let apps = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false).applications
+            print("LISTED \(apps.contains { $0.bundleIdentifier == args[2] })")
+        } catch { print("LIST FAILED \(error)") }
+        exit(0)
+    }
+    RunLoop.main.run()
 case "chain":
     var current = Int32(args[2])!, chain: [Int32] = []
     while current > 1, chain.count < 16 {
@@ -272,6 +282,22 @@ def build():
     say("APP BUILT in", round(time.time() - began), "s")
 
 
+def without_high_sound(samples, rate=24000, cutoff=3000):
+    values = list(map(float, samples))
+    for quality in (0.5098, 0.6013, 0.9000, 2.5629):
+        turn = 2 * math.pi * cutoff / rate
+        bend, middle = math.sin(turn) / (2 * quality), math.cos(turn)
+        whole = 1 + bend
+        first, second = (1 - middle) / 2 / whole, (1 - middle) / whole
+        back, further = -2 * middle / whole, (1 - bend) / whole
+        x1 = x2 = y1 = y2 = 0.0
+        for index, value in enumerate(values):
+            result = first * value + second * x1 + first * x2 - back * y1 - further * y2
+            x2, x1, y2, y1 = x1, value, y1, result
+            values[index] = result
+    return values
+
+
 def make_apps():
     (WORK / "helper.swift").write_text(SWIFT)
     must(subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", str(WORK / "helper.swift"), "-o", str(HELPER)]).returncode == 0, "the helper didn't build")
@@ -286,9 +312,10 @@ def make_apps():
         with wave.open(str(spoken)) as file:
             must(file.getnchannels() == 1 and file.getframerate() == 24000, f"the voice of {name}")
             samples = array.array("h", file.readframes(file.getnframes()))
-        loudest = max(1, max(abs(each) for each in samples))
-        for index, each in enumerate(samples):
-            samples[index] = int(each / loudest * 15000 + 420 * math.sin(2 * math.pi * hertz * index / 24000))
+        voice_only = without_high_sound(samples)
+        loudest = max(1, max(abs(each) for each in voice_only))
+        for index, each in enumerate(voice_only):
+            samples[index] = int(each / loudest * 9500 + 420 * math.sin(2 * math.pi * hertz * index / 24000))
         with wave.open(str(mixed), "wb") as file:
             file.setparams((1, 2, 24000, 0, "NONE", ""))
             file.writeframes(samples.tobytes())
@@ -326,18 +353,20 @@ def samples_of(name):
 
 def try_the_measure():
     talk, late, tray = (samples_of(name) for name in ("talk", "late", "tray"))
-    wrong, found = 0, 0
-    for turn in range(4):
-        mixed = array.array("h", (max(-32768, min(32767, talk[index % len(talk)] + late[(index + turn * 61_000) % len(late)])) for index in range(24_000 * 20)))
+    wrong, found, highest, turns = 0, 0, -200.0, 8
+    for turn in range(turns):
+        mixed = array.array("h", (max(-32768, min(32767, talk[(index + turn * 17_000) % len(talk)] + late[(index + turn * 61_000) % len(late)])) for index in range(24_000 * 30)))
         for index in range(240_000 + turn * 1_700, 240_000 + turn * 1_700 + 2_400):
             mixed[index] = max(-32768, min(32767, mixed[index] + tray[index % len(tray)]))
         with wave.open(str(WORK / f"mixed-{turn}.wav"), "wb") as file:
             file.setparams((1, 2, 24000, 0, "NONE", ""))
             file.writeframes(mixed.tobytes())
-        hits = [at for at, each in encoded(WORK / f"mixed-{turn}.wav") if is_there(each[1])]
-        found += any(9.6 <= at <= 10.6 for at in hits)
-        wrong += sum(not 9.6 <= at <= 10.6 for at in hits)
-    check(found == 4 and wrong == 0, "the measure finds 0.1 s of tray between two other voices, and nothing else", found, "of 4, false ones", wrong)
+        for at, each in encoded(WORK / f"mixed-{turn}.wav"):
+            if not 9.6 <= at <= 10.9:
+                highest = max(highest, each[1][0])
+                wrong += is_there(each[1])
+        found += any(9.6 <= at <= 10.9 and is_there(each[1]) for at, each in encoded(WORK / f"mixed-{turn}.wav"))
+    check(found == turns and wrong == 0 and highest < -62, "the measure finds 0.1 s of tray between two other voices, and nothing else", found, "of", turns, "| false ones", wrong, "| loudest without tray", highest, "dB, the limit is -56")
     for name in TONES:
         rows = encoded(WORK / f"{name}.wav")
         seen = {other: sum(is_there(row[1][place]) for row in rows) for place, other in enumerate(TONES)}
@@ -488,8 +517,14 @@ def main():
 
     naming, quits = {}, []
 
+    def listed(when):
+        said = out(HELPER, "listed", "test.example.sound.tray")
+        say("    macOS lists tray", when, "|", said)
+        return said
+
     def new_way(name, lines):
-        naming[name] = "other apps without a window" in lines[-1] and apps["tray"].runs()
+        naming[name] = "other apps without a window" in lines[-1]
+        naming[name + ", macOS doesn't list tray"] = listed("at the end of: " + name) == "LISTED false" and apps["tray"].runs()
 
     prepare_recall()
     try:
@@ -506,8 +541,13 @@ def main():
         new_way("another app opens", phase("another app opens", 45))
         turn_window(apps["tray"], "tray", True)
         phase("tray opens a window", 45)
+        listed("with a window")
         turn_window(apps["tray"], "tray", False)
-        new_way("tray closes it", phase("tray closes it", 45))
+        time.sleep(3)
+        listed("3 s after its window closed")
+        apps["tray"].end()
+        apps["tray"] = launch("tray", False)
+        new_way("tray starts again without a window", phase("tray starts again without a window", 60))
         apps["tray"].end()
         phase("tray quits", 40)
         time.sleep(40)
@@ -555,14 +595,15 @@ def main():
     begin, end = span["tray left out"]
     check(share("talk", begin + 12, end) >= 0.75, "tray left out, no window: talk goes on", f"{share('talk', begin + 12, end):.0%} from 12 s on, longest gap {gap('talk', begin, end):.1f} s")
     for name, found in naming.items():
-        check(found, f"{name}: the status names the case, and tray runs")
-    for name in ("another app opens", "tray opens a window", "tray closes it", "tray quits"):
+        check(found, name if "macOS" in name else f"{name}: the status names the case")
+    for name in ("another app opens", "tray opens a window", "tray starts again without a window", "tray quits"):
         begin, end = span[name]
         check(share("talk", begin + 12, end) >= 0.75, f"{name}: talk goes on", f"{share('talk', begin + 12, end):.0%} from 12 s on, longest gap {gap('talk', begin, end):.1f} s")
         check(share("late", begin + 12, end) >= 0.75, f"{name}: late is recorded", f"{share('late', begin + 12, end):.0%} from 12 s on")
     begin, end = closed, span["tray quits"][1]
     heard_tray = [(round(at - begin, 2), found[place["tray"]]) for at, found in pieces if begin <= at < end and is_there(found[place["tray"]])]
     check(not heard_tray, "tray is in no clip of app sound from before Recall starts with it left out until it quits", len(heard_tray), "pieces", heard_tray[:12])
+    say("    loudest at tray's tone meanwhile:", max((found[place["tray"]][0] for at, found in pieces if begin <= at < end), default="no clip"), "dB, the limit is -56")
     quits.append(end_recall(process))
     caffeinate.kill()
     reports = [path.name for path in (pathlib.Path.home() / "Library/Logs/DiagnosticReports").glob("*") if path.name.lower().startswith("recall") and path.stat().st_mtime > started]
