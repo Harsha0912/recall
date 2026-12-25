@@ -179,12 +179,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             guard opening == token else { throw CancellationError() }
             quickStarts = 0
             watchForChanges(flow: flow, onStop: stopped)
-            let places = content.displays.map { ($0.displayID, $0.frame) }
-            watchDisplays(
-                watch,
-                recording: Dictionary(places, uniquingKeysWith: { first, _ in first }),
-                onStop: stopped
-            )
+            watchDisplays(watch, onStop: stopped)
             photographOwnWindows(for: flow, showsCursor: settings.trial.steadySampling)
         } catch {
             if opening == token { await stop() }
@@ -538,7 +533,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     func watchDisplays(
         _ watch: DisplayWatch,
-        recording places: [UInt32: CGRect],
         center: NotificationCenter = .default,
         onStop: @escaping @Sendable (String) -> Void
     ) {
@@ -547,9 +541,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil,
                 queue: nil
-            ) { _ in
-                if watch.needsRestart(recording: places) { onStop(Self.displaysChanged) }
-            }
+            ) { _ in onStop(Self.displaysChanged) }
         )
         if watch.changedDuringStart { onStop(Self.displaysChanged) }
     }

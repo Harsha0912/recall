@@ -42,9 +42,4 @@ struct DisplayWatch: Sendable {
         guard let before, let now = read() else { return false }
         return now != before
     }
-
-    func needsRestart(recording places: [UInt32: CGRect]) -> Bool {
-        guard let before, let now = read() else { return true }
-        return now != before || now.displays.contains { places[$0.key] != $0.value.frame }
-    }
 }
