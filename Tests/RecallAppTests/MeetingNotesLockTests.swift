@@ -630,13 +630,19 @@ struct HeldMeetingNotesTests {
         }
     }
 
-    @Test func copyingIsRefusedWhenTheQuotesCouldNotLoad() async throws {
+    @Test(arguments: [false, true])
+    func copyingIsRefusedWhenTheQuotesCouldNotLoad(leftOutInvite: Bool) async throws {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }
         try insertCall(into: fixture)
         let first = try await model(fixture)
         first.toggle(try #require(first.draft.sections[.todos]?.first).id, in: .todos)
-        let held = try #require(first.held())
+        let held = HeldMeetingNotes(
+            first.draft,
+            waitingFor: nil,
+            filled: true,
+            leftOutInvite: leftOutInvite
+        )
         let settings = ConfigFile.url(in: fixture.context.dataDirectory)
         try Data("{".utf8).write(to: settings)
         let board = NSPasteboard(name: .init("recall-held-tests-\(UUID().uuidString)"))
@@ -658,6 +664,8 @@ struct HeldMeetingNotesTests {
         try Data("{}".utf8).write(to: settings)
         back.refresh()
         while back.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(back.feedback.isEmpty != leftOutInvite)
+        #expect(back.feedback.contains("Fill From Calendar") == leftOutInvite)
         #expect(back.copy(notes: true))
         #expect(board.string(forType: .string) == first.draft.export)
         first.clear()

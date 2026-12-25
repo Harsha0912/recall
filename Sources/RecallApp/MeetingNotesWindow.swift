@@ -651,9 +651,10 @@ final class MeetingNotesModel: ObservableObject {
                 let present = Set(lines.compactMap(\.recordID))
                 if let held = awaited {
                     bringBackQuotes(of: held)
-                    if held.hidesQuotes(allowedBy: lines) {
+                    let hidden = held.hidesQuotes(allowedBy: lines)
+                    if hidden || feedback == Self.reloadNote {
                         feedback = note(
-                            quotes: true,
+                            quotes: hidden,
                             invite: held.leavesOutInvite(calendarAllowed: reader.authorized)
                         )
                     }
