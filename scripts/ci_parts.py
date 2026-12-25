@@ -95,6 +95,12 @@ def division_problems(listed, runs, groups, lines, modules):
     times = collections.Counter(name for tests in parts.values() for name in set(tests))
     problems += [f"In no part: {name}" for name in sorted(set(names)) if times[name] == 0]
     problems += [f"In {n} parts: {name}" for name, n in sorted(times.items()) if n > 1]
+    homes = collections.defaultdict(set)
+    for run, tests in parts.items():
+        for name in tests:
+            if "/" in name:
+                homes[re.sub(r"-\d+$", "", run), name.split("/", 1)[0]].add(run)
+    problems += [f"Suite in several parts: {suite}" for (_, suite), runs_of in homes.items() if len(runs_of) > 1]
     for group in groups:
         divided = {name for run in runs if run.group == group.group for name in parts[run.name]}
         for name in sorted(divided ^ set(chosen(group, names))):

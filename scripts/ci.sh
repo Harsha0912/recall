@@ -75,18 +75,23 @@ zoom="$app($zoom)\\("
 run=''
 only=''
 never=''
+sounds=''
+sounds_began=0
 
 division() {
   local each=$1 others="$probes|$legacy"
-  "$each" a zoom serial "$zoom" ''
   "$each" a main main '' "$others|$app"
   "$each" b app-1 app "${app}[MSVu]" "$others"
-  "$each" b sound-1 serial "${sound}[a]" ''
+  "$each" b zoom serial "$zoom" ''
   "$each" c app-2 app "${app}[^MSVu]" "$others"
-  "$each" c sound-2 serial "${sound}[CPs]" ''
-  "$each" d sound-3 serial "${sound}[^CPas]" ''
+  "$each" c older legacy "$legacy" ''
+  "$each" d sound-1 serial "${sound}[P]" ''
+  "$each" d sound-2 serial "${sound}[Mno]" ''
+  "$each" d sound-3 serial "${sound}[Ss]" ''
+  "$each" d sound-4 serial "${sound}(C|a[A-M])" ''
+  "$each" d sound-5 serial "${sound}a[^A-M]" ''
+  "$each" d sound-6 serial "${sound}[^CMPSanos]" ''
   "$each" d other serial "$probes" "$sound|$zoom"
-  "$each" d older legacy "$legacy" ''
 }
 
 print_run() {
@@ -141,23 +146,28 @@ processes_under() {
   done
 }
 
-show_a_freeze() {
-  set +e
-  local script=$1 waited=0 tests pid
-  while (( waited < ${FREEZE_AFTER:-360} )); do
-    sleep 5 > /dev/null 2>&1
-    kill -0 "$script" 2> /dev/null || return
-    waited=$(( waited + 5 ))
-  done
+show_what_runs() {
+  local script=$1 kind=$2 waited=$3 tests pid
   for tests in $(processes_under "$script"); do
     [[ "$(ps -ww -o comm= -p "$tests")" == *swiftpm-testing* ]] || continue
-    echo "The main tests are still running after $waited seconds. What they are doing:"
+    echo "The $kind tests are still running after $waited seconds. What they are doing:"
     ps -ww -o pid,ppid,etime,state,command -p "$tests" $(processes_under "$tests") | cut -c1-200
     for pid in "$tests" $(processes_under "$tests"); do
       echo "Process $pid"
       sudo -n sample "$pid" 2 -mayDie 2>&1 | head -n 3000
     done
   done
+}
+
+show_a_freeze() {
+  set +e
+  local script=$1 waited=0
+  while (( waited < ${FREEZE_AFTER:-360} )); do
+    sleep 5 > /dev/null 2>&1
+    kill -0 "$script" 2> /dev/null || return
+    waited=$(( waited + 5 ))
+  done
+  show_what_runs "$script" main "$waited"
 }
 
 swift_test() {
@@ -211,8 +221,89 @@ serial_group() {
 
 one_at_a_time() {
   log="$RUNNER_TEMP/$run.log"
-  swift_test --no-parallel --filter "$only" ${never:+--skip "$never"} 2>&1 | tee "$log"
+  if [[ "$run" == sound-* ]]; then
+    set -- --ignore-lock
+  fi
+  swift_test "$@" --no-parallel --filter "$only" ${never:+--skip "$never"} 2>&1 | tee "$log"
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
+}
+
+is_planning() {
+  local pid
+  [[ " $(echo $(jobs -pr)) " == *" $1 "* ]] || return 1
+  for pid in $(processes_under "$1"); do
+    [[ "$(ps -ww -o comm= -p "$pid")" != *swiftpm-testing* ]] || return 1
+  done
+}
+
+start_sound() {
+  local job began=$SECONDS
+  if [[ -z "$sounds" ]]; then
+    trap stop_sounds EXIT
+    sounds_began=$SECONDS
+  fi
+  one_at_a_time > /dev/null 2>&1 &
+  job=$!
+  sounds="$sounds $job:$run"
+  while is_planning "$job"; do
+    if (( SECONDS - began >= ${SOUND_START_LIMIT:-90} || SECONDS - sounds_began >= ${SOUND_LIMIT:-360} )); then
+      echo "$run was stopped, because its tests had not started after $(( SECONDS - began )) seconds:"
+      ps -ww -o pid,ppid,etime,state,command -p "$job" $(processes_under "$job") | cut -c1-200 || true
+      stop_job "$job"
+      break
+    fi
+    sleep 0.5
+  done
+}
+
+running_sounds() {
+  local job
+  for job in $(jobs -pr); do
+    if [[ "$sounds " == *" $job:"* ]]; then
+      echo "$job"
+    fi
+  done
+}
+
+stop_job() {
+  local pid
+  for pid in $(processes_under "$1") "$1"; do
+    kill -9 "$pid" 2> /dev/null || true
+  done
+}
+
+stop_sounds() {
+  local job
+  for job in $(running_sounds); do
+    stop_job "$job"
+  done
+}
+
+finish_sounds() {
+  [[ -n "$sounds" ]] || return 0
+  local limit=${SOUND_LIMIT:-360} each name code red=0
+  while [[ -n "$(running_sounds)" ]] && (( SECONDS - sounds_began < limit )); do
+    sleep 1
+  done
+  if [[ -n "$(running_sounds)" ]]; then
+    red=1
+    echo "Sound tests stopped after $limit seconds:"
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      (set +e; show_what_runs "$$" sound "$limit")
+    fi
+    stop_sounds
+  fi
+  for each in $sounds; do
+    name=${each#*:}
+    code=0
+    wait "${each%%:*}" || code=$?
+    cat "$RUNNER_TEMP/$name.log" || red=1
+    echo "$name ended with $code"
+    (( code == 0 )) || red=1
+  done
+  sounds=''
+  trap - EXIT
+  (( red == 0 ))
 }
 
 legacy_group() {
@@ -268,17 +359,23 @@ run_here() {
   run=$2
   only=$4
   never=$5
+  found=true
+  if [[ "$run" == sound-* ]]; then
+    start_sound
+    return
+  fi
+  finish_sounds
   case "$3" in
     main) main_group ;;
     app) app_group ;;
     *) one_at_a_time ;;
   esac
-  found=true
 }
 
 run_mac() {
   local mac=$1 found=false
   division run_here
+  finish_sounds
   if [[ "$found" != true ]]; then
     echo "ci.sh: no tests for Mac $mac" >&2
     exit 64

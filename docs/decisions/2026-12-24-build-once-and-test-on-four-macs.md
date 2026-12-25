@@ -7,8 +7,8 @@ Two Macs each built the same code and then ran their part of the tests. The buil
 - `build` builds once, packs `.build` and hands it to four test Macs. A trial showed that a build from one GitHub Mac runs on others. All 7,341 tests ran there.
 - `quick` has its own Mac, so the quick checks don't delay the build.
 - `build-lint-test` stays the one result to look at. It is red if any part failed, was cancelled, was skipped when it shouldn't be, or tested different files.
-- `scripts/ci.sh` still holds the test groups. `division` in it says which Mac runs what. The app and sound tests are divided by the first letter of their suite, or of the test if it has no suite. So a suite stays together, and a new one always has a place. Only the eight `timelineZoom…` tests are picked by name. The letters come from times measured in the trial.
-- Tests that run one at a time still do. No other part runs beside them.
+- `scripts/ci.sh` still holds the test groups. `division` in it says which Mac runs what. The app and sound tests are divided by the first letters of their suite, or of the test if it has no suite. So a suite stays together, and a new one always has a place. Only the eight `timelineZoom…` tests are picked by name. The letters come from measured times.
+- Tests that run one at a time still do, and no other part runs beside them. Only the sound tests run as [six parts side by side](2026-12-24-sound-tests-side-by-side.md).
 
 ## Every test runs exactly once
 
