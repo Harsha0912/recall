@@ -17,7 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [1, 2]
+        include:
+          - { mac: 1, starts: old }
+          - { mac: 2, starts: old }
+          - { mac: 3, starts: new }
+          - { mac: 4, starts: new }
     name: ties-${{ matrix.mac }}
     runs-on: macos-15
     timeout-minutes: 40
@@ -47,7 +51,7 @@ jobs:
         run: |
           set -o pipefail
           echo "TOOLS $GITHUB_SHA" | tee "$RUNNER_TEMP/ties.log"
-          caffeinate -d -i scripts/try/repeat.sh "$PWD/apps" "$RUNNER_TEMP/try" 16 "$PWD/kept" 2>&1 | tee -a "$RUNNER_TEMP/ties.log"
+          caffeinate -d -i scripts/try/repeat.sh "$PWD/apps" "$RUNNER_TEMP/try" 16 "$PWD/kept" ${{ matrix.starts }} 2>&1 | tee -a "$RUNNER_TEMP/ties.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -56,3 +60,18 @@ jobs:
             ${{ runner.temp }}/ties.log
             kept
           retention-days: 7
+
+  answer:
+    needs: ties
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ties-*
+          path: all
+      - run: python3 -I scripts/try/ties_all.py all

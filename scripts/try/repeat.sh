@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u -o pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo "Only for GitHub's own Macs"; exit 2; }
-apps="$1"; work="$2"; rounds="$3"; keep="$4"; here=$(cd "$(dirname "$0")" && pwd); ui="$work/ui"; pid=""
+apps="$1"; work="$2"; rounds="$3"; keep="$4"; starts="$5"; here=$(cd "$(dirname "$0")" && pwd); ui="$work/ui"; pid=""
 mkdir -p "$work" "$keep"
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; pkill -CONT -x TextEdit; pkill -x TextEdit' EXIT
 now() { python3 -I -c 'import time; print(f"{time.time():.3f}")'; }
@@ -85,8 +85,9 @@ for round in $(seq 1 "$rounds"); do
   pair=$(((round - 1) / 2)); first=$(((round - 1) % 2))
   if [ $((pair % 2)) = 0 ]; then with=no; else with=yes; fi
   if [ $((pair / 2 % 2)) = "$first" ]; then version=old; else version=new; fi
+  [ "$starts" = old ] || { if [ $version = old ]; then version=new; else version=old; fi; }
   one "$round" "$version" "$with"
 done
 log show --style compact --info --start "$began" --predicate 'process == "RecallApp" AND subsystem == "io.github.harsha0912.recall" AND category != "audio"' 2>/dev/null | cut -c1-300 | head -3000 > "$keep/recall-log.txt"
-python3 -I "$here/ties.py" "$keep"
+python3 -I "$here/ties.py" "$keep" | sed '/THE RULES/,$d'
 echo "REPEAT FINISHED 0 AT $(date +%s)"
