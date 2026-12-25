@@ -77,23 +77,10 @@ func aSentenceAboutStewRanksAboveARowOfFileNamesForAHotMeal() async throws {
         let vector = try #require(try await engine.embed([query], as: .query).first)
         report[query] = [
             "hybridOrder": hybrid.items.map(\.source.appLabel),
-            "stewBest": try await best(stew, query: vector, engine: engine, old: false),
-            "finderBest": try await best(finder, query: vector, engine: engine, old: false),
-            "stewBestOldChunker": try await best(stew, query: vector, engine: engine, old: true),
-            "longStewBest": try await best(longStew, query: vector, engine: engine, old: false),
-            "longStewBestOldChunker": try await best(
-                longStew,
-                query: vector,
-                engine: engine,
-                old: true
-            ),
+            "stewBest": try await best(stew, query: vector, engine: engine),
+            "finderBest": try await best(finder, query: vector, engine: engine),
+            "longStewBest": try await best(longStew, query: vector, engine: engine),
             "longStewChunks": EmbeddingText.chunks(of: longStew, maxCharacters: 1_200).count,
-            "finderBestOldChunker": try await best(
-                finder,
-                query: vector,
-                engine: engine,
-                old: true
-            ),
         ]
     }
     let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
@@ -103,18 +90,9 @@ func aSentenceAboutStewRanksAboveARowOfFileNamesForAHotMeal() async throws {
 private func best(
     _ moment: Moment,
     query: [Float],
-    engine: any EmbeddingEngine,
-    old: Bool
+    engine: any EmbeddingEngine
 ) async throws -> Double {
-    let chunks: [String]
-    if old {
-        let header = "\(moment.appName) | \(moment.windowTitle)"
-        let room = max(engine.maxCharacters - header.count - 1, engine.maxCharacters / 2)
-        chunks = TextChunker(maxCharacters: room, overlap: min(200, room / 4))
-            .chunks(of: moment.text).map { header + "\n" + $0 }
-    } else {
-        chunks = EmbeddingText.chunks(of: moment, maxCharacters: engine.maxCharacters)
-    }
+    let chunks = EmbeddingText.chunks(of: moment, maxCharacters: engine.maxCharacters)
     let vectors = try await engine.embed(chunks, as: .document)
     let scores = vectors.map { Double(VectorMath.dot($0, query)) }
     return ((scores.max() ?? 0) * 1_000).rounded() / 1_000
