@@ -155,17 +155,18 @@ enum SpeechFolder {
         throw SpeechSetup.Invalid(description: "the speech check did not load")
     }
 
-    static func memory() -> (now: Double, highest: Double) {
+    static func memory() -> (now: Double, highest: Double, written: Double) {
         var info = rusage_info_v4()
         let status = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
                 proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
             }
         }
-        guard status == 0 else { return (.nan, .nan) }
+        guard status == 0 else { return (.nan, .nan, .nan) }
         return (
             Double(info.ri_phys_footprint) / 1_000_000,
-            Double(info.ri_lifetime_max_phys_footprint) / 1_000_000
+            Double(info.ri_lifetime_max_phys_footprint) / 1_000_000,
+            Double(info.ri_logical_writes) / 1_000_000
         )
     }
 }

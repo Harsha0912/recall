@@ -65,9 +65,13 @@ enum SpeechWords {
             try await pipeline.handle(clip)
             await pipeline.waitUntilIdle()
         }
-        print("METRIC \(name)_peak_before_mb \(SpeechFolder.memory().highest)")
+        let before = SpeechFolder.memory()
+        let passStart = Clock.wall()
+        print("METRIC \(name)_peak_before_mb \(before.highest)")
         await pipeline.finishStretches()
         print("METRIC \(name)_cpu_ms \((Clock.processCPU() - cpu) * 1_000)")
+        print("METRIC \(name)_pass_ms \((Clock.wall() - passStart) * 1_000)")
+        print("METRIC \(name)_pass_written_mb \(SpeechFolder.memory().written - before.written)")
         print("METRIC \(name)_passes \(await second.lengths.count)")
 
         let rows = try database.transcripts.segments(from: .distantPast, to: .distantFuture)

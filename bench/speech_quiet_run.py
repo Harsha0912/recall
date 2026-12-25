@@ -21,6 +21,8 @@ MEMORY = 1.05
 SAME_COST = 1.10
 LESS_MEMORY = 0.75
 LESS_WORK = 0.90
+LESS_WRITTEN = 0.10
+SAME_WAIT = 1.25
 
 
 def once(program, part, work):
@@ -100,8 +102,8 @@ def compare(rows, part, metric):
     rounds = pairs(rows, part, metric)
     main = statistics.median(statistics.mean(one["main"]) for one in rounds)
     new = statistics.median(statistics.mean(one["new"]) for one in rounds)
-    ratios = [statistics.mean(one["new"]) / statistics.mean(one["main"]) for one in rounds]
-    itself = max(max(one["main"]) / min(one["main"]) for one in rounds)
+    ratios = [statistics.mean(one["new"]) / max(statistics.mean(one["main"]), 1e-9) for one in rounds]
+    itself = max(max(one["main"]) / max(min(one["main"]), 1e-9) for one in rounds)
     return {
         "main": main,
         "new": new,
@@ -147,6 +149,11 @@ def judge(work):
     two = compare(rows, "speech-second-pass", "two_line_passes")
     checks.append(("speech-second-pass: every pass that can change a name still runs", two["main"] == two["new"] > 0))
     cost("speech-words", "words_cpu_ms", SAME_COST)
+    cost("speech-words", "words_pass_ms", SAME_WAIT)
+    cost("speech-words", "words_pass_written_mb", LESS_WRITTEN)
+    written = compare(rows, "speech-one-remark", "remark_pass_written_mb")
+    print(f"speech-one-remark remark_pass_written_mb {written}")
+    checks.append(("speech-one-remark: main writes for its pass, the new build under 1 MB", written["main"] > 1 > written["new"]))
     print("highest load", max(row["load"] for row in rows))
     for name, passed in checks:
         print("PASS" if passed else "FAIL", name)
