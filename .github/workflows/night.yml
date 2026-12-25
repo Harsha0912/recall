@@ -5,7 +5,7 @@ on:
     branches: [test/night-try]
 
 concurrency:
-  group: night-${{ github.ref }}
+  group: pairs-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
