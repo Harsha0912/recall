@@ -128,3 +128,17 @@ private func unlessOvertaken(_ change: () throws -> Void) throws {
         #expect(menu.shows == control.currentOrPaused())
     }
 }
+
+@Test func theAppGivesTheMenuItsWatcher() throws {
+    let file = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/RecallApp/AppDelegate.swift")
+    let text = try String(contentsOf: file, encoding: .utf8)
+    let parts = text.components(separatedBy: "private func watchControlFile() {\n")
+    try #require(parts.count == 2)
+    let body = try #require(parts[1].components(separatedBy: "\n    }\n").first)
+    let lines = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    #expect(lines.contains("let observation = controller.control.observe { [weak self] state in"))
+    #expect(lines.contains("controlObservation = observation"))
+    #expect(lines.contains("controller.follow(observation)"))
+}
