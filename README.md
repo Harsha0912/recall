@@ -473,7 +473,7 @@ Recall leaves earlier transcripts alone. `--speaker Me` matches only lines alrea
 
 After a direct introduction such as "My name is Maya", `recall transcript` and `recall transcribe` may print "Speaker 2 (possibly Maya)" until five minutes of silence. This is a suggestion. JSON output and `--speaker` use the stored label.
 
-On the heavy tier, Recall checks each stretch of speech again when the stretch ends (a pause, 10 minutes, or recording stops). This slower pass can change a group number or add one to speech that had no match. The light tier keeps the live labels because the extra pass peaked near 1.1 GB of memory on the M5 Max.
+On the heavy tier, Recall checks a stretch of speech again when the stretch ends (a pause, 10 minutes, or recording stops), if that could change a name. This slower pass can change a group number or add one to speech that had no match. The light tier keeps the live labels because the extra pass peaked near 1.1 GB of memory on the M5 Max.
 
 Transcripts go through the same masking as screen text, and card numbers read out digit by digit ("four two four two ...") are masked too. Numbers said in pairs and passwords spelled letter by letter are not caught.
 
