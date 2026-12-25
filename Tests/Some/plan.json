@@ -1,12 +1,9 @@
 {
-  "label": "compare macs",
-  "commit": "384cbbbca8ca0339a439aecbcf2d01a6da932a57",
-  "groups": [
-    "main",
-    "serial",
-    "legacy",
-    "app"
-  ],
+  "label": "build without repositories",
+  "commit": "e18717b6fb7a5b047391150359bd934f99b54631",
+  "groups": [],
   "names": [],
-  "times": 1
+  "times": 1,
+  "script": "without-repositories.sh",
+  "arguments": []
 }
