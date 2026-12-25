@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     let fullBackupWindow = FullBackupWindow()
     let secretClipboard = SecretClipboard()
-    var todayReadAt: Date?
+    var todayReads = RetentionSchedule(interval: 60)
     var isReadingToday = false
     var backupCheckDue = Date.distantPast
     let backupRemovalCheck = BackupRemovalCheck()
@@ -335,7 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let live = try makeSources(context: context)
                 databaseSchema = try? context.database.schemaVersion()
                 self.context = context
-                todayReadAt = nil
+                todayReads.runSoon()
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)

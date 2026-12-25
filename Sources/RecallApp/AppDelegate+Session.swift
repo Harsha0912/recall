@@ -145,9 +145,10 @@ extension AppDelegate {
     }
 
     private func readTodayIfDue(now: Date = Date()) {
-        guard !isReadingToday, let moments = context?.database.moments else { return }
-        if let last = todayReadAt, now.timeIntervalSince(last) < 60 { return }
-        todayReadAt = now
+        guard !isReadingToday, todayReads.isDue(now: now),
+            let moments = context?.database.moments
+        else { return }
+        todayReads.markRun(at: now)
         isReadingToday = true
         Task {
             defer { isReadingToday = false }
@@ -234,7 +235,7 @@ extension AppDelegate {
         stopScreenImages()
         context = nil
         quietWatch.use(limits: .init(), pictures: nil)
-        todayReadAt = nil
+        todayReads.runSoon()
         controller.update { $0.markDatabaseLost() }
     }
 }
