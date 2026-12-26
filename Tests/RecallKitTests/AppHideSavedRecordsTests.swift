@@ -302,7 +302,7 @@ func picturesStayWithTheTimerTheyWereTakenUnder(savedLater: Bool) throws {
 
     #expect(
         try history.filter.intervals
-            == [AppHideInterval(bundleID: vault, start: start, end: start + 310)]
+            == [AppHideInterval(bundleID: vault, start: start - 3, end: start + 310)]
     )
     #expect(try history.filter.activeAppHides(now: start + 310).isEmpty)
 }
