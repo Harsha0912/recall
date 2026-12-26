@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import ApplicationServices
 import CoreAudio
+import ScreenCaptureKit
 
 setbuf(stdout, nil)
 let place = ProcessInfo.processInfo.environment
@@ -214,7 +215,67 @@ final class App: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { print("APP \(now()) said") }
 }
 
+final class Heard: NSObject, SCStreamOutput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var peak: Float = 0, sum = 0.0, count = 0, buffers = 0
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio else { return }
+        try? sample.withAudioBufferList { list, _ in
+            lock.withLock {
+                buffers += 1
+                for buffer in list {
+                    guard let data = buffer.mData else { continue }
+                    for value in UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(buffer.mDataByteSize) / 4) {
+                        peak = max(peak, abs(value))
+                        sum += Double(value * value)
+                        count += 1
+                    }
+                }
+            }
+        }
+    }
+
+    var text: String { lock.withLock { String(format: "peak %.4f average %.5f seconds %.1f buffers %d", peak, (sum / Double(max(count, 1))).squareRoot(), Double(count) / 48_000, buffers) } }
+}
+
+func listen(_ filter: SCContentFilter, _ heard: Heard, _ queue: DispatchQueue) async throws -> SCStream {
+    let setup = SCStreamConfiguration()
+    setup.capturesAudio = true
+    setup.sampleRate = 48_000
+    setup.channelCount = 1
+    setup.width = 2
+    setup.height = 2
+    let stream = SCStream(filter: filter, configuration: setup, delegate: nil)
+    try stream.addStreamOutput(heard, type: .audio, sampleHandlerQueue: queue)
+    try await stream.startCapture()
+    return stream
+}
+
+func compare(_ pid: Int32, _ seconds: Double) async throws {
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+    guard let display = content.displays.first else { throw CocoaError(.featureUnsupported) }
+    let mine = content.applications.filter { $0.processID == pid }
+    print("CAPTURE app in macOS's list \(mine.map(\.bundleIdentifier))")
+    let queue = DispatchQueue(label: "heard"), alone = Heard(), whole = Heard()
+    var streams = [try await listen(SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []), whole, queue)]
+    if !mine.isEmpty { streams.append(try await listen(SCContentFilter(display: display, including: mine, exceptingWindows: []), alone, queue)) }
+    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    for stream in streams { try? await stream.stopCapture() }
+    print("CAPTURE only the app: \(alone.text) | whole Mac: \(whole.text)")
+}
+
 switch args.count > 1 ? args[1] : "" {
+case "capture":
+    guard let pid = Int32(args[2]), let seconds = Double(args[3]) else { exit(2) }
+    Task.detached {
+        do { try await compare(pid, seconds) } catch {
+            print("CAPTURE failed \(error.localizedDescription)")
+            exit(4)
+        }
+        exit(0)
+    }
+    RunLoop.main.run()
 case "access":
     print("ACCESS accessibility \(AXIsProcessTrusted()) screen \(CGPreflightScreenCaptureAccess()) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
 case "devices":

@@ -32,6 +32,7 @@ else
     echo "DRIVER not fetched"
 fi
 /usr/bin/python3 -B "$here/run.py" "$p/w" check "$group" "$label" || { echo STOPPED_CHECK_FAILED; exit 7; }
+/usr/bin/python3 -B "$here/run.py" "$p/w" sound "$group" "$label" || echo "SOUND CHECK broke off"
 git init -q src && cd src || exit 1
 git fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$commit" || { echo STOPPED_NO_SOURCE; exit 21; }
 git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD || exit 21

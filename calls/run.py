@@ -1,4 +1,4 @@
-import copy, datetime, json, os, pathlib, plistlib, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, wave
+import copy, datetime, json, os, pathlib, plistlib, re, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request, wave
 
 if os.environ.get("RECALL_CLOUD_JOB") != "1" or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
     raise SystemExit("Only for GitHub's Macs.")
@@ -75,6 +75,53 @@ def start(*command, log=None, talk=False, **more):
     child = subprocess.Popen(list(map(str, command)), stdin=subprocess.PIPE if talk else subprocess.DEVNULL, stdout=target, stderr=subprocess.STDOUT, text=True, **more)
     held.append(child)
     return child
+
+
+class Opened:
+    """A browser that macOS itself opened, as with a click in the Dock, so its sound belongs to it."""
+
+    def __init__(self, browser, profile, arguments, log):
+        bundle = browser.split("/Contents/")[0]
+        said = out("/usr/bin/open", "-n", "-a", bundle, "--stdout", log, "--stderr", log, "--args", *arguments)
+        shape, self.pid, until = f"^{re.escape(browser)} .*{re.escape(str(profile))}( |$)", None, time.time() + 25
+        while not self.pid and time.time() < until:
+            found = [int(one) for one in out("/usr/bin/pgrep", "-f", shape).split() if one.isdigit()]
+            self.pid = min(found) if found else None
+            time.sleep(0.3)
+        if not self.pid:
+            raise RuntimeError(f"the browser didn't open: {said[:120]}")
+
+    def poll(self):
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            return 0
+        return None
+
+    def terminate(self):
+        self.send(signal.SIGTERM)
+
+    def kill(self):
+        self.send(signal.SIGKILL)
+
+    def send(self, order):
+        try:
+            os.kill(self.pid, order)
+        except ProcessLookupError:
+            pass
+
+    def wait(self, longest):
+        until = time.time() + longest
+        while self.poll() is None:
+            if time.time() > until:
+                raise subprocess.TimeoutExpired("browser", longest)
+            time.sleep(0.2)
+
+
+def open_browser(browser, profile, arguments, address, log):
+    opened = Opened(browser, profile, [*arguments, "--new-window", address], log)
+    held.append(opened)
+    return opened
 
 
 def tell(child, *line):
@@ -261,9 +308,15 @@ class Scene:
         self.said[name] = time.time()
 
     def browser(self, address, first=False):
-        child = start(self.plan["browser"], *self.arguments(work / "profiles" / self.profile), *(["--new-window"] if first else []), address, log=logs / f"{self.name}-browser.txt")
-        if first:
-            self.mine.append(child)
+        profile = work / "profiles" / self.profile
+        if not first:
+            return start(self.plan["browser"], *self.arguments(profile), address, log=logs / f"{self.name}-more.txt")
+        log = logs / f"{self.name}-browser.txt"
+        if (work / "way").read_text() == "macos":
+            child = open_browser(self.plan["browser"], profile, self.arguments(profile), address, log)
+        else:
+            child = start(self.plan["browser"], *self.arguments(profile), "--new-window", address, log=log)
+        self.mine.append(child)
         return child
 
     def order(self, order):
@@ -348,6 +401,7 @@ class Scene:
         if self.plan.get("late") and not card:
             say("   NOT ASKED", self.name, "until the end")
         self.marks["sound before leaving"] = self.recall.hears_others()
+        say("   ARRIVED", self.name, "voices in the page, energy so far:", [round(one.get("energy") or 0, 3) for one in self.pages.seen("arrived")][-1:], "| Recall says", self.recall.sound())
         self.pages.order("leave")
         time.sleep(2)
         self.marks["left"] = (self.pages.seen("hung up") or [{"at": time.time()}])[0]["at"]
@@ -480,6 +534,11 @@ def score(scene, began, recall, logged):
             row = [(len(kept(found, piece["keys"], stream, scene.said[piece["id"]], seconds(piece["id"]))), len(piece["keys"])) for piece in pieces]
             have, wanted = sum(a for a, _ in row), sum(b for _, b in row)
             say("PART", LABEL, name, side, "| key words", have, "of", wanted, "NOTHING PROVEN, my side is silent" if side == "you" and not scene.voice else "GOOD" if wanted and have >= 0.95 * wanted else "NOT GOOD", "| by sentence", " ".join(f"{a}/{b}" for a, b in row), "| first whole", bool(row) and row[0][0] == row[0][1], "| last whole", bool(row) and row[-1][0] == row[-1][1])
+        for side in sorted({one[1] or "none" for one in found}):
+            texts = [f"{start - began:.0f}: {text}" for start, stream, text in found if (stream or "none") == side]
+            say("   WRITTEN", LABEL, name, "stream", side, "|", len(texts), "entries |", " / ".join(texts)[:1500])
+        if not found:
+            say("   WRITTEN", LABEL, name, "nothing at all")
         crossed = sum(len(kept(found, piece["keys"], "mic", scene.said[piece["id"]], seconds(piece["id"]))) for piece in scene.pieces if piece["side"] == "others" and piece["id"] in scene.said)
         strange = {key: len(kept(found, EXTRA[key][2], "system", scene.said[key], seconds(key))) for key in ("second", "after") if key in scene.said}
         left = marks.get("left", scene.ended)
@@ -532,6 +591,43 @@ def check():
         say("BROWSER", pathlib.Path(path).name, out(path, "--version"))
 
 
+def sound():
+    hosts = sorted({urllib.parse.urlsplit(address).hostname for address in (MEET, VIDEO)})
+    key, certificate, pin = serve.make_certificate(hosts, work)
+    (work / "way").write_text("script")
+    pages = serve.Pages(work, key, certificate)
+    quiet = {**MEETING, "openerFor": 25, "pieces": []}
+    video = {**CALL, "page": "video.html", "microphone": False, "pieces": [{"id": "opener", "side": "others", "seconds": seconds("opener")}]}
+    ways = [("a call, started by the script", False, MEET, quiet), ("a call, opened by macOS", True, MEET, quiet)]
+    if GROUP == "try":
+        ways += [("a call without microphone, opened by macOS", True, MEET, {**quiet, "microphone": False}), ("a video, opened by macOS", True, VIDEO, video)]
+    works = {}
+    for turn, (name, by_macos, address, setup) in enumerate(ways):
+        if GROUP != "try" and works:
+            break
+        profile, log, child = work / "profiles" / f"sound-{turn}", logs / f"sound-{turn}.txt", None
+        arguments = serve.browser_arguments(hosts, pin, profile)
+        pages.show(address, setup)
+        try:
+            child = open_browser(CHROME, profile, arguments, address, log) if by_macos else start(CHROME, *arguments, "--new-window", address, log=log)
+            until = time.time() + 40
+            while time.time() < until and not pages.seen("say"):
+                time.sleep(0.2)
+            time.sleep(0.5)
+            heard = out(HANDS, "capture", child.pid, 8)
+            alone = re.search(r"only the app: peak ([0-9.]+)", heard)
+            if alone and float(alone[1]) > 0.01 and address == MEET and pages.seen("microphone"):
+                works[by_macos] = True
+            say("SOUND CHECK", LABEL, name, "| the page speaks", bool(pages.seen("say")), "| microphone", [one.get("label") or one.get("error") for one in pages.seen("microphone") + pages.seen("microphone failed")] or "not opened", "|", heard.replace("\n", " | "), "| energy arrived in the page", [round(one.get("energy") or 0, 3) for one in pages.seen("arrived")][:3])
+        except Exception as error:
+            say("SOUND CHECK", LABEL, name, "broke:", type(error).__name__, str(error)[:200])
+        if child:
+            end(child)
+        time.sleep(3)
+    (work / "way").write_text("macos" if works.get(True) and not works.get(False) else "script")
+    say("WAY", LABEL, "the browser is", "opened by macOS" if (work / "way").read_text() == "macos" else "started by the script", "| its sound alone can be heard", bool(works), "" if works else "| NOTHING ABOUT THE OTHERS IS PROVEN")
+
+
 def run():
     answers = json.loads((HERE / "answers.json").read_text())
     scenes = GROUPS[GROUP]
@@ -564,12 +660,12 @@ def run():
             break
     time.sleep(75)
     done += settle(waiting, recall, 0)
-    say("USERS OF SOUND", *sorted({part for line in (logs / "users.txt").read_text().splitlines() if line.startswith("USERS ") for part in line.split(" ", 2)[2].split(" | ")})[:30], sep="\n   ")
+    say("USERS OF SOUND", "".join("\n   " + one for one in sorted({part for line in (logs / "users.txt").read_text().splitlines() if line.startswith("USERS ") for part in line.split(" ", 2)[2].split(" | ")})[:30]))
     say("LAST", LABEL, recall.sound(), "| Recall still runs", recall.process.poll() is None, "| calls and scenes scored", done, "| planned", len(scenes))
 
 
 try:
-    check() if STEP == "check" else run()
+    {"check": check, "sound": sound, "run": run}[STEP]()
 finally:
     for child in reversed(held):
         end(child)

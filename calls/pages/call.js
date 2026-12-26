@@ -58,6 +58,9 @@ async function speak(piece, voice) {
     player.onended = done
     player.start()
   })
+  for (const one of (await near.getStats()).values()) {
+    if (one.type === "inbound-rtp" && one.kind === "audio") log("arrived", { id: piece.id, energy: one.totalAudioEnergy ?? null, seconds: one.totalSamplesDuration ?? null })
+  }
 }
 
 function leave() {
