@@ -23,6 +23,10 @@ private final class PutBackKeys: KeyStore, @unchecked Sendable {
     }
 }
 
+private enum RestoringRecall {
+    case older, thisOne
+}
+
 private struct RestoredMac {
     let root = temporaryFolder("recall-put-back")
     let now = Date()
@@ -55,7 +59,10 @@ private struct RestoredMac {
         )
     }
 
-    init() async throws {
+    init(
+        restoredBy recall: RestoringRecall = .older,
+        stoppingFirstAt step: HistoryRestore.Step? = nil
+    ) async throws {
         let old = root.appendingPathComponent("old", isDirectory: true)
         let keys = PutBackKeys()
         let source = try RecallDatabase.open(in: old, keyStore: keys)
@@ -98,14 +105,21 @@ private struct RestoredMac {
         ]
 
         let folder = root.appendingPathComponent("new", isDirectory: true)
+        let newKeys = PutBackKeys()
         var restore = FullRestore(
             dataDirectory: folder,
-            keyStore: keys,
+            keyStore: newKeys,
             connect: { drive.client }
         )
         restore.sleep = { _ in }
+        if let step {
+            var stopping = restore
+            stopping.reached = { if $0 == step { throw CocoaError(.userCancelled) } }
+            await #expect(throws: CocoaError.self) { _ = try await stopping.run(code: code) }
+        }
         _ = try await restore.run(code: code)
-        database = try #require(try RecallDatabase.openExisting(in: folder, keyStore: keys))
+        database = try #require(try RecallDatabase.openExisting(in: folder, keyStore: newKeys))
+        if recall == .older { try HistoryStart.mark(database.fileURL, at: now - 30 * day) }
         for name in [MediaFolder.folderName, CoverageFiles.folderName] {
             try FileManager.default.moveItem(
                 at: old.appendingPathComponent(name),
@@ -143,6 +157,21 @@ private struct RestoredMac {
         for file in mac.after { #expect(mac.isThere(file), "\(file)") }
     }
 
+    @Test(
+        arguments: [nil, .settingsSaved, .databasePlaced, .mediaKeySaved] as [HistoryRestore.Step?]
+    )
+    func aRecallThatGoesByTheDatabaseAloneKeepsThemToo(_ step: HistoryRestore.Step?) async throws {
+        let mac = try await RestoredMac(restoredBy: .thisOne, stoppingFirstAt: step)
+        defer { mac.remove() }
+        let line = try #require(try mac.database.recordedLine())
+        #expect(try mac.database.backupLine() == line)
+        try FileManager.default.removeItem(at: mac.source)
+        let report = try mac.sweep()
+        #expect(report.removed == 0 && report.errors.isEmpty)
+        #expect(mac.isThere(mac.listed))
+        for file in mac.after { #expect(mac.isThere(file), "\(file)") }
+    }
+
     @Test func recordingsCopiedBackWithoutTheirDatesStay() async throws {
         let mac = try await RestoredMac()
         defer { mac.remove() }
@@ -150,7 +179,7 @@ private struct RestoredMac {
         let restoredAt = try #require(RestoredBackup.load(in: mac.folder)?.restoredAt)
         let copied =
             mac.after.dropFirst() + [
-                try RestoredMac.write(store, .audio, at: mac.now + 20 * hour)
+                try RestoredMac.write(store, .audio, at: mac.now + 25 * hour)
             ]
         for file in copied {
             try RestoredMac.date(mac.folder.appendingPathComponent(file), restoredAt + 60)

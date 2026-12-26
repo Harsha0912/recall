@@ -14,7 +14,7 @@ A recording counts as older if its creation date, its last change or the day in 
 
 A check for "the database lists no recordings" is not enough. One new recording would switch it off, and it can't tell a lost history from one where everything was deleted on purpose.
 
-A history restored from a full backup is a new file with old recordings in it. So the restore gives it [the creation date the old one had](2026-12-21-back-up-the-database-in-parts-and-restore-only-to-an-empty-mac.md). That date alone isn't enough: someone may put the old recordings back by hand, and the backup doesn't know the ones made after it. So for these files the restore counts as the beginning, see [the note on them](2026-12-25-keep-recordings-put-back-after-a-restore.md).
+A history restored from a full backup is a new file with old recordings in it. The database lists those, so its creation date doesn't matter for them. Someone may also put recordings back by hand that the backup doesn't know. So for unlisted files the restore counts as the beginning, see [the note on them](2026-12-25-keep-recordings-put-back-after-a-restore.md).
 
 After deleting everything on purpose, files that could not be removed are newer than the database, so they still go. On a restored Mac that holds only for what it recorded more than about two days later.
 

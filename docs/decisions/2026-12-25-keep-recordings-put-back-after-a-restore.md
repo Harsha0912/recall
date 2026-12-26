@@ -4,11 +4,13 @@ December 25, 2026
 
 ## Problem
 
-After a restore from Back Up Everything, someone can put the old `media` folder back by hand, for example because some recordings don't play. What was recorded after the last backup isn't in the restored database. The restored database has the old history's creation date, so these files looked like leftovers of this history. The next cleanup deleted them, and they could be the only copies.
+After a restore from Back Up Everything, someone can put the old `media` folder back by hand, for example because some recordings don't play. What was recorded after the last backup isn't in the restored database. The restored database had the old history's creation date, so these files looked like leftovers of this history. The next cleanup deleted them, and they could be the only copies.
 
 ## Decision
 
 **After a restore, a file that the database doesn't list and that is from before the restore belongs to an earlier history.** Recall already writes the time of the restore to `full-backup-source.json`. The later of that time and the database's creation date counts. As before, a file is older if its creation date, its last change or the day in its folder name is.
+
+**The restored `recall.db` also gets the time of the restore as its creation date.** Versions up to 1.0.3 know nothing of the rule above and go by that date alone. They clean up seconds after they open. If someone goes back to one of them, for example because an update has a problem, it still keeps the recordings from before the restore, if both Macs' clocks were right. The date is set before the restore notes which file its backups belong to, so the next backup goes on and doesn't start over. Setting it later, on a Mac that was restored before this change, would make the backup start over, so Recall leaves those alone.
 
 Two more signs count only after a restore:
 
@@ -19,7 +21,7 @@ A restore that was cut short and finished later counts from its end, so what the
 
 If the file has no time or can't be decoded, its own last change counts. If Recall can't look at it at all, every unlisted recording is kept.
 
-Such recordings are treated like all from an earlier history: Recall can't show them, they follow the time limits, don't count toward the storage limit, and Delete Recent removes them. Files that the database lists aren't affected. The creation date that goes into the next backup doesn't change either.
+Such recordings are treated like all from an earlier history: Recall can't show them, they follow the time limits, don't count toward the storage limit, and Delete Recent removes them. Files that the database lists aren't affected.
 
 What this Mac records more than about two days later and leaves behind is still cleaned up.
 
@@ -51,6 +53,12 @@ Losing the only copy of a recording would be worse than each of these. Marking t
 - If the whole `media` folder, or a folder in it, is moved in one piece instead of copied, macOS doesn't note it for the files inside. What the old Mac recorded after the restore then isn't protected by it.
 - Copies without file dates from the last days before the restore, if the clock was days behind then.
 - What the old Mac recorded between two tries of a restore, if this Mac can't save the new time and nothing else protects the file.
-- Versions up to 1.0.2 don't have this change. Update before putting recordings back.
+- Versions up to 1.0.3 don't have this change. Update before putting recordings back.
+- If a version with this change has a problem, fix it in a newer version. Don't go back to 1.0.3 or older: the next points say what that can cost.
+- Going back to 1.0.3 or older still deletes them if the history was restored by one of those versions. If it was restored by a newer one, the older version keeps what is from before the restore, but not what the old Mac recorded after it, and not copies without file dates from the day of the restore. If the restore was finished on a second try, the first one counts there.
+- After going back, 1.0.3 and older say that these recordings come from a lost database and suggest lowering the time limits to free the space, unless the older Google Drive setting is on. On a restored Mac that also deletes recordings that are only on Google Drive. Don't follow that advice there.
+- If this version never checked the date after the restore, 1.0.3 and older go by the recordings put back when they check the date. They may then clean up without asking first, although the last backup is old.
+- After going back, a file that a cut-short delete left behind stays until the time limit there too, if the file or its day is from before the restore.
+- Recordings that are dated after the restore because a clock was ahead, if the old history's date was later than its backup, or if the clock was put right between two tries of the restore.
 
 Tests: `RecordingsPutBackTests.swift`, `FullBackupTests.swift` and `RestoredHistoryStartTests.swift`.

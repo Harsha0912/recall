@@ -1202,6 +1202,36 @@ private final class Mac: @unchecked Sendable {
         #expect(without.copyToTake(of: recording, for: lines[2]) == half)
     }
 
+    @Test func aBackupAfterARestoreGoesOnAndCanBeRestoredAgain() async throws {
+        let began = Date() - 1
+        let old = try Mac()
+        try HistoryStart.mark(old.database.fileURL, at: began - 30 * 86_400)
+        let files = try [old.addSound(0), old.addSound(1), old.addVideo()]
+        try await old.turnOn()
+        try await old.copy()
+        let new = try await old.restored()
+        #expect(try #require(HistoryStart(of: new.database.fileURL)).date > began)
+        let line = try new.line()
+        try await new.turnOn()
+        #expect(try await new.copy().count == RecordingsCount())
+        let uploads = new.drive.requests.count { $0.contains("/session/") }
+        #expect(try await new.copy().uploaded == 0)
+        #expect(new.drive.requests.count { $0.contains("/session/") } == uploads)
+
+        let again = try #require(
+            try RecallDatabase.openExisting(in: new.folder, keyStore: new.keys)
+        )
+        #expect(try again.backupLine().id.uuidString == line)
+        _ = try await new.backup().run(now: later.addingTimeInterval(86_400))
+        #expect(try new.line() == line && new.onDrive() == Set(files))
+
+        try await new.backup().removeOldMacsBackup()
+        let third = try await new.restored()
+        #expect(try third.database.mediaFilePaths() == Set(files))
+        #expect(try await third.play(files[0]) == Data("sound 0".utf8))
+        #expect(try await third.play(files[2]) == Data("video".utf8))
+    }
+
     @Test func theNewestOfTwoCopiesIsPlayedAndTheOtherGoes() async throws {
         let mac = try Mac()
         let file = try mac.addSound(0)
