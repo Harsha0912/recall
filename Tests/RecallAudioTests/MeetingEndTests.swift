@@ -864,6 +864,83 @@ struct UnclearCallTests {
         await call.close()
     }
 
+    @Test(arguments: [false, true])
+    func soundFromAfterALockInAnUnclearMomentIsNeverSaved(unlockedMeanwhile: Bool) async throws {
+        let locked = OSAllocatedUnfairLock<Range<ContinuousClock.Instant>?>(initialState: nil)
+        let call = try EndingCall(
+            refuses: { heard in locked.withLock { $0?.contains(heard) ?? false } }
+        )
+        try await call.begin()
+        for second in 1...10 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(10))
+        #expect(call.isUnclear(at: 11))
+        await call.input.refreshFilter()
+        let unlock = call.clock.heard(at: call.at(unlockedMeanwhile ? 13 : 60))
+        let lock = call.clock.heard(at: call.at(12))
+        locked.withLock { $0 = lock..<unlock }
+        call.source.push(Array(repeating: 0.5, count: 16_000), startingAt: call.at(12))
+        #expect(call.isUnclear(at: 13))
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds > 2.5)
+        #expect(try call.saved().isEmpty)
+        call.confirm(at: 14)
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds == 0)
+        #expect(await eventually(within: 60) { (try? call.saved().isEmpty) == false })
+        call.hangUp()
+        #expect(await call.report() == false)
+        let saved = try call.saved()
+        #expect(saved.count == 1)
+        let clip = try #require(saved.first)
+        #expect(clip.startedAt <= call.at(10))
+        #expect(clip.endedAt > call.at(11.5))
+        #expect(clip.endedAt <= call.at(12))
+        await call.close()
+        #expect(!call.handler.chunks.isEmpty)
+        #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
+    }
+
+    @Test(arguments: [30, 45, 60, 62])
+    func aLockInAnUnclearMomentCostsAtMostTheOpenClip(lastConfirmed: Int) async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        call.confirm(at: 1)
+        for second in 2...lastConfirmed {
+            call.confirm(at: second)
+            call.source.push(
+                TestAudio.syllables(seconds: 1),
+                startingAt: call.at(Double(second - 1))
+            )
+            await call.input.refreshFilter()
+        }
+        let closed = (lastConfirmed - 1) / 30
+        #expect(await eventually(within: 60) { (try? call.saved().count) == closed })
+        let before = try call.saved()
+        let files = try call.files()
+        #expect(call.isUnclear(at: lastConfirmed + 1))
+        call.source.push(
+            Array(repeating: 0.5, count: 16_000),
+            startingAt: call.at(Double(lastConfirmed))
+        )
+        await call.input.refreshFilter()
+        call.epoch.withLock { $0 = nil }
+        call.hangUp()
+        #expect(await call.report() == false)
+        let saved = try call.saved()
+        #expect(saved == before)
+        #expect(try call.files() == files)
+        var end = call.at(1)
+        for clip in saved {
+            #expect(abs(clip.startedAt.timeIntervalSince(end)) < 0.2)
+            #expect(clip.endedAt.timeIntervalSince(clip.startedAt) > 29)
+            end = clip.endedAt
+        }
+        #expect(call.at(Double(lastConfirmed)).timeIntervalSince(end) < 30.2)
+        await call.close()
+        #expect(call.handler.chunks.count == closed)
+        #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
+    }
+
     private func checkThatMeetsTheHangUp(_ call: EndingCall) async -> Bool {
         await call.recorder.apply(RecordingState())
         let ended = OSAllocatedUnfairLock(initialState: false)
