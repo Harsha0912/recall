@@ -52,6 +52,15 @@ extension SCShareableContent {
         }
     }
 
+    func windowOwners() -> [UInt32: Int32] {
+        Dictionary(
+            windows.map {
+                ($0.windowID, $0.owningApplication?.processID ?? ScreenWindow.noOwner)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
     func filter(for display: SCDisplay, plan: CaptureFilterPlan) -> SCContentFilter {
         let included = plan.streamProcessIDs
         return SCContentFilter(
