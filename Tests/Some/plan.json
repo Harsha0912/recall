@@ -1,6 +1,6 @@
 {
-  "label": "any call switched off app tests",
-  "commit": "0dbeffc90065f936e247f15f0632a274ee29eb6f",
+  "label": "any call third version app tests",
+  "commit": "5124bb5c27a18677573a084c71cabe1119266b6e",
   "groups": [
     "app"
   ],
