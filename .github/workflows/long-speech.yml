@@ -1,0 +1,30 @@
+name: Long speech
+
+on:
+  push:
+    branches: [test/long-speech-2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: long-speech-2
+  cancel-in-progress: false
+
+jobs:
+  speech:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26]
+        model: [english, multilingual]
+        exclude:
+          - mac: macos-26
+            model: multilingual
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash speech/job.sh ${{ matrix.model }}
