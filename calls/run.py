@@ -1,4 +1,4 @@
-import copy, datetime, json, os, pathlib, plistlib, re, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request, wave
+import copy, datetime, difflib, json, os, pathlib, plistlib, re, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request, wave
 
 if os.environ.get("RECALL_CLOUD_JOB") != "1" or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
     raise SystemExit("Only for GitHub's Macs.")
@@ -16,6 +16,7 @@ VIDEO, QUIET = "https://video.example/watch", "https://calendar.google.com/calen
 OPENER = "Hello, can you hear me? I can hear you well. One more moment, we start very soon."
 EXTRA = {
     "opener": ("Karen", OPENER, []),
+    "long-opener": ("Karen", 'This is the first part of the recording. A brown horse stands beside the kitchen door. Seven apples lie on the wooden table. The teacher closes the window because the wind is cold. Somebody left a red umbrella near the stairs. The clock in the hall is ten minutes slow. A quiet dog sleeps under the piano. The gardener brings water for the roses. Two sisters read the newspaper on the balcony. The soup needs more salt and a little pepper.', []),
     "second": ("Daniel", "This other app talks about a giraffe in a hotel, an insect in the jungle, and a koala with a coin.", "giraffe hotel insect jungle koala coin".split()),
     "after": ("Daniel", "After the end somebody mentions an anchor, a diamond, a falcon, a cactus, and a lobster trap.", "anchor diamond falcon cactus lobster trap".split()),
     "dictation": ("Samantha", "Dear diary, today I planted seven tulips, fixed the wooden gate, and wrote a letter to my aunt. " * 2, []),
@@ -35,6 +36,8 @@ SCENES = {
     "meet-background-second-app": dict(kind="page", browser=CHROME, address=MEET, setup=MEETING, words="main", ask=True, during={3: ["tab"], 9: ["second"]}),
     "meet-video-goes-on": dict(kind="page", browser=CHROME, address=MEET, setup=MEETING, words="small-talk", ask=True, during={3: ["video"]}),
     "not-clicked": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, clicks=False),
+    "every-word": dict(kind="page", browser=CHROME, address=MEET, setup={**MEETING, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True),
+    "every-word-again": dict(kind="page", browser=CHROME, address=ROOM, setup={**CALL, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True),
     "two-in-a-row": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, again=SECOND),
     "app-call": dict(kind="app", words="main", ask=True),
     "app-joined-muted": dict(kind="app", words="main", ask=True, startsMuted=True, during={3: ["mic-on"]}, late=True),
@@ -51,6 +54,7 @@ SCENES = {
 }
 GROUPS = {
     "try": ["meet-chrome"],
+    "words": ["every-word", "every-word-again"],
     "both": ["meet-chrome", "zoom-chrome", "not-clicked", "two-in-a-row", "video", "calendar-dictation"],
     "chrome": ["meet-chrome", "zoom-chrome", "meet-mute", "meet-mute-lets-go", "zoom-joined-muted", "meet-background-second-app", "meet-video-goes-on", "two-in-a-row"],
     "apps": ["meet-chrome", "app-call", "app-joined-muted", "app-quits", "meet-edge", "podcast-app", "dictation", "dictation-with-beeps", "voice-message", "microphone-test", "dictation-over-video"],
@@ -372,11 +376,15 @@ class Scene:
     def page_call(self, address):
         setup = {**self.plan["setup"], "pieces": [{"id": one["id"], "side": one["side"], "seconds": seconds(one["id"])} for one in self.pieces]}
         self.pages.show(address, setup)
+        self.kept = None
+        if self.plan.get("keeps"):
+            self.kept = (work / f"{self.name}.raw", logs / f"{self.name}-keep.txt")
+            self.mine.append(start(HANDS, "keep", self.kept[0], log=self.kept[1]))
         self.browser(address, first=True)
-        began = time.time()
-        while time.time() < began + 40 and not self.pages.seen("say", id="opener"):
+        began, opener = time.time(), setup.get("opener", "opener")
+        while time.time() < began + 40 and not self.pages.seen("say", id=opener):
             time.sleep(0.2)
-        opened = self.pages.seen("say", id="opener")
+        opened = self.pages.seen("say", id=opener)
         microphone = [one.get("label") for one in self.pages.seen("microphone")] or [one.get("error") for one in self.pages.seen("microphone failed")]
         say("   PAGE", self.name, "microphone", microphone or "not opened", "| connection", [one.get("state") for one in self.pages.seen("connection")], "| others", [one["event"] for one in self.pages.events if one["event"].startswith("others")])
         if not opened:
@@ -539,7 +547,7 @@ def score(scene, began, recall, logged):
         early = sum(len(text.split()) for start, side, text in found if side == "system" and start < clicked - 1)
         say("PART", LABEL, name, "| words of the others from before the click" if "pressed" in marks else "| words of the others, nobody clicked", early, "GOOD" if early == 0 else "NOT GOOD")
         for side, stream in (("others", "system"), ("you", "mic")):
-            if side == "others" and not plan.get("clicks", True):
+            if side == "others" and not plan.get("clicks", True) or side == "you" and plan.get("keeps"):
                 continue
             pieces = [piece for piece in scene.pieces if piece["side"] == side and scene.said.get(piece["id"], -1) >= counts_from]
             row = [(len(kept(found, piece["keys"], stream, scene.said[piece["id"]], seconds(piece["id"]))), len(piece["keys"])) for piece in pieces]
@@ -560,6 +568,47 @@ def score(scene, began, recall, logged):
         say("   LOG", LABEL, name, round(at - began, 1), text)
 
 
+def plain(text):
+    return re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'"))
+
+
+def every_word(scene, recall):
+    """What Recall wrote beside what the same model writes from the whole Mac's sound of the same time."""
+    name, marks = scene.name, scene.marks
+    said = " ".join([EXTRA["long-opener"][1]] + [piece["text"] for piece in scene.pieces])
+    found = [one for one in transcript(recall.data, marks.get("pressed", 0) - 2, marks.get("left", 0) + 2) if one[1] == "system"]
+    first = re.search(r"KEEP ([0-9.]+)", scene.kept[1].read_text())
+    if not found or not first or "pressed" not in marks:
+        say("WORDS", LABEL, name, "NOT MEASURED | Recall's entries", len(found), "| the whole Mac", first and first[0], "| pressed", "pressed" in marks)
+        return
+    raw, begins = scene.kept[0].read_bytes(), found[0][0]
+    cut = raw[2 * round(max(0, marks["pressed"] - float(first[1])) * 16000):2 * round((marks["left"] - float(first[1])) * 16000)]
+    file = work / f"{name}-whole.wav"
+    with wave.open(str(file), "wb") as sound:
+        sound.setparams((1, 2, 16000, 0, "NONE", ""))
+        sound.writeframes(cut)
+    written = out(work / "app/Recall.app/Contents/MacOS/recall", "transcribe", file, "--chunk-seconds", "30", "--no-speakers", "--json", limit=400, env=dict(recall.environment, RECALL_DATA_DIR=str(work / "other-data"), RECALL_KEYCHAIN_SERVICE=ID + ".words"))
+    say("   JSON", LABEL, name, written[:600].replace("\n", " "))
+    texts = re.findall(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"', written)
+    ours, whole, truth = plain(" ".join(one[2] for one in found)), plain(" ".join(json.loads(f'"{text}"') for text in texts)), plain(said)
+    say("WORDS", LABEL, name, "| Recall's first sound", round(begins - marks["pressed"], 2), "s after the click | seconds from there to the end", round(marks["left"] - begins, 1), "| words Recall", len(ours), "| whole Mac", len(whole), "| said in all", len(truth))
+    say("WORDS", LABEL, name, "| Recall begins with:", " ".join(ours[:8]), "| whole Mac from the click on:", " ".join(whole[:16]))
+    known, count, lead = set(truth), 0, 0
+    for kind, a, b, c, d in difflib.SequenceMatcher(None, whole, ours, autojunk=False).get_opcodes():
+        if kind == "equal":
+            continue
+        if a == 0 and c == d == 0:
+            lead = b
+            say("WORDS", LABEL, name, "| from the click to Recall's first word", b, "words:", " ".join(whole[a:b]))
+            continue
+        count += 1
+        place = "START" if a < lead + 6 else "END" if a >= len(whole) - 4 else "MIDDLE"
+        say("   DIFFERENT", LABEL, name, place, "| whole Mac:", " ".join(whole[a:b]) or "nothing", "| Recall:", " ".join(ours[c:d]) or "nothing", "| after:", " ".join(whole[max(0, a - 4):a]), "| the whole Mac's words were said:", all(word in known for word in whole[a:b]))
+    say("WORDS", LABEL, name, "| places that differ", count, "| ALL WORDS THE SAME" if count == 0 else "| READ THEM ABOVE")
+    say("   WHOLE MAC", LABEL, name, " ".join(whole)[:3000])
+    say("   RECALL", LABEL, name, " ".join(ours)[:3000])
+
+
 def settle(waiting, recall, age):
     ready = [one for one in waiting if one[0].ended < time.time() - age]
     logged = list(recall.log()) if ready else []
@@ -567,6 +616,8 @@ def settle(waiting, recall, age):
         waiting.remove(one)
         try:
             score(one[0], one[1], recall, logged)
+            if getattr(one[0], "kept", None):
+                every_word(one[0], recall)
         except Exception as error:
             say("NOT SCORED", LABEL, one[0].name, type(error).__name__, str(error)[:200])
     return len(ready)

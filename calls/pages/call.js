@@ -121,8 +121,8 @@ async function start() {
   log("joined")
   const joined = Date.now()
   while (!go && !over && Date.now() - joined < setup.openerFor * 1000) {
-    await speak({ id: "opener", side: "others" }, voice)
-    await wait(1)
+    await speak({ id: setup.opener ?? "opener", side: "others" }, voice)
+    await wait(setup.openerPause ?? 1)
   }
   await wait(setup.quietAtStart)
   for (const piece of setup.pieces) {

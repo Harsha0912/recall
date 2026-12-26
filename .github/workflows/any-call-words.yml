@@ -1,4 +1,4 @@
-name: Any call, both sides
+name: Any call, every word
 
 on:
   push:
@@ -20,9 +20,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - group: both
+          - group: words
             mac: macos-26
-          - group: both
+          - group: words
             mac: xcode-27
     env:
       RECALL_CLOUD_JOB: "1"

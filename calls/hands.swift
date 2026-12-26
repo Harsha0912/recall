@@ -239,6 +239,27 @@ final class Heard: NSObject, SCStreamOutput, @unchecked Sendable {
     var text: String { lock.withLock { String(format: "peak %.4f average %.5f seconds %.1f buffers %d", peak, (sum / Double(max(count, 1))).squareRoot(), Double(count) / 48_000, buffers) } }
 }
 
+final class Keeper: NSObject, SCStreamOutput, @unchecked Sendable {
+    private let file: FileHandle
+    private var begun = false
+
+    init(_ file: FileHandle) { self.file = file }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio else { return }
+        try? sample.withAudioBufferList { list, _ in
+            guard let buffer = list.first, let data = buffer.mData else { return }
+            let values = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(buffer.mDataByteSize) / 4)
+            if !begun {
+                begun = true
+                print(String(format: "KEEP %.3f", Date().timeIntervalSince1970 - Double(values.count) / 16_000))
+            }
+            let whole = values.map { Int16(max(-1, min(1, $0)) * 32_767) }
+            file.write(whole.withUnsafeBufferPointer { Data(buffer: $0) })
+        }
+    }
+}
+
 func listen(_ filter: SCContentFilter, _ heard: Heard, _ queue: DispatchQueue) async throws -> SCStream {
     let setup = SCStreamConfiguration()
     setup.capturesAudio = true
@@ -349,6 +370,31 @@ case "cards":
         last = found
         usleep(250_000)
     }
+case "keep":
+    guard FileManager.default.createFile(atPath: args[2], contents: nil), let file = FileHandle(forWritingAtPath: args[2]) else { exit(2) }
+    let keeper = Keeper(file)
+    Task.detached {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard let display = content.displays.first else { exit(4) }
+            let setup = SCStreamConfiguration()
+            setup.capturesAudio = true
+            setup.sampleRate = 16_000
+            setup.channelCount = 1
+            setup.width = 2
+            setup.height = 2
+            let stream = SCStream(filter: SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []), configuration: setup, delegate: nil)
+            try stream.addStreamOutput(keeper, type: .audio, sampleHandlerQueue: DispatchQueue(label: "keeper"))
+            try await stream.startCapture()
+            try await Task.sleep(nanoseconds: 600_000_000_000)
+            try? await stream.stopCapture()
+            exit(0)
+        } catch {
+            print("KEEP failed \(error.localizedDescription)")
+            exit(4)
+        }
+    }
+    RunLoop.main.run()
 case "press":
     guard let pid = Int32(args[2]) else { exit(2) }
     for window in windows(of: pid) {

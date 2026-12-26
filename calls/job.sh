@@ -38,7 +38,7 @@ fi
 /usr/bin/python3 -B "$here/run.py" "$p/w" check "$group" "$label" || { echo STOPPED_CHECK_FAILED; exit 7; }
 /usr/bin/python3 -B "$here/run.py" "$p/w" sound "$group" "$label" || { echo STOPPED_SOUND_CHECK_FAILED; exit 9; }
 git init -q src && cd src || exit 1
-git fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$commit" || { echo STOPPED_NO_SOURCE; exit 21; }
+git fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$commit" || git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$commit" || { echo STOPPED_NO_SOURCE; exit 21; }
 git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD || exit 21
 [ "$(git rev-parse HEAD)" = "$commit" ] || { echo STOPPED_OTHER_COMMIT; exit 21; }
 s=$(date +%s)

@@ -329,6 +329,325 @@
     "seconds": 3.3,
     "answer": {}
    }
+  ],
+  "every-word": [
+   {
+    "id": "long-00",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "The baker opened a small window and waved to the children on the bridge.",
+    "keys": []
+   },
+   {
+    "id": "main-00",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Good morning. The lantern paper from the harbor shop arrived, and the copper wire is in the orchard shed.",
+    "keys": [
+     "lantern",
+     "harbor",
+     "copper",
+     "orchard"
+    ],
+    "seconds": 7.0,
+    "answer": {}
+   },
+   {
+    "id": "long-01",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Daniel",
+    "text": "Every winter the river froze, and people carried wood across the ice.",
+    "keys": []
+   },
+   {
+    "id": "main-02",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "The mountain sign needs new paint. The pencil marks from the kitchen are still on it.",
+    "keys": [
+     "mountain",
+     "pencil",
+     "kitchen"
+    ],
+    "seconds": 5.9,
+    "answer": {}
+   },
+   {
+    "id": "long-02",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "A yellow kite was stuck in the old tree behind the school.",
+    "keys": []
+   },
+   {
+    "id": "main-03",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "I will call the tiger garden about the violin evening before Tuesday.",
+    "keys": [
+     "tiger",
+     "garden",
+     "violin"
+    ],
+    "seconds": 4.4,
+    "answer": {
+     "todo": "Call the tiger garden about the violin evening",
+     "owner": "Mara",
+     "due": "before Tuesday"
+    }
+   },
+   {
+    "id": "long-03",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Daniel",
+    "text": "We counted eleven boats in the harbor before the rain began.",
+    "keys": []
+   },
+   {
+    "id": "main-05",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "The small one. We decided to paint the island wagon green, not red.",
+    "keys": [
+     "island",
+     "wagon",
+     "green"
+    ],
+    "seconds": 4.8,
+    "answer": {
+     "decision": "The island wagon is painted green, not red"
+    }
+   },
+   {
+    "id": "long-04",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "The doctor kept a green notebook with recipes and bus times.",
+    "keys": []
+   },
+   {
+    "id": "main-07",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Maybe someone could wash the ladder one day. It isn't important.",
+    "keys": [
+     "ladder",
+     "wash"
+    ],
+    "seconds": 4.1,
+    "answer": {
+     "trap": "Only a thought, no to-do: wash the ladder"
+    }
+   },
+   {
+    "id": "long-05",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Daniel",
+    "text": "My neighbor paints doors, and his favorite color this year is blue.",
+    "keys": []
+   },
+   {
+    "id": "main-08",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "I will bring the pillow to the river on Friday.",
+    "keys": [
+     "pillow",
+     "river",
+     "friday"
+    ],
+    "seconds": 3.7,
+    "answer": {
+     "trap": "Taken back later: bring the pillow to the river"
+    }
+   },
+   {
+    "id": "long-06",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "On Thursday the market sells honey, candles, and fresh bread.",
+    "keys": []
+   },
+   {
+    "id": "main-09",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Theo, could you please send the basket list to the candle shop?",
+    "keys": [
+     "basket",
+     "candle"
+    ],
+    "seconds": 4.4,
+    "answer": {
+     "todo": "Send the basket list to the candle shop",
+     "owner": "Theo",
+     "due": null
+    }
+   },
+   {
+    "id": "long-07",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Daniel",
+    "text": "The train was late, so we walked home along the beach.",
+    "keys": []
+   },
+   {
+    "id": "main-10",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "Sure, the list goes out tonight. And forget the pillow, my brother takes it to the river.",
+    "keys": [
+     "tonight",
+     "brother"
+    ],
+    "seconds": 6.3,
+    "answer": {}
+   },
+   {
+    "id": "long-08",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Two goats slept in the garden while the farmer fixed the fence.",
+    "keys": []
+   },
+   {
+    "id": "main-12",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Nobody knows. We agreed that the feather boxes stay in the guitar case until March.",
+    "keys": [
+     "feather",
+     "guitar",
+     "march"
+    ],
+    "seconds": 5.6,
+    "answer": {
+     "decision": "The feather boxes stay in the guitar case until March"
+    }
+   },
+   {
+    "id": "long-09",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Daniel",
+    "text": "The museum has a room with nothing but clocks and mirrors.",
+    "keys": []
+   },
+   {
+    "id": "main-14",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "Last thing from me. The kettle works again, and the lemon magnet is on the door.",
+    "keys": [
+     "kettle",
+     "lemon",
+     "magnet"
+    ],
+    "seconds": 5.9,
+    "answer": {}
+   },
+   {
+    "id": "long-10",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "She put the letter under a stone and forgot about it until spring.",
+    "keys": []
+   },
+   {
+    "id": "main-15",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Thank you both. See you at the umbrella market near the castle.",
+    "keys": [
+     "umbrella",
+     "market",
+     "castle"
+    ],
+    "seconds": 4.4,
+    "answer": {}
+   },
+   {
+    "id": "long-11",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Daniel",
+    "text": "After dinner they played cards and laughed about the broken chair.",
+    "keys": []
+   },
+   {
+    "id": "small-talk-00",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "The parrot at the station was loud again this morning.",
+    "keys": [
+     "parrot",
+     "station"
+    ],
+    "seconds": 3.7,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-02",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "My saddle is still wet from the tunnel ride.",
+    "keys": [
+     "saddle",
+     "tunnel"
+    ],
+    "seconds": 3.3,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-03",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "In the valley they had yogurt with walnut for breakfast.",
+    "keys": [
+     "valley",
+     "yogurt",
+     "walnut"
+    ],
+    "seconds": 3.7,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-05",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Anyway, have a nice evening with the zebra puzzle.",
+    "keys": [
+     "zebra",
+     "puzzle"
+    ],
+    "seconds": 3.3,
+    "answer": {}
+   }
   ]
  },
  "scenes": {
