@@ -135,6 +135,9 @@ struct PanelSearch: Sendable {
             request.matchLastWordPrefix = request.completesLastWord
             request.query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             request.limit = min(max(request.limit, 1), 100)
+            request.newerFirst = NewerFirst.forPeople
+            request.realMatchesFirst = true
+            request.askedAt = request.askedAt ?? Date()
             if request.query.isEmpty && !request.phrase {
                 return try recent(Self.recentCursor(request))
             }

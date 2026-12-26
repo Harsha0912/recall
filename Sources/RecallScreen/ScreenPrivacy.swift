@@ -141,16 +141,22 @@ struct FrontApp: Equatable, Sendable {
 
 struct FrontWindowStamp: Equatable, Sendable {
     var windowID: UInt32
+    var processID: Int32
     var title: String
+    var isOrdinary: Bool
 
-    init(windowID: UInt32, title: String) {
-        self.windowID = windowID
-        self.title = title
+    init(_ window: OnScreenWindow?, ordinary: Set<Int32>) {
+        windowID = window?.windowID ?? kCGNullWindowID
+        processID = window?.processID ?? ScreenWindow.noOwner
+        title = window?.title ?? ""
+        isOrdinary = window.map { ordinary.contains($0.processID) } ?? false
     }
 
-    init(_ window: OnScreenWindow?) {
-        windowID = window?.windowID ?? kCGNullWindowID
-        title = window?.title ?? ""
+    func isStill(_ now: FrontWindowStamp) -> Bool {
+        guard now.windowID == windowID, now.processID == processID else { return false }
+        if now.title == title { return true }
+        return isOrdinary && now.isOrdinary
+            && ChangingTitle.onlySpinsOrCounts(now.title, since: title)
     }
 }
 
@@ -202,9 +208,13 @@ enum FrontWindowJudge {
         arrived: FrontWindowStamp? = nil
     ) -> FrontWindowVerdict {
         let front = frontWindow(in: windows, ownProcessID: ownProcessID)
-        if let arrived, arrived != FrontWindowStamp(front) {
-            let name = front.flatMap { app($0.processID)?.name }
-            return .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: name))
+        if let arrived {
+            let owner = front.flatMap { app($0.processID) }
+            let ordinary = owner.flatMap { $0.isBrowser ? nil : $0.processID }
+            let now = FrontWindowStamp(front, ordinary: ordinary.map { [$0] } ?? [])
+            guard arrived.isStill(now) else {
+                return .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: owner?.name))
+            }
         }
         guard let front,
             filter?.hides(windowID: front.windowID, processID: front.processID) != true
@@ -292,7 +302,7 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             processID: processID,
             bundleID: bundleID,
             name: running.localizedName,
-            isBrowser: detection.kind(processID: processID, bundleID: bundleID)
+            isBrowser: detection.screenKind(processID: processID, bundleID: bundleID)
                 == .browser
         )
     }
@@ -310,7 +320,7 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
         guard let match else { return nil }
         return FrontWindowRead(
             title: match.title ?? "",
-            page: app.isBrowser ? urlReader.page(in: match) : nil
+            page: app.isBrowser ? urlReader.walk(in: match).keptPage : nil
         )
     }
 }

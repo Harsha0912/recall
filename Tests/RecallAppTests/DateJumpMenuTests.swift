@@ -65,6 +65,22 @@ private func keptLine(_ state: MenuState) -> RecallApp.MenuButton? {
     )
     #expect(DateJumpNote.choice(OldRecordings()).hasSuffix("there’s nothing to clean up yet."))
     #expect(!DateJumpNote.choice(nil).contains(":"))
+    #expect(!DateJumpNote.mayConfirm(nil, isHeld: false, couldNotCount: false))
+    #expect(DateJumpNote.mayConfirm(nil, isHeld: true, couldNotCount: false))
+    #expect(DateJumpNote.mayConfirm(nil, isHeld: false, couldNotCount: true))
+    #expect(DateJumpNote.mayConfirm(old, isHeld: false, couldNotCount: false))
+    #expect(DateJumpNote.choice(nil, couldNotCount: true).contains("couldn’t count"))
+
+    var restored = DateJump(days: 30, since: noticed, wait: .anAnswer)
+    restored.isRestored = true
+    let why = DateJumpNote.reason(restored, today: noticed, calendar: calendar, locale: locale)
+    #expect(why.contains("Your history was restored") && !why.contains("switched off"))
+    var some = OldRecordings(videos: 3)
+    #expect(!DateJumpNote.choice(some, locale: locale).contains("Google Drive"))
+    for (count, words) in [(1, "1 of these recordings is"), (2, "2 of these recordings are")] {
+        some.onlyInBackup = count
+        #expect(DateJumpNote.choice(some, locale: locale).contains("\(words) only in your Google"))
+    }
 }
 
 @MainActor

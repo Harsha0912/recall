@@ -32,6 +32,7 @@ final class TimelinePlayerModel {
         case checking
         case paused
         case screenOff
+        case screenFailed
         case withheld
     }
 
@@ -52,6 +53,7 @@ final class TimelinePlayerModel {
     private(set) var localStatus: LocalPlayStatus?
     private(set) var localDisplays: Set<UInt32> = []
     private(set) var silent: Set<TimelineSource> = []
+    private(set) var unreached: Set<TimelineSource> = []
     private(set) var sound = Sound.muted
     private var soundSelection: SoundRequest?
     var soundPlan: SoundPlan? { soundSelection?.plan }
@@ -155,7 +157,7 @@ final class TimelinePlayerModel {
     var notice: String? {
         guard !loading else { return nil }
         if let message { return message }
-        return canShow ? nil : "This timeline is no longer available."
+        return canShow ? nil : OpeningProblem.noTimeline
     }
 
     var place: TimelinePlace? { evidence?.selection.place(at: offset) }
@@ -245,6 +247,7 @@ final class TimelinePlayerModel {
             localDisplays = local
             evidence = loaded
             silent = Self.silent(in: loaded)
+            unreached = []
             if opening?.shouldAdvance == true { offset = min(1, loaded.selection.length) }
             if let source = around.flatMap(TimelinePeriod.init)?.source,
                 let start = loaded.selection.offset(of: source)
@@ -594,6 +597,7 @@ final class TimelinePlayerModel {
         evidence = nil
         probes = [:]
         silent = []
+        unreached = []
         offset = 0
     }
 
@@ -606,7 +610,7 @@ final class TimelinePlayerModel {
     private func fail() {
         stop()
         loading = false
-        message = "This timeline is no longer available."
+        message = OpeningProblem.timeline
     }
 
     private func quiet() {
@@ -795,6 +799,7 @@ final class TimelinePlayerModel {
             sounds = nil
         }
         silent = Self.silent(in: loaded).union(silent.filter { loaded.speech[$0] != nil })
+        unreached = unreached.filter { loaded.speech[$0] != nil }
         if let ready = sounds?.ready, let place {
             let wanted = soundPeriods(place.stretch, in: loaded).map(\.source).filter {
                 loaded.speech[$0] != nil && !silent.contains($0)
@@ -974,7 +979,7 @@ final class TimelinePlayerModel {
                 self.localPicture = nil
                 self.localStatus = nil
                 self.image = nil
-                self.frameMessage = "This frame is no longer available."
+                self.frameMessage = OpeningProblem.localScreen
             }
         }
     }
@@ -1062,7 +1067,7 @@ final class TimelinePlayerModel {
             guard !Task.isCancelled, token == imageID, allowed() else { return }
             held = nil
             frameLoading = false
-            frameMessage = "This frame is no longer available."
+            frameMessage = OpeningProblem.frame.message(after: error, next: .tryAgain)
         }
     }
 
@@ -1124,6 +1129,11 @@ final class TimelinePlayerModel {
                     ready[clip.source] = sound
                 } else {
                     silent.insert(clip.source)
+                }
+                if clip.isUnreached {
+                    unreached.insert(clip.source)
+                } else {
+                    unreached.remove(clip.source)
                 }
             }
             if ContinuousClock.now - began > .milliseconds(250) {
@@ -1382,6 +1392,7 @@ extension TimelinePlayerModel {
             if !hasSpeech { cancelSound() }
             self.window = window
             silent = Self.silent(in: loaded).union(silent.filter { loaded.speech[$0] != nil })
+            unreached = unreached.filter { loaded.speech[$0] != nil }
             if mode.live {
                 offset = window.duration
             } else if let kept {
@@ -1455,6 +1466,7 @@ extension TimelinePlayerModel {
             switch captureState {
             case .paused: return .paused
             case .screenOff: return .screenOff
+            case .screenFailed: return .screenFailed
             case .recording: return isLive && lastFrameAt != nil ? .missing : .saving
             case nil: return isLive && lastFrameAt != nil ? .missing : .checking
             }

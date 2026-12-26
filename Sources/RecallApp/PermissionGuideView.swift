@@ -39,7 +39,7 @@ struct PermissionGuideView: View {
                 Button(model.stepsButton, action: model.showSteps)
                     .controlSize(.small)
                     .opacity(model.stage == .dragging ? 0 : 1)
-            } else if model.stage == .steps {
+            } else if model.offersDragging {
                 Button("Back to dragging", action: model.showDrag)
                     .controlSize(.small)
             }

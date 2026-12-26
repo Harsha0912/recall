@@ -152,7 +152,11 @@ struct AskQuestion: Equatable, Sendable {
                 used.insert(position)
                 continue
             }
-            if ["who", "whom", "whose"].contains(key) { asksWho = true }
+            if ["who", "whom", "whose"].contains(key)
+                || (key.hasPrefix("who ") && Self.isShortened(words[position].raw, key: key))
+            {
+                asksWho = true
+            }
             if Self.textObjects.contains(key) { textual = true }
             if Self.screenNouns.contains(key) { screenNoun = true }
             if Self.sourceWords[key] == .audio { spoken = true }
@@ -165,6 +169,12 @@ struct AskQuestion: Equatable, Sendable {
             if Self.stopwords.contains(key) || Self.sourceVerbs.contains(key) {
                 used.insert(position)
             }
+        }
+        let shortened = keys.indices.filter {
+            !used.contains($0) && Self.isShortened(words[$0].raw, key: keys[$0])
+        }
+        if !phrases.isEmpty || used.count + shortened.count < keys.count {
+            used.formUnion(shortened)
         }
         if wording.contains(.decision) { wording.insert(.correction) }
         let intent = Self.intent(
@@ -314,6 +324,14 @@ struct AskQuestion: Equatable, Sendable {
             return sequenceNouns.contains(piece) && !modifies(index) && opening(index, fetch)
         }
         return (see, sequence)
+    }
+
+    private static func isShortened(_ raw: String, key: String) -> Bool {
+        let pieces = key.split(separator: " ").map(String.init)
+        guard raw.contains("'"), pieces.count > 1, shortenable.contains(pieces[0]) else {
+            return false
+        }
+        return pieces.dropFirst().allSatisfy(["m", "d", "ll", "re", "ve"].contains)
     }
 
     static func isContent(_ word: String) -> Bool {
@@ -948,6 +966,12 @@ struct AskQuestion: Equatable, Sendable {
     ]
 
     static let trailingCues: Set<String> = ["pending", "yet", "tbd", "awaited", "outstanding"]
+
+    private static let shortenable: Set<String> = [
+        "i", "you", "he", "she", "it", "we", "they", "this", "that", "these", "those", "there",
+        "who", "what", "when", "where", "which", "why", "how",
+        "could", "would", "should", "might", "must", "may",
+    ]
 
     private static let stopwords: Set<String> = [
         "a", "an", "the", "of", "to", "in", "on", "at", "for", "from", "by", "with", "about",

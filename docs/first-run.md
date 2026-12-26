@@ -4,9 +4,9 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 ## 1. Install
 
-### Free preview for a new Mac installation
+### Download for a new Mac
 
-On an Apple Silicon Mac running macOS 14 or later, follow the [download and first-open instructions](distribution.md#install-from-the-download). Drag Recall from the DMG to Applications, eject the disk and open Recall from Applications. If Finder asks to replace a copy, cancel. Keep your existing installation.
+On an Apple Silicon Mac running macOS 14 or later, follow the [download and first-open instructions](distribution.md#install-from-the-download). Drag Recall from the DMG to Applications, eject the disk and open Recall from Applications. If Finder asks to replace a copy, cancel and read [how to move from an older copy](distribution.md#upgrade-an-existing-copy).
 
 When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the Recall icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide, or [set up the command](../README.md#the-recall-command-in-a-downloaded-copy) first.
 
@@ -32,17 +32,21 @@ If the installer warns about an ad hoc signature, read [Why the signing step mat
 
 ## 2. Grant permissions
 
-Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel: drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
+Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel. On macOS 27.2 or earlier, drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has full access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
+
+**On macOS 27.3 or later,** you add Recall with **+** instead of dragging it, and Recall's panel shows each step. For Accessibility, click the gray **Override System Protections**, not the blue **Choose Apps**. Click **OK** on all five warnings and scroll down for the last ones. Then click **Allow System & App Protection Override** and enter your password. If you gave Recall access before updating macOS, it should stay. If Recall says access is missing, follow the steps it shows.
+
+**Clicked Choose Apps already?** Recall can then read only the apps you picked. Open **Settings → Permissions** in Recall. If it says **Only some apps**, click **Allow all apps…** and follow the steps: remove Recall from the list, then add it again. If it says **Granted** but Recall doesn't find text from other apps, click **Review…** next to Accessibility. Select Recall in the list, click **−** and enter your password. Then add it again with **+** and click **Override System Protections**.
 
 The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and **Settings → Recording → Save Screen Video**.
 
 ## 3. Start recording
 
-Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
+Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. macOS 15 and later may then ask if Recall can “bypass the system private window picker”. Choose **Allow**, or Recall can’t record your screen. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
 
 When you see **Recording requested**, check the Recall menu for active sources. If the window shows **Access needed**, choose **Review Permissions…**. After allowing screen recording, quit Recall and open it again. Choose **Open search** to search saved history on this Mac without AI. **Check your first answer** takes you straight to a guided search. Opening the guide gives no app access.
 
-If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Status** for recording status.
+If you closed the welcome window too early, choose **Finish Setup…** in the Recall menu. It’s there while Recall is paused with no end time, until something has been saved. It isn’t there when Recall finds an older history or can’t tell whether there is one. If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Status** for recording status.
 
 ## 4. Make a harmless moment
 
@@ -54,7 +58,7 @@ Use made-up words so nothing private is involved.
 
 ## 5. Find it
 
-Click the Recall icon and choose **Search Recall…** or press Option-F. Type `purple harbor`. Select the TextEdit result and press Return.
+Click the Recall icon and choose **Search Recall…** or press Option-F. The last page of setup names the shortcut as soon as it works. Type `purple harbor`. Select the TextEdit result and press Return.
 
 To change the shortcut, open **Settings… > Shortcuts**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
 
@@ -98,7 +102,7 @@ Read the message below the switch. If Recall needs to confirm this Mac is unlock
 3. Repeat your Fn gesture or choose **Stop and Copy**. This copies a command with start and end times. Nothing is sent automatically. On eligible signed builds with image sharing and a video trial enabled, copying can save the whole overlapping video segment, including frames outside those times. Pausing later leaves saved video in your history.
 4. If you have a [connected agent](../README.md#connect-an-ai-app), paste with Command-V. Check the times before sending. Ask which words it read on screen and which it heard. A connected agent may send retrieved content to its model provider.
 
-A copied range proves only that you marked the time. If speech is still processing, retry the same range. AI apps don’t get pictures from Recall yet, only text. That comes with a later update. The free preview cannot share images over MCP. On eligible signed builds, a screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps on This Mac → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
+A copied range proves only that you marked the time. If speech is still processing, retry the same range. AI apps don’t get pictures from Recall yet, only text. That comes with a later update. On eligible signed builds, a screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps on This Mac → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
 
 ## 6. Check the deletion scope
 
@@ -120,9 +124,10 @@ On source installs, run `recall search "purple harbor" --app TextEdit` to check 
 ## Next
 
 - Connect an AI app: "AI apps and MCP" in [Features](FEATURES.md).
+- Start at login: on for new installs. Turn it off in the welcome window or in **Settings… > Startup & Updates**.
 - Remove Recall: follow [the steps in the README](../README.md#a-downloaded-copy).
 
 ### Source installs only
 
-- Start at login: on for new installs. Turn it off in the welcome window or with `recall login-item disable`.
+- Turn off Start at login from Terminal: `recall login-item disable`.
 - Remove Recall: `scripts/uninstall.sh --dry-run`, to preview its effects first.

@@ -7,7 +7,7 @@ import RecallStorage
 struct RetentionCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "retention",
-        abstract: "Delete audio and video older than the retention settings.",
+        abstract: "Delete video, audio and text past your time and storage limits.",
         subcommands: [RetentionRunCommand.self]
     )
 }
@@ -30,7 +30,7 @@ struct RetentionRunCommand: ParsableCommand {
             throw ExitCode.failure
         }
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print("No recordings yet.")
+            print(MissingHistory.line(in: data.directory))
             return
         }
         let directory = data.directory
@@ -49,12 +49,13 @@ struct RetentionRunCommand: ParsableCommand {
             )
             throw ExitCode.failure
         }
-        let report = try job.run(now: now, dryRun: dryRun)
+        let report =
+            try dryRun ? job.run(now: now, dryRun: true) : job.runUnlessHeld(now: now)
         print(report.summary)
         for failure in report.fileErrors {
             FileHandle.standardError.write(Data("could not delete \(failure)\n".utf8))
         }
-        if !report.fileErrors.isEmpty {
+        if !report.fileErrors.isEmpty || report.isHeld {
             throw ExitCode.failure
         }
     }

@@ -116,6 +116,11 @@ extension SystemAudioInput {
                 ledger.dropped(.silenced, held.drop(heardBefore: time))
             }
             forcedMute = note.forcedMute
+            unclearSession = nil
+            if note.unclearUntil != nil {
+                ledger.dropped(.surveyFailed, held.drop(heardBefore: time))
+                edge.away()
+            }
             replaceGuards(with: note.guards, at: time)
             let stillSilent = previous == .hearingNothing && next == .hearingNothing
             if !stillSilent || silencedForPlayback != note.forPlayback {
@@ -383,7 +388,21 @@ extension SystemAudioInput {
             self?.ledger.surveys.phase("privacy check")
             self?.countSurvey(session: current) { $0.privacy.attempts += 1 }
             let start = self?.reportsSurveyCounts == true ? self?.now() : nil
-            let silence = await silencedApps()
+            var silence = await silencedApps()
+            var unclearUntil: ContinuousClock.Instant?
+            if self?.needsAnotherLook(
+                at: silence,
+                among: apps,
+                generation: generation,
+                session: current
+            ) == true {
+                try Task.checkCancellation()
+                guard self?.inspectionGeneration(session: current) == generation else {
+                    throw CancellationError()
+                }
+                silence = await silencedApps()
+                unclearUntil = self?.now()
+            }
             guard let self else { throw CancellationError() }
             if let start {
                 let elapsed = now() - start
@@ -393,13 +412,15 @@ extension SystemAudioInput {
             guard inspectionGeneration(session: current) == generation else {
                 throw CancellationError()
             }
-            return try filter(
+            var found = try filter(
                 for: apps,
                 silence: silence,
                 generation: generation,
                 surveyedAt: surveyedAt,
                 session: current
             )
+            found.1.unclearUntil = unclearUntil
+            return found
         }
         if case .timedOut = outcome {
             lock.withLock {
@@ -485,6 +506,20 @@ extension SystemAudioInput {
             let problem = CallStop.inRecordingList(app, listed)
         else { return false }
         logSurvey("call app looked up again: \(problem.rawValue)")
+        return true
+    }
+
+    private func needsAnotherLook(
+        at silence: AudioSilence,
+        among apps: [ListedApp],
+        generation: Int,
+        session current: Int
+    ) -> Bool {
+        guard !meeting.isManual, let app = meeting.app(for: generation),
+            CallStop.inRecordingList(app, apps) == nil, silence.mayClearUp(for: app)
+        else { return false }
+        lock.withLock { if session == current { unclearSession = current } }
+        logSurvey("unreadable window looked up again")
         return true
     }
 
@@ -623,6 +658,7 @@ struct SurveyNote: Equatable, Sendable {
     var guards: [PlaybackSilence] = []
     var playbackExclusions: Set<Int32>?
     var forcedMute = false
+    var unclearUntil: ContinuousClock.Instant?
 
     var forPlayback: Bool { playbackExclusions != nil }
 

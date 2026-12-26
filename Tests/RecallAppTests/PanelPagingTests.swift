@@ -305,7 +305,9 @@ func panelLatestMomentsKeepFiltersOnEveryPage(_ request: RecallKit.SearchRequest
 func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) async throws {
     let history = try PagingHistory(separator: separator)
     defer { history.clean() }
-    let request = RecallKit.SearchRequest(query: "ledger", mode: .keyword, limit: 40)
+    var request = RecallKit.SearchRequest(query: "ledger", mode: .keyword, limit: 40)
+    request.askedAt = history.fixture.start.addingTimeInterval(86_400)
+    request.newerFirst = NewerFirst.forPeople
 
     let scrolled = try await scroll(history.fixture.search, request)
 
@@ -336,6 +338,28 @@ func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) asy
     #expect(folded > 0)
     #expect(shown.count + folded == matching.count)
     #expect(shown.isSubset(of: Set(matching.map(\.key))))
+}
+
+@Test func pagesFromMinutesToWeeksAgoNeverRepeatOrDropAMatch() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let weeks = 21.0 * 86_400
+    for number in 0..<170 {
+        let left = Double(170 - number) / 170
+        try fixture.screen(
+            weeks * (1 - left * left * left) - 60,
+            app: "App \(number)",
+            text: String(repeating: "ledger ", count: 1 + number % 7) + "row \(number)"
+        )
+    }
+    var request = RecallKit.SearchRequest(query: "ledger", limit: 40)
+    request.askedAt = fixture.start.addingTimeInterval(weeks)
+
+    let scrolled = try await scroll(fixture.search, request)
+
+    let keys = scrolled.items.map(\.rowKey)
+    #expect(Set(keys).count == keys.count)
+    #expect(keys.count + scrolled.items.map(\.similar).reduce(0, +) == 170)
 }
 
 @Test(.timeLimit(.minutes(2))) func panelHybridPagesNeverRepeatOrDropAMatch() async throws {

@@ -46,6 +46,22 @@ public struct RecentDeleter: Sendable {
         return report
     }
 
+    package func onOwnThread(
+        _ period: DeletionPeriod,
+        isRetry: Bool,
+        ifStillThere isStillThere: @escaping @Sendable () -> Bool
+    ) async -> Result<DeletionReport?, any Error> {
+        do {
+            let report = try await OwnThread.run { _ -> DeletionReport? in
+                guard isStillThere() else { return nil }
+                return try isRetry ? retry(period) : delete(period)
+            }
+            return .success(report)
+        } catch {
+            return .failure(error)
+        }
+    }
+
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
         var report = DeletionReport(records: DeletedRecords())
@@ -59,7 +75,20 @@ public struct RecentDeleter: Sendable {
             },
             readingPendingWith: mediaFiles.map { files in { try files.store() } }
         )
+        checkBackups(from: start, into: &report)
         return report
+    }
+
+    private func checkBackups(from start: Date, into report: inout DeletionReport) {
+        let directory = mediaFolder.dataDirectory
+        report.backupStays = BackupLeft.note(deletingFrom: start, in: directory, database: database)
+        guard report.records.backupRemovalPending else { return }
+        report.records.backupRemovalPending =
+            FullBackupState.exists(in: directory)
+            && (try? FullBackupState.load(in: directory))?.leavesCopy != true
+        if FullBackupState.isUnreadable(in: directory) {
+            report.records.backupCannotBeReached = true
+        }
     }
 
     private func removeFiles(of records: DeletedRecords, into report: inout DeletionReport) {
@@ -68,7 +97,9 @@ public struct RecentDeleter: Sendable {
             "\($0): kept, because Recall could not read when it was recorded"
         }
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
-        forgetOnDrive(files, into: &report)
+        let started =
+            records.audioSegments.map(\.startedAt) + records.videoSegments.map(\.startedAt)
+        forgetOnDrive(files, started: started, into: &report)
         for file in files {
             do {
                 try mediaFolder.delete(file)
@@ -80,10 +111,17 @@ public struct RecentDeleter: Sendable {
         report.fileErrors += EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder).errors
     }
 
-    private func forgetOnDrive(_ files: [String], into report: inout DeletionReport) {
+    private func forgetOnDrive(
+        _ files: [String],
+        started: [Date],
+        into report: inout DeletionReport
+    ) {
         do {
             let isQueued = try DriveForgetList.addIfEnabled(files, in: mediaFolder.dataDirectory)
             report.driveRemovalQueued = report.driveRemovalQueued || isQueued
+            if !isQueued, DriveCopiesLeft.mayHold(started, in: mediaFolder.dataDirectory) {
+                report.driveCopiesStay = true
+            }
         } catch {
             report.fileErrors.append("copies on Google Drive: \(error)")
             report.driveCopiesMayRemain = true
@@ -94,7 +132,11 @@ public struct RecentDeleter: Sendable {
         let earlier = EarlierHistory(database: database, folder: mediaFolder)
         do {
             let chosen = try earlier.recordings().filter { $0.overlaps(from: start, to: end) }
-            forgetOnDrive(chosen.compactMap(\.mediaFile), into: &report)
+            forgetOnDrive(
+                chosen.compactMap(\.mediaFile),
+                started: chosen.filter { $0.mediaFile != nil }.map(\.started),
+                into: &report
+            )
             for recording in chosen {
                 do {
                     guard try earlier.remove(recording) else { continue }
@@ -117,6 +159,8 @@ public struct DeletionReport: Equatable, Sendable {
     public var fileErrors: [String] = []
     fileprivate var driveRemovalQueued = false
     package var driveCopiesMayRemain = false
+    package var driveCopiesStay = false
+    package var backupStays: String?
     package var keptAfter: Date?
 
     public init(records: DeletedRecords) {
@@ -125,6 +169,11 @@ public struct DeletionReport: Equatable, Sendable {
 
     public var hasFailures: Bool {
         !fileErrors.isEmpty || !records.backupErrors.isEmpty
+    }
+
+    package var isClean: Bool {
+        !hasFailures && records.purged && !records.mayHaveKeptOpenPage
+            && !records.backupCannotBeReached && !driveCopiesStay && backupStays == nil
     }
 
     public var summary: String { summary(listingErrors: true) }
@@ -149,8 +198,19 @@ public struct DeletionReport: Equatable, Sendable {
             ? "" : " Also deleted \(count(earlierDeleted, "recording")) from an earlier history."
         notes += backupNote(listingErrors: listingErrors)
         if driveRemovalQueued {
-            notes += " Removal of matching copies on Google Drive is pending."
+            notes +=
+                " Removal of matching copies on Google Drive is pending. It needs Recall to be "
+                + "signed in to Google."
         }
+        if driveCopiesStay { notes += " " + DriveCopiesLeft.deleteNote }
+        if records.backupCannotBeReached {
+            notes +=
+                " What you deleted may still be in your backup on Google Drive. See Settings → "
+                + "Storage."
+        } else if records.backupRemovalPending {
+            notes += " Removal from your full backup is pending."
+        }
+        if let backupStays { notes += " " + backupStays }
         if let keptAfter {
             notes +=
                 " Everything dated after \(DeletionPeriod.text(keptAfter)) was kept, except any "

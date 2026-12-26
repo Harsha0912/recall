@@ -160,7 +160,8 @@ struct ClockHistory {
             job: RetentionJob(
                 database: other ?? database,
                 mediaFolder: MediaFolder(dataDirectory: folder),
-                policy: policy ?? .resolve(config: RecallConfig(), hardware: .heavy),
+                policy: policy
+                    ?? .resolve(config: RecallConfig(dataDirectory: folder), hardware: .heavy),
                 freeSpace: { _ in 500_000_000_000 }
             ),
             dates: CleanupDates(dataDirectory: folder)

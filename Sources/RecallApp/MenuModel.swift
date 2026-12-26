@@ -29,12 +29,20 @@ enum MenuModel {
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
+        if state.readsOnlyChosenApps, state.phase == .recording {
+            entries.append(
+                .button(MenuButton(title: OverrideWords.menu, action: .settings(.permissions)))
+            )
+        }
         if let notice = state.lostChoiceNotice { entries.append(notice) }
         entries += state.videoNote.map { .info($0) }
         entries += state.mutedSoundLines.map(MenuEntry.info)
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         if state.asksAboutDate {
             entries.append(.button(MenuButton(title: keptTitle, action: .settings(.storage))))
+        }
+        if state.isSetupUnfinished {
+            entries.append(.button(MenuButton(title: "Finish Setup…", action: .finishSetup)))
         }
         entries += [
             .separator,
@@ -305,17 +313,26 @@ extension MenuState {
         return nil
     }
 
-    private static let microphoneAccessNeeded = "Microphone Access Needed"
+    static let microphoneAccessNeeded = "Microphone Access Needed"
     private static let screenAccessNeeded = "Screen Recording Access Needed"
 
-    private var hasFailureBesidesPermission: Bool {
+    var hasFailureBesidesPermission: Bool {
         let others: [String]
         switch permissionProblem {
         case Self.microphoneAccessNeeded: others = ["Screen text: ", "Visual record: "]
         case Self.screenAccessNeeded: others = ["Screen text: ", "Audio: "]
         default: return false
         }
-        return sourceFailure { line in others.contains(where: line.hasPrefix) }
+        let speechFails =
+            permissionProblem == Self.screenAccessNeeded && control.recordsMicrophone
+            && !lacksMicrophone
+            && !sourceLines.contains { $0.hasPrefix("Audio: mic needs ") }
+        return shownQuietStop != nil || isScreenStuck
+            || sourceFailure { line in
+                others.contains(where: line.hasPrefix)
+                    || speechFails && line.hasPrefix("Transcription: ")
+                        && line.contains(" failed, last: ")
+            }
     }
 
     var sourceFailure: Bool { isScreenStuck || sourceFailure { _ in true } }
@@ -328,6 +345,21 @@ extension MenuState {
                     || line.hasPrefix(source + "stop still running")
             }
         }
+    }
+
+    var screenTextFails: Bool {
+        if shownQuietStop?.part == .looking || isScreenStuck { return true }
+        return switch phase {
+        case .needsPermission, .error: true
+        case .recording: SourceTrouble(lines: sourceLines).contains(.screenText)
+        default: false
+        }
+    }
+
+    var screenVideoFails: Bool {
+        phase == .recording && control.recordsScreenPixels
+            && (shownQuietStop?.part == .pictures
+                || SourceTrouble(lines: sourceLines).contains(.video))
     }
 
     private func sourceFailure(in isIncluded: (String) -> Bool) -> Bool {
@@ -362,8 +394,16 @@ extension MenuState {
         }
     }
 
+    private static let reopenLater =
+        "Recall is deleting or cleaning up. Reopen it only after that."
+
+    var reopenAdvice: String {
+        isHistoryBusy ? Self.reopenLater : "If this stays, reopen Recall."
+    }
+
     var videoNote: [String] {
-        let ifThisStays = "If this stays, reopen Recall."
+        let wait = Self.reopenLater
+        let ifThisStays = reopenAdvice
         if isScreenStuck { return ["Your screen isn’t being recorded right now.", ifThisStays] }
         guard phase == .recording, control.recordsScreenPixels,
             let line = sourceLines.first(where: { $0.hasPrefix("Visual record: ") })
@@ -371,7 +411,7 @@ extension MenuState {
         let state = line.dropFirst("Visual record: ".count)
         let advice =
             state.contains("\(EncoderTrouble.tooManyStuck)")
-            ? ["Reopen Recall to fix it."]
+            ? [isHistoryBusy ? wait : "Reopen Recall to fix it."]
             : ["Recall is trying again by itself.", ifThisStays]
         let troubles = [EncoderTrouble.notAnswering, .notReady].map { "\($0)" }
         if troubles.contains(where: { state.hasPrefix("stopped (" + $0) }) {
@@ -392,10 +432,12 @@ extension MenuState {
         if quitCleanupPending { return "Recording Stopped • Remote Cleanup Pending" }
         if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
         if isKeyDenied { return "Keychain Access Needed" }
+        if let quiet = shownQuietStop, quiet.part == .looking { return quiet.menuTitle }
         if let problem = permissionProblem(compact: true), !hasFailureBesidesPermission {
             return problem
         }
-        if sourceFailure { return "Recording Limited" }
+        if let quiet = shownQuietStop { return quiet.menuTitle }
+        if sourceFailure || callSoundIsNotSaved { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
         case .upgrading(let progress): "Upgrading Database (\(progress.percent)%)"
@@ -403,8 +445,17 @@ extension MenuState {
         case .away: "Paused While Locked"
         case .paused where closingNote != nil: "Pausing • Still Closing a Recorder"
         case .recording where lacksMicrophone: "Recording • No Microphone"
+        case .paused where isSetupUnfinished: "Paused • Setup Not Finished"
         default: stateLine
         }
+    }
+
+    var statusPageLine: String? {
+        if shownQuietStop?.part == .looking { return menuStatus }
+        guard phase == .recording else {
+            return shownQuietStop == nil ? stateLine : menuStatus
+        }
+        return permissionProblem == nil || hasFailureBesidesPermission ? menuStatus : nil
     }
 
     var lostChoiceNotice: MenuEntry? {
@@ -449,6 +500,9 @@ extension MenuState {
         if backupRemovalPending {
             return MenuButton(title: "Deletion Incomplete…", action: .settings(.diagnostics))
         }
+        if shownQuietStop?.part == .looking {
+            return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
+        }
         let hidesSoundIssue = permissionProblem == Self.microphoneAccessNeeded && audioIssue != nil
         if permissionProblem != nil, !hasFailureBesidesPermission, !hidesSoundIssue {
             return MenuButton(title: "Review Permissions…", action: .settings(.permissions))
@@ -456,7 +510,7 @@ extension MenuState {
         if audioIssue != nil {
             return MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
         }
-        if sourceFailure {
+        if sourceFailure || shownQuietStop != nil {
             return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
         if earlierRecordings?.showsInMenu() == true {
@@ -464,6 +518,12 @@ extension MenuState {
                 title: "Older Recordings Not Listed…",
                 action: .settings(.diagnostics)
             )
+        }
+        if let warning = fullBackup?.menuWarning {
+            return MenuButton(title: warning + "…", action: .settings(.storage))
+        }
+        if googleDrive?.isOn == true {
+            return MenuButton(title: "Storage Limits Are Off…", action: .settings(.storage))
         }
         return nil
     }

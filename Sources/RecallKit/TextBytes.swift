@@ -9,6 +9,26 @@ enum TextBytes {
         text.utf8.allSatisfy { $0 < 128 } ? text : folding(text)
     }
 
+    static func hasNothingToFold(_ text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { bytes in
+            var index = 0
+            while index < bytes.count {
+                switch bytes[index] {
+                case 0..<0x80:
+                    index += 1
+                case 0xC2 where bytes[index + 1] >= 0xA0:
+                    index += 2
+                case 0xE2 where bytes[index + 1] == 0x80 && bytes[index + 2] >= 0x90:
+                    index += 3
+                default:
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
     @inline(__always)
     static func kind(of bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> (Kind, width: Int) {
         let byte = bytes[index]
@@ -78,6 +98,98 @@ enum TextBytes {
                     hit = words.contains { matches($0, in: bytes, at: index) }
                 }
                 index += width
+            }
+            return found
+        }
+    }
+
+    static func hasWord(_ word: String, in text: String) -> Bool {
+        let word = Array(word.utf8)
+        if hasWord(word, exactly: text) { return true }
+        var text = text
+        let accented = text.withUTF8 { bytes in
+            var found: [String] = []
+            var start = 0
+            var isPlain = true
+            for index in 0...bytes.count {
+                if index < bytes.count, bytes[index] >= 128 || ascii(bytes[index]) == .word {
+                    isPlain = isPlain && bytes[index] < 128
+                    continue
+                }
+                if !isPlain, index - start >= word.count {
+                    found.append(String(decoding: bytes[start..<index], as: UTF8.self))
+                }
+                start = index + 1
+                isPlain = true
+            }
+            return found
+        }
+        return accented.contains { piece in
+            hasWord(
+                word,
+                exactly: piece.folding(
+                    options: [.caseInsensitive, .diacriticInsensitive],
+                    locale: nil
+                )
+            )
+        }
+    }
+
+    private static func hasWord(_ word: [UInt8], exactly text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { bytes in
+            guard let first = word.first, bytes.count >= word.count else { return false }
+            for start in 0...(bytes.count - word.count)
+            where lowercase(bytes[start]) == first && matches(word, in: bytes, at: start) {
+                let end = start + word.count
+                if end < bytes.count, kind(of: bytes, at: end).0 == .word { continue }
+                var before = start - 1
+                while before > 0, bytes[before] & 0xC0 == 0x80 { before -= 1 }
+                if before < 0 || kind(of: bytes, at: before).0 != .word { return true }
+            }
+            return false
+        }
+    }
+
+    static func letterHash(of text: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        func add(_ value: UInt64) { hash = (hash ^ value) &* 0x0000_0100_0000_01b3 }
+        guard text.utf8.allSatisfy({ $0 < 128 }) else {
+            let plain = text.lowercased().decomposedStringWithCanonicalMapping
+            for scalar in plain.unicodeScalars
+            where scalar.properties.isAlphabetic
+                || scalar.properties.numericType != nil
+            {
+                add(UInt64(scalar.value))
+            }
+            return hash
+        }
+        for byte in text.utf8 where ascii(byte) == .word { add(UInt64(lowercase(byte))) }
+        return hash
+    }
+
+    static func lineHashes(in text: String) -> Set<UInt64> {
+        var text = text
+        return text.withUTF8 { bytes in
+            var found: Set<UInt64> = []
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+            var length = 0
+            var pending = 0
+            for index in 0...bytes.count {
+                let byte = index < bytes.count ? bytes[index] : 10
+                if byte == 10 || byte == 13 {
+                    if length > 0 { found.insert(hash) }
+                    hash = 0xcbf2_9ce4_8422_2325
+                    length = 0
+                    pending = 0
+                } else if byte == 32 || byte == 9 {
+                    pending = length > 0 ? 1 : 0
+                } else {
+                    if pending > 0 { hash = (hash ^ 32) &* 0x0000_0100_0000_01b3 }
+                    pending = 0
+                    hash = (hash ^ UInt64(lowercase(byte))) &* 0x0000_0100_0000_01b3
+                    length += 1
+                }
             }
             return found
         }

@@ -49,6 +49,7 @@ public enum SystemAudioPrivacy {
         )
         let coveredApps = Set(whilePlaying.map(\.name)).subtracting(unhandledApps)
         let kept = Set(privacy.doubts).subtracting(covered).union(unhandled).sorted()
+        let seen = Set(privacy.browsers.filter { !isUnreadOnly($0.doubts) }.map(\.bundleID))
         return AudioSilence(
             bundleIDs: privacy.excludedBundleIDs,
             everything: !kept.isEmpty,
@@ -57,7 +58,16 @@ public enum SystemAudioPrivacy {
                 $0.line(silencesEverything: !coveredApps.contains($0.app))
             },
             whilePlaying: whilePlaying,
-            findings: privacy.findings
+            findings: privacy.findings,
+            unreadOnly: Set(privacy.browsers.map(\.bundleID)).subtracting(seen),
+            everySoundUnreadOnly: isUnreadOnly(kept)
         )
+    }
+
+    private static func isUnreadOnly(_ doubts: [AudioDoubt]) -> Bool {
+        !doubts.isEmpty
+            && doubts.allSatisfy {
+                if case .unreadWindow = $0 { true } else { false }
+            }
     }
 }

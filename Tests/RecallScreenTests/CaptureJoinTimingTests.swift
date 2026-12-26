@@ -53,7 +53,7 @@ private let pageWindow = OnScreenWindow(
         displayID: 1,
         filter: FilterInEffect(includedProcessIDs: [42], exceptedWindowIDs: []),
         windows: [],
-        front: FrontWindowStamp(nil),
+        front: FrontWindowStamp(nil, ordinary: []),
         visibility: .eligible,
         requestedAt: requested
     )

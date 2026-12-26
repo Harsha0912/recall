@@ -115,6 +115,7 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var historyUnavailable: String?
     var openFailed: Bool { historyUnavailable != nil }
     @Published var paused = false
+    @Published private var screenTextFails = false
     @Published private(set) var systemAudioWarning: String?
     private(set) var audioCapture = AudioCapture.unknown
     @Published var shortcutIssue: String?
@@ -367,9 +368,18 @@ final class SearchPanelModel: ObservableObject {
             self.search = search
         }
         if paused != state.control.paused { paused = state.control.paused }
+        if screenTextFails != state.screenTextFails { screenTextFails = state.screenTextFails }
         audioCapture = AudioCapture(state)
         let warning = state.systemAudioWarning
         if systemAudioWarning != warning { systemAudioWarning = warning }
+    }
+
+    var emptyAdvice: String {
+        if paused { return "Resume recording to capture new moments." }
+        if screenTextFails {
+            return "New screens may not be saved right now. Settings → Status says why."
+        }
+        return "Your recent screen and audio moments will appear here."
     }
 
     func resetFilters() {
@@ -979,16 +989,21 @@ final class SearchPanelModel: ObservableObject {
 
     func canCopyText() -> Bool {
         guard showsDetail, access() else { return false }
-        guard detailPlayer?.message == nil else {
-            announce("This moment is no longer available", worked: false)
+        if let problem = detailPlayer?.message {
+            announce(problem.hasSuffix(".") ? String(problem.dropLast()) : problem, worked: false)
             return false
         }
         guard detailPlayer?.canShowDetails == true else {
             speak("Still opening. Try again.")
             return false
         }
-        guard detailPlayer?.isSaved() == true else {
-            announce("This moment is no longer available", worked: false)
+        do {
+            guard try detailPlayer?.isSaved() == true else {
+                announce("This moment is no longer available", worked: false)
+                return false
+            }
+        } catch {
+            announce(Self.copyFailed, worked: false)
             return false
         }
         return true
@@ -1010,7 +1025,11 @@ final class SearchPanelModel: ObservableObject {
             guard items.indices.contains(row) else { return false }
             chosen = [items[row]]
         }
-        let saved = chosen.filter(isSaved)
+        let saved: [SearchItem]
+        do { saved = try chosen.filter(isSaved) } catch {
+            announce(Self.copyFailed, worked: false)
+            return false
+        }
         guard !saved.isEmpty else {
             announce("No longer available", worked: false)
             return false
@@ -1018,9 +1037,11 @@ final class SearchPanelModel: ObservableObject {
         return copy(saved)
     }
 
-    private func isSaved(_ item: SearchItem) -> Bool {
+    private static let copyFailed = "Couldn’t copy. Try again."
+
+    private func isSaved(_ item: SearchItem) throws -> Bool {
         guard let database = search?.context.database else { return false }
-        return TimelineEvidence.isSaved(item.source, database: database)
+        return try TimelineEvidence.checkSaved(item.source, database: database)
     }
 
     private func copy(_ chosen: [SearchItem]) -> Bool {
@@ -1032,7 +1053,7 @@ final class SearchPanelModel: ObservableObject {
         let board = clipboard()
         board.clearContents()
         guard board.setString(text, forType: .string) else {
-            announce("Couldn’t copy. Try again.", worked: false)
+            announce(Self.copyFailed, worked: false)
             return false
         }
         announce(

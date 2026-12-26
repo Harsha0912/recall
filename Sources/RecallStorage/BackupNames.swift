@@ -2,7 +2,7 @@ import Foundation
 
 struct BackupNames: Hashable, Sendable {
     enum Kind: String, Sendable {
-        case keys, history
+        case keys, history, deletions
     }
 
     static let root = "backup"
@@ -12,7 +12,11 @@ struct BackupNames: Hashable, Sendable {
     let line: UUID
 
     init(owner fingerprint: Data, line: UUID) {
-        owner = Self.owner(fingerprint)
+        self.init(owner: Self.owner(fingerprint), line: line)
+    }
+
+    init(owner: String, line: UUID) {
+        self.owner = owner
         self.line = line
     }
 
@@ -43,6 +47,27 @@ struct BackupNames: Hashable, Sendable {
 
     func part(_ index: Int, of id: UUID) -> String {
         backup(id) + String(format: "part-%06d", index)
+    }
+
+    func deletion(_ deletion: BackupDeletion) -> String {
+        let source = deletion.restoredFrom.map { $0.backup.uuidString + "/" } ?? ""
+        return folder(.deletions) + source + String(deletion.number)
+    }
+
+    func parseDeletion(_ name: String) -> (number: Int, restoredFrom: UUID?)? {
+        guard holds(name, as: .deletions) else { return nil }
+        let rest = Self.parts(of: String(name.dropFirst(folder(.deletions).count)))
+        guard let number = rest.last.flatMap({ Int($0) }), number > 0, rest.count < 3 else {
+            return nil
+        }
+        guard rest.count == 2 else { return (number, nil) }
+        return UUID(uuidString: rest[0]).map { (number, $0) }
+    }
+
+    func backupID(ofFile name: String) -> UUID? {
+        guard holds(name, as: .history) else { return nil }
+        return Self.parts(of: String(name.dropFirst(folder(.history).count))).first
+            .flatMap(UUID.init)
     }
 
     func backupID(ofManifest name: String) -> UUID? {

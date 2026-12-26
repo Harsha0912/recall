@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import RecallCore
 import os
 
 package struct RemoteAuthorization: Codable, Equatable, Sendable {
@@ -105,9 +106,7 @@ package final class RemoteMCP: Sendable {
         approvalWait: Duration = .seconds(20),
         onEvent: @escaping @Sendable (VisualEvent) -> Void = { _ in },
         clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-        pause: @escaping @Sendable (Duration) async throws -> Void = {
-            try await Task.sleep(for: $0)
-        }
+        pause: @escaping @Sendable (Duration) async throws -> Void = Waits.duration
     ) {
         self.queries = queries
         self.pairing = pairing

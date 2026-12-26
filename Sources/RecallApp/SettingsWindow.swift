@@ -21,6 +21,7 @@ final class SettingsModel {
         }
     }
     var firstSearchExpanded = false
+    var isMoreOpen = false
     var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -60,7 +61,7 @@ final class SettingsModel {
 
     init(
         login: LoginItem = .system,
-        check: @escaping () -> PermissionReport = Permissions.current,
+        check: @escaping () -> PermissionReport = Permissions.currentWithChosenApps,
         dataDirectory: URL,
         storage: (@Sendable () async throws -> StorageSnapshot)? = nil,
         usage: @escaping () -> String?,
@@ -79,6 +80,7 @@ final class SettingsModel {
         presentation = UUID()
         query = ""
         self.section = section
+        isMoreOpen = false
         firstSearchExpanded = section == .aiApps
         if firstSearchExpanded { mark = SettingsMark(item: .firstAnswer) }
     }
@@ -294,14 +296,14 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 0) {
                 if model.page != nil {
                     SettingsBackButton(
                         place: SettingsSection.cloudApps.rawValue,
                         action: model.closePage
                     )
                 } else if let back {
-                    SettingsBackButton(place: "Search", action: back)
+                    SettingsBackButton.toSearch(back)
                 }
                 Spacer(minLength: 0)
             }
@@ -371,7 +373,7 @@ struct SettingsView: View {
                     DateJumpNote(
                         jump: jump,
                         isKept: !model.state.asksAboutDate,
-                        movesToDrive: model.state.googleDrive?.isOn == true,
+                        isHeld: model.state.googleDrive?.isOn == true,
                         measure: model.oldRecordings,
                         handle: model.handle
                     )
@@ -471,6 +473,8 @@ struct SettingsView: View {
             }
         case .updateChoice(let items):
             updateChoice(items)
+        case .entry(.submenu(let title, let entries)):
+            SettingsMore(title: title, entries: entries, isOpen: $model.isMoreOpen)
         default: EmptyView()
         }
     }
@@ -510,30 +514,36 @@ struct SettingsView: View {
                 ForEach(OnboardingStep.steps(for: permissions)) { step in
                     LabeledContent {
                         Label {
-                            Text(step.isDone ? "Granted" : "Not granted")
+                            Text(
+                                step.isPartial
+                                    ? OverrideWords.some : step.isDone ? "Granted" : "Not granted"
+                            )
                         } icon: {
                             Image(
-                                systemName: step.isDone
+                                systemName: step.isComplete
                                     ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                             )
-                            .foregroundStyle(step.isDone ? .green : .orange)
+                            .foregroundStyle(step.isComplete ? .green : .orange)
                             .accessibilityHidden(true)
                         }
-                        if step.isDone || !PermissionGuide.guided.contains(step.permission) {
+                        if step.isComplete || !PermissionGuide.guided.contains(step.permission) {
                             Button("Review…") {
                                 PermissionGuide.shared.open(step.permission)
                             }
                             .accessibilityLabel("Review \(step.title) in System Settings")
                         } else {
-                            Button("Allow…") {
+                            Button(step.buttonTitle) {
                                 Task { await PermissionGuide.shared.begin(step.permission) }
                             }
-                            .accessibilityLabel("Allow \(step.title)")
+                            .accessibilityLabel(
+                                step.isPartial
+                                    ? "Allow all apps, \(step.title)" : "Allow \(step.title)"
+                            )
                         }
                     } label: {
                         Text(step.title)
                         Text(step.why)
-                        if !step.isDone, let note = step.note { Text(note) }
+                        if !step.isComplete, let note = step.note { Text(note) }
                     }
                     .marked(SettingsItem(permission: step.permission), model.mark)
                 }
@@ -606,17 +616,22 @@ struct SettingsIcon: View {
     }
 }
 
-private struct SettingsBackButton: View {
+struct SettingsBackButton: View {
     let place: String
+    var title: String?
     let action: () -> Void
     @State private var hovered = false
+
+    static func toSearch(_ action: @escaping () -> Void) -> SettingsBackButton {
+        SettingsBackButton(place: "Search", title: "Back to Search", action: action)
+    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     .frame(width: 20)
-                Text(place)
+                Text(title ?? place).lineLimit(1)
             }
             .padding(.horizontal, 7)
             .frame(height: PanelMetrics.control)

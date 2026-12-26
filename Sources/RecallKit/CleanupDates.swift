@@ -11,6 +11,7 @@ public struct DateJump: Equatable, Sendable {
     public var days: Int
     public var since: Date
     public var wait: Wait
+    public var isRestored = false
 
     public init(days: Int, since: Date, wait: Wait) {
         self.days = days
@@ -112,6 +113,12 @@ public final class CleanupDates: @unchecked Sendable {
 
     public init(dataDirectory: URL) {
         file = Self.file(in: dataDirectory)
+    }
+
+    static func forget(in dataDirectory: URL) throws {
+        let file = file(in: dataDirectory)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        try FileManager.default.removeItem(at: file)
     }
 
     public func launched(now: Date = Date(), steady: Steady = .now) {

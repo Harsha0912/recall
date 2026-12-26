@@ -3,6 +3,8 @@ import Testing
 
 @testable import RecallKit
 
+private let patientLimit = DispatchTimeInterval.seconds(120)
+
 private struct AIProfiles {
     let root: URL
     let desktop: URL
@@ -28,7 +30,8 @@ private struct AIProfiles {
             codexConfig: codex,
             implicitDirectory: { root },
             installed: { _ in installed ? fake : nil },
-            now: { time }
+            now: { time },
+            codexTimeout: patientLimit
         )
         try writeCLI()
     }
@@ -40,7 +43,8 @@ private struct AIProfiles {
             claudeConfig: desktop,
             codexConfig: codex,
             installed: { [fake] _ in fake },
-            now: { [date] in date }
+            now: { [date] in date },
+            codexTimeout: patientLimit
         )
     }
 
@@ -457,6 +461,14 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
 @Test func codexTimeoutLeavesTheProfileUntouched() async throws {
     let f = try AIProfiles()
     defer { f.cleanup() }
+    let withTheAppsLimit = AIAppSetup(
+        recall: URL(fileURLWithPath: "/Applications/Test Recall/recall"),
+        dataDirectory: f.root,
+        claudeConfig: f.desktop,
+        codexConfig: f.codex,
+        implicitDirectory: { [root = f.root] in root },
+        installed: { [fake = f.fake] _ in fake }
+    )
     try f.writeCLI(
         """
         : > started
@@ -464,7 +476,7 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
         exec /bin/sleep 30
         """
     )
-    await #expect(throws: AISetupError.unsafe) { try await f.setup.connect(.codex) }
+    await #expect(throws: AISetupError.unsafe) { try await withTheAppsLimit.connect(.codex) }
     #expect(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("started").path))
     #expect(!FileManager.default.fileExists(atPath: f.codex.path))
 }
@@ -576,7 +588,8 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         claudeConfig: f.desktop,
         codexConfig: f.codex,
         implicitDirectory: { root },
-        installed: { _ in fake }
+        installed: { _ in fake },
+        codexTimeout: patientLimit
     )
     func checkProfile() throws {
         #expect(try Data(contentsOf: f.codex) == original)
@@ -628,7 +641,8 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         claudeConfig: f.desktop,
         codexConfig: f.codex,
         implicitDirectory: { root },
-        installed: { _ in fake }
+        installed: { _ in fake },
+        codexTimeout: patientLimit
     )
     #expect(try await custom.connect(.codex) == .conflict)
     try listing([:], duplicate: true)
@@ -675,7 +689,8 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         codexConfig: f.codex,
         implicitDirectory: { root },
         installed: { [fake = f.fake] _ in fake },
-        now: { [date = f.date] in date }
+        now: { [date = f.date] in date },
+        codexTimeout: patientLimit
     )
     func manual(_ command: String) -> Data {
         Data(

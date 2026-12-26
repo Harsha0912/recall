@@ -138,7 +138,7 @@ struct WordShare {
         return word
     }
 
-    private static let fillers: Set<String> = [
+    static let fillers: Set<String> = [
         "a", "an", "the", "of", "to", "in", "on", "at", "for", "from", "with", "by", "about", "as",
         "and", "or", "if", "so", "not", "no", "is", "are", "was", "were", "be", "been", "has",
         "have", "had", "do", "does", "did", "can", "could", "should", "would", "will", "what",

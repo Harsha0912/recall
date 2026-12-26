@@ -29,9 +29,7 @@ public actor LocalServer: CaptureSource {
         context: CaptureContext,
         control: RecordingControl,
         searcher: (any SearchProviding)? = nil,
-        retryWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
-            try await Task.sleep(for: .seconds($0))
-        },
+        retryWait: @escaping @Sendable (TimeInterval) async throws -> Void = Waits.seconds,
         beforeListening: @escaping @Sendable () async -> Void = {},
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {

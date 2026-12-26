@@ -17,7 +17,10 @@ import Testing
             pasteboard: pasteboard
         ) { alert in
             #expect(alert.buttons.map(\.title) == ["OK", "Copy Details", "Try Again"])
-            #expect(alert.buttons.map(\.hasDestructiveAction) == [false, false, true])
+            #expect(
+                alert.buttons.map(\.hasDestructiveAction)
+                    == [false, false, NSButton.showsDestructiveInRed]
+            )
             #expect(alert.informativeText.contains("recordings of Recall’s own windows go up to"))
             defer { asked += 1 }
             return answers[asked]

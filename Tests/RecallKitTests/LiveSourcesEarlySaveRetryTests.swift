@@ -94,6 +94,10 @@ private func gap(_ ranges: [ClosedRange<Date>]) -> EarlySaveRetry {
     EarlySaveRetry(at: at(10), ranges: ranges)
 }
 
+private func letOtherWorkFinish() async throws {
+    for _ in 0..<20 { try await Task.sleep(for: .milliseconds(20)) }
+}
+
 private func started(
     _ source: AnsweringSource,
     clock: StepClock,
@@ -105,7 +109,8 @@ private func started(
     let live = LiveSources(
         sources: [source],
         now: { clock.now },
-        retryWait: { await waits.wait($0) }
+        retryWait: { await waits.wait($0) },
+        answerWait: { _ in try await Task.sleep(for: .seconds(3_600)) }
     )
     await live.start(control: control)
     return (live, folder)
@@ -120,11 +125,11 @@ private func started(
 
     clock.set(2)
     let one = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     clock.set(4)
     let two = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor(within: 10) { await source.asked.count == 2 }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitFor { await source.asked.count == 2 }
+    try await letOtherWorkFinish()
     #expect(waits.count == 1)
 
     clock.set(10)
@@ -146,11 +151,11 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     clock.set(10)
     waits.release()
     await ask.value
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
 
     #expect(await source.asked.count == 2)
     #expect(waits.count == 1)
@@ -166,7 +171,7 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     try RecordingControl(dataDirectory: folder).write(RecordingState(paused: true))
     clock.set(10)
     waits.release()
@@ -186,7 +191,7 @@ private func started(
 
         clock.set(2)
         let ask = Task { await live.saveBuffered(capturedIn: first) }
-        try await waitFor(within: 10) { !waits.asked.isEmpty }
+        try await waitFor { !waits.asked.isEmpty }
         if ending == "discard" {
             await live.discardBuffered()
         } else {
@@ -213,9 +218,9 @@ private func started(
     let one = Task {
         await live.saveBuffered(capturedIn: first, isWanted: { wanted.isSet })
     }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     let two = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor(within: 10) { await source.asked.count == 2 }
+    try await waitFor { await source.asked.count == 2 }
 
     wanted.set(false)
     clock.set(10)
@@ -236,10 +241,10 @@ private func started(
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     #expect(waits.asked == [LiveSources.longestRetryWait])
     waits.release()
-    try await waitFor(within: 10) { waits.count == 2 }
+    try await waitFor { waits.count == 2 }
     #expect(waits.asked == [LiveSources.longestRetryWait])
     waits.release()
     await ask.value
@@ -258,10 +263,10 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     clock.set(9.5)
     waits.release()
-    try await waitFor(within: 10) { waits.asked == [0.5] }
+    try await waitFor { waits.asked == [0.5] }
     #expect(await source.asked == [first])
 
     clock.set(10)
@@ -282,21 +287,21 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     clock.set(10)
     waits.release()
-    try await waitFor(within: 10) { waits.asked == [10] }
+    try await waitFor { waits.asked == [10] }
     clock.set(15)
     let joining = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor(within: 10) { await source.asked.count == 3 }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitFor { await source.asked.count == 3 }
+    try await letOtherWorkFinish()
     #expect(waits.count == 2)
 
     clock.set(20)
     waits.release()
     await ask.value
     await joining.value
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
 
     #expect(await source.asked == [first, first, second, first + second])
     #expect(waits.count == 2)
@@ -312,18 +317,18 @@ private func started(
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let blocking = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { held.count == 1 }
+    try await waitFor { held.count == 1 }
     let discard = Task { await live.discardBuffered() }
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: second) }
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
     #expect(await source.discards == 0)
 
     held.release()
     await blocking.value
     await discard.value
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     #expect(await source.discards == 1)
     #expect(await source.asked == [first, second])
 

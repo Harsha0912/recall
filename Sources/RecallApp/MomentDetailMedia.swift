@@ -95,7 +95,7 @@ struct MomentDetailSnapshot: Sendable {
         if !frames.isEmpty, try database.moments.rowID(for: moment.id) != rowID {
             throw CocoaError(.fileNoSuchFile)
         }
-        guard TimelineEvidence.isSaved(.screen(moment), database: database) else {
+        guard try TimelineEvidence.checkSaved(.screen(moment), database: database) else {
             throw CocoaError(.fileNoSuchFile)
         }
         return MomentDetailTimeline.frames(frames, near: moment.timestamp)
@@ -159,17 +159,19 @@ final class MomentDetailMemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @u
             info.isByteRangeAccessSupported = true
         }
         if let read = request.dataRequest {
-            let offset = read.currentOffset > 0 ? read.currentOffset : read.requestedOffset
-            guard offset >= 0, offset <= Int64(data.count) else {
+            guard
+                let bytes = MemoryMovieFrame.bytes(
+                    from: read.requestedOffset,
+                    current: read.currentOffset,
+                    length: read.requestedLength,
+                    toEnd: read.requestsAllDataToEndOfResource,
+                    of: data.count
+                )
+            else {
                 request.finishLoading(with: CocoaError(.fileReadCorruptFile))
                 return true
             }
-            let start = Int(offset)
-            let requestedEnd = read.requestedOffset + Int64(read.requestedLength)
-            let end =
-                read.requestsAllDataToEndOfResource
-                ? data.count : Int(min(Int64(data.count), max(offset, requestedEnd)))
-            read.respond(with: data.subdata(in: start..<end))
+            read.respond(with: data.subdata(in: bytes))
         }
         request.finishLoading()
         return true

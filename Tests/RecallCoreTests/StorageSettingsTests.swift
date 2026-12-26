@@ -3,13 +3,23 @@ import Testing
 
 @testable import RecallCore
 
+private let madeUpFolder = URL(fileURLWithPath: "/made-up-recall-folder")
+
 private func config(from json: String) throws -> RecallConfig {
-    try UserSettings.decode(from: Data(json.utf8)).applied(to: RecallConfig())
+    try UserSettings.decode(from: Data(json.utf8)).applied(
+        to: RecallConfig(dataDirectory: madeUpFolder)
+    )
 }
 
 @Test func eachTierHasAStorageBudgetAndTextIsKeptByDefault() {
-    let heavy = RetentionPolicy.resolve(config: RecallConfig(), hardware: .heavy)
-    let light = RetentionPolicy.resolve(config: RecallConfig(), hardware: .light)
+    let heavy = RetentionPolicy.resolve(
+        config: RecallConfig(dataDirectory: madeUpFolder),
+        hardware: .heavy
+    )
+    let light = RetentionPolicy.resolve(
+        config: RecallConfig(dataDirectory: madeUpFolder),
+        hardware: .light
+    )
 
     #expect(heavy.budgetBytes == 50_000_000_000)
     #expect(light.budgetBytes == 20_000_000_000)
@@ -18,7 +28,10 @@ private func config(from json: String) throws -> RecallConfig {
 }
 
 @Test func withoutABudgetSettingTheBudgetShrinksToAQuarterOfTheRoomRecallHas() {
-    let policy = RetentionPolicy.resolve(config: RecallConfig(), hardware: .light)
+    let policy = RetentionPolicy.resolve(
+        config: RecallConfig(dataDirectory: madeUpFolder),
+        hardware: .light
+    )
 
     #expect(policy.budget(used: 3_000_000_000, free: 15_000_000_000) == 4_500_000_000)
     #expect(policy.budget(used: 10_000_000_000, free: 500_000_000_000) == 20_000_000_000)
@@ -27,7 +40,10 @@ private func config(from json: String) throws -> RecallConfig {
 }
 
 @Test func onALowDiskTheLimitIsWhatRecallUsesLessWhatItJustAdded() {
-    let policy = RetentionPolicy.resolve(config: RecallConfig(), hardware: .light)
+    let policy = RetentionPolicy.resolve(
+        config: RecallConfig(dataDirectory: madeUpFolder),
+        hardware: .light
+    )
     let used: Int64 = 15_000_000_000
 
     #expect(policy.limit(used: used, free: 1_000_000_000, added: 0) == used)

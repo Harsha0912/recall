@@ -33,11 +33,12 @@ extension AppDelegate {
             isPaused: isHeld,
             changes: pause.changes,
             secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
-            onReport: { [weak self] report in
+            onReport: { [weak self, quietWatch] report in
+                quietWatch.reported(report)
                 Task { @MainActor in self?.handle(report) }
             }
         )
-        let recorders = LiveSources.standard(
+        let standard = LiveSources.standard(
             context: context,
             screenText: screenText,
             isAway: { isAway() || pause.isPaused },
@@ -50,7 +51,12 @@ extension AppDelegate {
             isMicrophoneOff: { pause.isMicrophoneOff },
             frames: frames,
             liveCoverage: coverage
-        ).map { source -> any StatusSource in
+        )
+        quietWatch.follow(
+            standard.compactMap { $0 as? FrameRecorder }.first,
+            captureInterval: context.config.captureInterval
+        )
+        let recorders = standard.map { source -> any StatusSource in
             if let audio = source as? AudioRecorder {
                 statusItem.audio = audio
                 audio.onLostSound { [weak self] range in
@@ -84,10 +90,8 @@ extension AppDelegate {
             context: context,
             search: search,
             offloaded: OffloadedMedia(mediaFolder: media) { [weak self] file in
-                guard let restorer = await self?.googleDriveRestorer(media: media) else {
-                    throw CocoaError(.fileNoSuchFile)
-                }
-                _ = try await restorer.restore(file)
+                guard let self else { throw CocoaError(.fileReadNoSuchFile) }
+                try await fetchFromGoogleDrive(file, media: media)
             }
         )
         let unwrapped: [any StatusSource] = [

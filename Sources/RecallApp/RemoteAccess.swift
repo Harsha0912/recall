@@ -99,8 +99,10 @@ final class RemoteAccess: RemoteSetupModel {
     private(set) var quitBlocked = false
     private let clipboard: RemoteClipboard
     private var teardown: Task<Bool, Never>?
+    private var leftoverCheck: Task<Void, Never>?
     @ObservationIgnored var openPage: @MainActor (_ asked: Bool) -> Void = { _ in }
     private let keys: RemoteAuthorizationStore
+    private let updateWatch: UpdateWatch
     private var activeGrant: OSAllocatedUnfairLock<RemoteGrant>?
     private var queries: (@MainActor () -> RecallQueries)?
     private var available: (@Sendable () -> Bool)?
@@ -132,16 +134,17 @@ final class RemoteAccess: RemoteSetupModel {
 
     init(
         directory: URL,
-        makeRoute: @escaping @MainActor (String) -> any RemoteRouting = {
-            RemoteFunnel(expectedHost: $0)
-        },
+        makeRoute: (@MainActor (String) -> any RemoteRouting)? = nil,
         proposedHost: @escaping @MainActor () async throws -> String = {
             try await RemoteFunnel.proposedHost()
         },
         keys: RemoteAuthorizationStore = .keychain,
-        clipboard: RemoteClipboard = RemoteClipboard()
+        clipboard: RemoteClipboard = RemoteClipboard(),
+        updateWatch: UpdateWatch? = nil
     ) {
-        self.makeRoute = makeRoute
+        self.updateWatch = updateWatch ?? UpdateWatch(dataDirectory: directory)
+        self.makeRoute =
+            makeRoute ?? { RemoteFunnel(expectedHost: $0, driver: .live(in: directory)) }
         self.proposedHost = proposedHost
         self.keys = keys
         self.clipboard = clipboard
@@ -151,6 +154,13 @@ final class RemoteAccess: RemoteSetupModel {
             grant == nil
             && FileManager.default.fileExists(atPath: RemoteGrant.file(in: directory).path)
         if invalid { status = "Unreadable pairing. Stop and pair again." }
+    }
+
+    func endLeftover(
+        _ end: @escaping @Sendable (URL) async -> Void = { await FunnelDriver.endLeftover(in: $0) }
+    ) {
+        guard leftoverCheck == nil else { return }
+        leftoverCheck = Task { [directory] in await end(directory) }
     }
 
     var hasActiveRequests: Bool { endpoint?.hasActiveRequests == true }
@@ -332,6 +342,9 @@ final class RemoteAccess: RemoteSetupModel {
         return item.setString("Bearer " + token, forType: .string) ? item : nil
     }
 
+    static let waitingForUpdate =
+        "Waiting until the update is checked. This usually takes about 30 seconds."
+
     private func start() {
         guard !quitting, let grant, let available, endpoint == nil, !stopping,
             let queries = queries?()
@@ -382,6 +395,14 @@ final class RemoteAccess: RemoteSetupModel {
         endpoint = remote
         status = "Starting…"
         Task { [self] in
+            await leftoverCheck?.value
+            guard endpoint === remote else { return }
+            if updateWatch.isOn {
+                status = Self.waitingForUpdate
+                await updateWatch.end { self.endpoint === remote }
+                guard endpoint === remote else { return }
+                status = "Starting…"
+            }
             do {
                 let port = try await remote.start(port: 0)
                 guard endpoint === remote else { remote.stop(); return }
@@ -414,6 +435,7 @@ final class RemoteAccess: RemoteSetupModel {
         quitting = true
         let closing = disconnect()
         return Task {
+            await leftoverCheck?.value
             let stopped = await closing.value
             if removalPending { removalPending = !RemoteGrant.remove(in: directory) }
             return stopped && !removalPending

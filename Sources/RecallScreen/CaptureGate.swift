@@ -264,6 +264,7 @@ final class CaptureGate: @unchecked Sendable {
         var bundleIDs: [Int32: String]
         var browserProcessIDs: Set<Int32> = []
         var outsidePlan: Set<Int32> = []
+        var ordinaryProcessIDs: Set<Int32> = []
         var ownWindow: UUID?
         var ownWindowSeenAt: Date?
         var sight = Sight.something
@@ -370,7 +371,7 @@ final class CaptureGate: @unchecked Sendable {
             displayID: displayID,
             filter: admitted.filter,
             windows: admitted.windows,
-            front: FrontWindowStamp(front),
+            front: FrontWindowStamp(front, ordinary: admitted.ordinaryProcessIDs),
             visibility: pending.isEmpty
                 ? admitted.visibility
                 : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
@@ -450,7 +451,7 @@ final class CaptureGate: @unchecked Sendable {
                 }
                 localOnly.insert(window.windowID)
             } else if plan.titleCheckedProcessIDs.contains(window.processID), window.isNormal,
-                plan.clearedWindows[window.windowID] != window.title
+                !Self.isStillCleared(window, in: plan)
             {
                 return .unjudgedWindow
             } else if exclusions.exclusionReason(
@@ -471,10 +472,18 @@ final class CaptureGate: @unchecked Sendable {
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),
                 outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs),
+                ordinaryProcessIDs: plan.includedProcessIDs.subtracting(plan.browserProcessIDs),
                 ownWindow: ownWindow,
                 ownWindowSeenAt: ownWindowSeenAt
             )
         )
+    }
+
+    private static func isStillCleared(_ window: OnScreenWindow, in plan: CaptureFilterPlan)
+        -> Bool
+    {
+        guard let checked = plan.clearedWindows[window.windowID] else { return false }
+        return ChangingTitle.onlySpinsOrCounts(window.title, since: checked)
     }
 
     private func carried(listed: Set<UInt32>, places: [UInt32: CGRect], on display: UInt32)

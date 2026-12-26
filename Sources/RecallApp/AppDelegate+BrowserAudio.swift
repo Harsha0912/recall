@@ -75,7 +75,7 @@ extension AppDelegate {
             alert.addButton(withTitle: prompt.action == nil ? "Close" : "Cancel")
             let change = alert.addButton(withTitle: prompt.action ?? "Allow on Next Launch")
             change.isEnabled = prompt.action != nil
-            change.hasDestructiveAction = !saved.enabled
+            if !saved.enabled { change.markDestructive() }
             guard alert.runModal() == .alertSecondButtonReturn, prompt.action != nil else { return }
             guard saved.enabled || context != nil else {
                 throw ConfigFile.BrowserAudio.Failure.changed

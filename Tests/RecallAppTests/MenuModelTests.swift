@@ -85,6 +85,80 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
 }
 
+@Test func aPauseBeforeAnythingWasSavedOffersToFinishSetup() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    state.hasEverSaved = false
+    state.learnEarlierHistory(false)
+    let entries = MenuModel.entries(for: state)
+    #expect(entries.first == .info("Paused • Setup Not Finished"))
+    #expect(
+        entries.dropFirst().first
+            == .button(MenuButton(title: "Finish Setup…", action: .finishSetup))
+    )
+    #expect(buttons(entries).contains { $0.action == .control(.resume) })
+    #expect(state.reopenAction == .finishSetup)
+
+    state.hasReopenedSetup = true
+    #expect(state.reopenAction == .openSearchPage)
+    let later = buttons(MenuModel.entries(for: state)).map(\.action)
+    #expect(later.contains(.finishSetup))
+    #expect(later.contains(.openSearchPage))
+    #expect(later.contains(.openSettings))
+}
+
+@Test func finishingSetupAndTwoCopiesBothStayInTheMenu() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    state.hasEverSaved = false
+    state.learnEarlierHistory(false)
+    state.otherCopy = OtherCopy(mine: URL(filePath: "/a"), other: URL(filePath: "/b"))
+    let actions = buttons(MenuModel.entries(for: state)).map(\.action)
+    #expect(actions.filter { $0 == .finishSetup }.count == 1)
+    #expect(actions.filter { $0 == .explainOtherCopy }.count == 1)
+}
+
+@Test(arguments: [
+    "saved", "unknown", "timed", "recording", "closed", "upgrading", "locked", "asleep", "pausing",
+    "failed", "lost", "older recordings", "older recordings removed", "search failed",
+])
+func otherwiseSetupIsNotMentioned(_ reason: String) {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    state.hasEverSaved = false
+    #expect(!state.isSetupUnfinished)
+    state.learnEarlierHistory(false)
+    #expect(state.isSetupUnfinished)
+    switch reason {
+    case "saved": state.hasEverSaved = true
+    case "unknown": state.hasEverSaved = nil
+    case "timed": state.pausedUntil = Date().addingTimeInterval(900)
+    case "recording":
+        state.control.paused = false
+        state.lastTick = .recording
+    case "closed": state.isDatabaseOpen = false
+    case "upgrading":
+        state.isDatabaseOpen = false
+        state.upgrade = UpgradeProgress(toVersion: 6, done: 1, total: 2)
+    case "locked": state.isAway = true
+    case "asleep": state.isAsleep = true
+    case "pausing": state.isPausing = true
+    case "lost": state.markDatabaseLost()
+    case "older recordings": state.learnEarlierHistory(true)
+    case "older recordings removed":
+        state.learnEarlierHistory(true)
+        state.learnEarlierHistory(false)
+    case "search failed": state.learnEarlierHistory(nil)
+    default: state.openFailure = "synthetic failure"
+    }
+    #expect(!state.isSetupUnfinished)
+    #expect(state.reopenAction == .openSearchPage)
+    #expect(!buttons(MenuModel.entries(for: state)).contains { $0.action == .finishSetup })
+}
+
 @Test func todaysSummaryReplacesTheMomentCount() {
     var state = MenuState()
     state.momentCount = 42
@@ -455,11 +529,14 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(!state.isServerEnabled)
 }
 
-@Test func googleDriveShowsOnlyInBuildsThatCanSignIn() throws {
-    let plain = SettingsSection.storage.entries(for: MenuState())
-    #expect(!buttons(plain).contains { $0.action == .toggleGoogleDrive })
-
+@Test func theOldDriveArchiveShowsOnlyWhileItIsOn() throws {
     var state = MenuState()
+    for drive in [nil, GoogleDriveStatus(isOn: false)] {
+        state.googleDrive = drive
+        let plain = SettingsSection.storage.entries(for: state)
+        #expect(!buttons(plain).contains { $0.action == .toggleGoogleDrive })
+    }
+
     state.googleDrive = GoogleDriveStatus(isOn: true, note: "Drive is full.")
     let settings = SettingsSection.storage.entries(for: state)
     let drive = try #require(buttons(settings).first { $0.action == .toggleGoogleDrive })
@@ -468,6 +545,39 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(drive.isChecked)
     #expect(infoLines(settings) == ["Drive is full."])
     #expect(!buttons(settings).contains { $0.action == .signInToGoogleDrive })
+}
+
+@MainActor @Test func theMenuSaysThatStorageLimitsAreOffWhileTheOldArchiveIsOn() {
+    var state = MenuState()
+    #expect(state.menuWarning == nil)
+    state.googleDrive = GoogleDriveStatus(isOn: false)
+    #expect(state.menuWarning == nil)
+    state.googleDrive = GoogleDriveStatus(isOn: true)
+    #expect(state.menuWarning?.title == "Storage Limits Are Off…")
+    #expect(state.menuWarning?.action == .settings(.storage))
+    state.driveCopiesNote = "Copies stay."
+    #expect(infoLines(SettingsSection.storage.entries(for: state)).contains("Copies stay."))
+    let held = DateJumpNote.choice(OldRecordings(videos: 3), isHeld: true)
+    #expect(held.contains("still deletes nothing"))
+}
+
+@Test func driveDetailsCanBeCopiedOnlyWhenThereAreSome() {
+    var state = MenuState()
+    state.googleDrive = GoogleDriveStatus(isOn: true, note: "Plain words.")
+    #expect(state.googleDrive?.copyText == nil)
+    #expect(
+        !buttons(SettingsSection.storage.entries(for: state)).contains {
+            $0.action == .copyGoogleDriveDetails
+        }
+    )
+    state.googleDrive?.details = "Code=-1009"
+    let settings = SettingsSection.storage.entries(for: state)
+    #expect(buttons(settings).last?.title == "Copy Details")
+    #expect(buttons(settings).last?.action == .copyGoogleDriveDetails)
+    #expect(infoLines(settings) == ["Plain words."])
+    #expect(state.googleDrive?.copyText == "Plain words.\n\nCode=-1009")
+    let status = SettingsSection.diagnostics.entries(for: state)
+    #expect(buttons(status).contains { $0.action == .copyGoogleDriveDetails })
 }
 
 @Test func anExpiredGoogleSignInOffersToSignInAgain() throws {
@@ -524,6 +634,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     state.openFailure = nil
     state.lastTick = .recording
     state.sourceLines = ["Audio: mic recording, system recording"]
+    #expect(state.menuWarning?.title == "Storage Limits Are Off…")
+    state.googleDrive = nil
     #expect(state.menuWarning == nil)
 }
 
@@ -984,4 +1096,21 @@ func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {
     state.sourceLines = ["Screen text: recording", "Visual record: recording, 4 frames kept"]
     #expect(state.videoNote.isEmpty)
     #expect(state.menuStatus == "Recording")
+}
+
+@Test func aMissingMicrophonePermissionDoesNotHideAStuckScreen() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.control.visualRecordEnabled = false
+    state.sourceLines = [
+        "Visual record: not answering after 10 s",
+        "Audio: mic needs Microphone permission, system off",
+    ]
+    #expect(state.menuStatus == "Microphone Access Needed")
+    #expect(state.menuWarning?.action == .settings(.permissions))
+    state.screenIsHeld = true
+    #expect(state.menuStatus == "Recording Limited")
+    #expect(state.statusPageLine == "Recording Limited")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
 }

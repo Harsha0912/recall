@@ -36,6 +36,7 @@ struct MenuState: Equatable {
     var isDatabaseOpen = false
     var backupRemovalPending = false
     var deletionsRunning = 0
+    var isCleaningUp = false
     var earlierRecordings: EarlierRecordingsNote?
     var storageLimitNote: String?
     var dateJump: DateJump?
@@ -43,6 +44,9 @@ struct MenuState: Equatable {
     var asksAboutDate: Bool { dateJump?.asks == true && dateJump?.since != keptAfterJump }
     var upgrade: UpgradeProgress?
     var momentCount: Int?
+    var hasEverSaved: Bool?
+    private(set) var hasEarlierHistory: Bool?
+    var hasReopenedSetup = false
     var lastScreenText: Date?
     var lastMicEnd: Date?
     var today: TodaySummary?
@@ -53,6 +57,7 @@ struct MenuState: Equatable {
     var showsVideoRemoval: Bool {
         sourceLines.contains { $0.hasPrefix("Visual record: ") && $0.contains(" discarded video") }
     }
+    var quietStop: QuietStop?
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
@@ -68,8 +73,11 @@ struct MenuState: Equatable {
     var screenImagesOffered = false
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
+    var readsOnlyChosenApps = false
     var claudeLine: String?
     var googleDrive: GoogleDriveStatus?
+    var driveCopiesNote: String?
+    var fullBackup: FullBackupStatus?
     var updates: UpdateMenuState?
     var localUpdate: LocalUpdateMonitor.Progress?
     var appUpdate: AppUpdateMenuState?
@@ -83,13 +91,27 @@ struct MenuState: Equatable {
         return audio.components(separatedBy: ", system ").dropFirst().first ?? ""
     }
 
+    private var wholeRecorderIsDown: Bool {
+        systemStatus.isEmpty
+            && sourceLines.contains {
+                $0.hasPrefix("Audio: ") && !$0.hasPrefix("Audio: mic ")
+            }
+    }
+
     var meetingCaption: String? {
         if let app = meeting.active?.app, !meeting.microphoneOnly,
-            ["waiting to retry", "off", "stopping", "still closing", "not answering"].contains(
+            wholeRecorderIsDown
+                || ["waiting to retry", "off", "stopping", "still closing", "not answering"]
+                    .contains(where: systemStatus.hasPrefix)
+        {
+            return app.displayName + " · Waiting to record its sound"
+        }
+        if let app = meeting.active?.app, !meeting.microphoneOnly,
+            ["saving nothing", "recording (silenced:", "needs "].contains(
                 where: systemStatus.hasPrefix
             )
         {
-            return app.displayName + " · Waiting to record its sound"
+            return app.displayName + " · Its sound isn’t being saved"
         }
         return meeting.caption
     }
@@ -102,6 +124,24 @@ struct MenuState: Equatable {
     var lacksMicrophone: Bool {
         control.recordsMicrophone && phase == .recording
             && sourceLines.contains { $0.hasPrefix("Audio: mic not connected") }
+    }
+
+    var callSoundIsNotSaved: Bool {
+        phase == .recording && audioIssue == .unavailable && !systemStatus.hasPrefix("off")
+    }
+
+    var soundRecorderIsStuck: Bool {
+        audioIssue == .unavailable
+            && (systemStatus.hasPrefix("not answering")
+                || sourceLines.contains {
+                    $0.hasPrefix("Audio: not answering")
+                        || $0.hasPrefix("Audio: stop still running")
+                })
+    }
+
+    var onlySavingSoundFailed: Bool {
+        audioIssue == .unavailable && systemStatus.hasPrefix("recording")
+            && systemStatus.contains(", last save failed:")
     }
 
     var systemAudioWarning: String? {
@@ -135,7 +175,8 @@ struct MenuState: Equatable {
     }
 
     var mutedSoundLines: [String] {
-        guard phase == .recording, permissionProblem == nil, audioIssue == .limited,
+        guard phase == .recording, audioIssue == .limited,
+            permissionProblem == nil || permissionProblem == Self.microphoneAccessNeeded,
             let start = systemStatus.range(of: "silenced: ")?.upperBound,
             let end = systemStatus.range(of: ")", options: .backwards)?.lowerBound, start < end
         else { return [] }
@@ -243,6 +284,12 @@ struct MenuState: Equatable {
         sourceLines = []
     }
 
+    mutating func historyRestored() {
+        databaseLost = false
+        openFailure = nil
+        initialPauseUnconfirmed = false
+    }
+
     var canRetryStartup: Bool { openFailure != nil && !databaseLost }
 
     var historyUnavailable: String? {
@@ -263,6 +310,22 @@ struct MenuState: Equatable {
             || openFailure.contains("Keychain password prompt")
     }
 
+    mutating func learnEarlierHistory(_ found: Bool?) {
+        guard hasEarlierHistory != true else { return }
+        hasEarlierHistory = found
+    }
+
+    var isSetupUnfinished: Bool {
+        guard hasEverSaved == false, hasEarlierHistory == false, isDatabaseOpen, !isAway,
+            stillClosing.isEmpty, !isPausing
+        else { return false }
+        return phase == .paused(until: nil)
+    }
+
+    var reopenAction: MenuAction {
+        isSetupUnfinished && !hasReopenedSetup ? .finishSetup : .openSearchPage
+    }
+
     var isSetupPending: Bool {
         !isDatabaseOpen && openFailure == nil && lastTick == nil
     }
@@ -271,7 +334,7 @@ struct MenuState: Equatable {
         let setup = isSetupPending ? "Setup pending" : nil
         return switch phase {
         case .starting: (.starting, setup)
-        case .recording: (.recording, nil)
+        case .recording: (.recording, shownQuietStop?.message)
         case .paused: (.paused, setup ?? closingNote ?? (isPausing ? "Pausing" : nil))
         case .asleep: (.paused, "Mac asleep")
         case .away: (.paused, "screen locked")
@@ -289,7 +352,40 @@ struct MenuState: Equatable {
 struct GoogleDriveStatus: Equatable {
     var isOn: Bool
     var needsSignIn = false
+    var asksToSignIn = false
     var note: String?
+    var details: String?
+
+    static let signInAgain =
+        "Sign in to Google Drive again to play recordings that are only there, and to remove copies "
+        + "of recordings you delete."
+    static let cannotReachDrive =
+        "This version of Recall can’t reach Google Drive. It can’t play recordings that are only "
+        + "there, or remove copies of recordings you delete."
+
+    static func current(
+        isOn: Bool,
+        canReachDrive: Bool = true,
+        isSignedIn: Bool,
+        asksToSignIn: Bool = false,
+        note: String? = nil,
+        details: String? = nil
+    ) -> GoogleDriveStatus {
+        let asks = isOn && canReachDrive && asksToSignIn
+        let needsSignIn = asks || isOn && canReachDrive && !isSignedIn
+        let usual = needsSignIn ? signInAgain : canReachDrive ? nil : cannotReachDrive
+        return GoogleDriveStatus(
+            isOn: isOn,
+            needsSignIn: needsSignIn,
+            asksToSignIn: asks,
+            note: note ?? usual,
+            details: details
+        )
+    }
+
+    var copyText: String? {
+        details.map { [note, $0].compactMap { $0 }.joined(separator: "\n\n") }
+    }
 }
 
 struct AppUpdateMenuState: Equatable {

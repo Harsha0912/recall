@@ -9,7 +9,7 @@ private let steadyLine =
     "Saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
 
 private let browserLine =
-    "Records a browser window even when its address can’t be checked, so it may save sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions Recall can check still apply."
+    "Records a browser window even when its address can’t be checked, so it may save sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions Recall can check still apply. This switch doesn’t add windows of Firefox, or of apps Recall recognizes as built on it."
 
 private let notesLine =
     "With either trial on, Recall can save encrypted lists of app identifiers, including background apps, to check whether images can be shared. It can also save when and why a picture was skipped."

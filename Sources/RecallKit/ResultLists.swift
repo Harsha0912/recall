@@ -1,7 +1,10 @@
+import Foundation
+
 struct ResultLists {
     private var lists: [[String]] = []
     private var items: [String: SearchItem] = [:]
     private var weakMatches: Set<String> = []
+    private var unranked: [String] = []
     private var snippets: [String: @Sendable () -> String] = [:]
 
     var hasKeywordMatches: Bool { items.values.contains { $0.foundBy.contains(.keyword) } }
@@ -24,6 +27,21 @@ struct ResultLists {
             && page.allSatisfy {
                 !$0.foundBy.contains(.keyword) && weakMatches.contains(Self.key(for: $0.source))
             }
+    }
+
+    mutating func addUnranked(_ results: [(SearchItem.Source, String)]) {
+        for (source, snippet) in results {
+            let key = Self.key(for: source)
+            if items[key] == nil { unranked.append(key) }
+            items[key] =
+                items[key]
+                ?? SearchItem(
+                    source: source,
+                    snippet: snippet,
+                    score: 0,
+                    foundBy: [.keyword]
+                )
+        }
     }
 
     mutating func add(
@@ -54,8 +72,19 @@ struct ResultLists {
         lists.append(adjacent.isEmpty ? keys : adjacent + keys)
     }
 
-    func fused(limit: Int, groupingSpeech: Bool = false, query: String = "") -> [SearchItem] {
-        let fused = RankFusion.fuse(lists).compactMap { entry -> SearchItem? in
+    func fused(
+        limit: Int,
+        groupingSpeech: Bool = false,
+        query: String = "",
+        newerFirst strength: Double = 0,
+        lastWordUnfinished: Bool = false,
+        realMatchesFirst: Bool = false,
+        now: Date = Date()
+    ) -> [SearchItem] {
+        let scores = RankFusion.fuse(lists)
+        let known = Set(scores.map(\.key))
+        let rest = unranked.filter { !known.contains($0) }.map { (key: $0, score: 0.0) }
+        let fused = (scores + rest).compactMap { entry -> SearchItem? in
             guard var item = items[entry.key] else { return nil }
             item.score = entry.score
             item.belowFloor =
@@ -63,10 +92,26 @@ struct ResultLists {
             return item
         }
         let hasEveryWord = { (item: SearchItem) in item.foundBy.contains(.keyword) }
-        let ranked = fused.filter(hasEveryWord) + fused.filter { !hasEveryWord($0) }
+        let matches = fused.filter(hasEveryWord)
+        let newer = NewerFirst(
+            query: query,
+            matches: matches.count,
+            strength: strength,
+            now: now,
+            lists: matches.contains { $0.foundBy.contains(.meaning) } ? 2 : 1,
+            lastWordUnfinished: lastWordUnfinished,
+            wholeWordsFirst: realMatchesFirst
+        )
+        let ranked = newer.ordered(matches) + fused.filter { !hasEveryWord($0) }
         let distinct = Diversify.apply(ranked)
         let grouped = groupingSpeech ? Diversify.groupSpeech(distinct) : distinct
-        return Diversify.repeatsLast(grouped, query: query, limit: limit).map { item in
+        return Diversify.repeatsLast(
+            grouped,
+            query: query,
+            limit: limit,
+            nearCopies: strength > 0,
+            joiningSimilar: realMatchesFirst
+        ).map { item in
             guard item.snippet.isEmpty, let snippet = snippets[Self.key(for: item.source)] else {
                 return item
             }

@@ -105,8 +105,9 @@ public struct StorageUsage: Equatable, Sendable {
         }
         if let plan, plan.sizes.total < sizes.total {
             lines.append(
-                "Not counted:   \(Bytes.text(sizes.total - plan.sizes.total)) of recordings and "
-                    + "database copies from before this history. They don’t count toward the budget."
+                "Not counted:   \(Bytes.text(sizes.total - plan.sizes.total)) of database copies "
+                    + "and of recordings from before this history or before a restore. They don’t "
+                    + "count toward the budget."
             )
         }
         if let line = plan?.statusLine {

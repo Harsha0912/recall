@@ -23,7 +23,8 @@ struct StatusIconModel: Equatable {
     }
 
     init(state: MenuState) {
-        let (shape, picture) = Self.picture(for: state)
+        let quiet = state.shownQuietStop.map { (Glyph.error, $0.message + ".") }
+        let (shape, picture) = quiet ?? Self.picture(for: state)
         let lost = Self.lostChoices(state.control)
         let choice =
             state.control.videoIsUnknown && state.control.microphoneIsUnknown
@@ -49,6 +50,9 @@ struct StatusIconModel: Equatable {
             tooltip: callMode
                 ? words + " " + (state.systemAudioWarning ?? "Call mode is on.") : words
         )
+        if quiet == nil, state.hasFailureBesidesPermission {
+            tooltip += " Recall recording is limited."
+        }
     }
 
     private static func lostChoices(_ control: RecordingState) -> String? {
@@ -69,6 +73,8 @@ struct StatusIconModel: Equatable {
                 (.recording, problem + ".")
             } else if state.sourceFailure {
                 (.recording, "Recall recording is limited.")
+            } else if state.lacksMicrophone {
+                (.recording, "Recall is recording. No microphone is connected.")
             } else {
                 (.recording, "Recall is recording.")
             }
@@ -84,6 +90,8 @@ struct StatusIconModel: Equatable {
             (.needsPermission, "Recall needs the Accessibility permission.")
         case .upgrading(let progress):
             (.starting, "Recall is upgrading its database, \(progress.percent)% done.")
+        case .error(let message) where state.openFailure == nil && !state.quitCleanupPending:
+            (.error, "Recall couldn’t save the screen’s text: \(state.plainError(message))")
         case .error(let message):
             (.error, "Recall stopped: \(state.plainError(message))")
         }

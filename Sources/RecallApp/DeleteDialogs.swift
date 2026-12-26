@@ -47,7 +47,7 @@ enum DeleteDialogs {
             + "\(recallWindows)\n\n\(RecentDeleter.olderCopiesNote) This cannot be undone."
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
-        delete.hasDestructiveAction = true
+        delete.markDestructive()
         return alert
     }
 
@@ -58,9 +58,7 @@ enum DeleteDialogs {
             AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
         }
     ) async {
-        let records = report.records
-        let isClean = !report.hasFailures && records.purged && !records.mayHaveKeptOpenPage
-        await RunLoopCall.answer { answering(place, isClean) { showResult(report) } }
+        await RunLoopCall.answer { answering(place, report.isClean) { showResult(report) } }
     }
 
     static func wantsRetry(
@@ -135,7 +133,7 @@ enum DeleteDialogs {
 
     static func retryAlert(_ message: String) -> NSAlert {
         let alert = ProblemAlert.make(problemTitle, message: message)
-        alert.addButton(withTitle: "Try Again").hasDestructiveAction = true
+        alert.addButton(withTitle: "Try Again").markDestructive()
         return alert
     }
 

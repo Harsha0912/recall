@@ -67,6 +67,37 @@ holds_home() {
     [[ "$folder" == "/" || "$home/" == "$folder/"* ]]
 }
 
+told_about_drive=false
+tell_about_drive() {
+    [[ "$told_about_drive" == false ]] || return 0
+    told_about_drive=true
+    local stays=false
+    if [[ -e "$data_dir/google-drive-on" || -e "$data_dir/google-drive-kept" ]]; then
+        stays=true
+        echo "==> Copies of older video and audio may stay on Google Drive."
+    fi
+    if [[ -e "$data_dir/full-backup.json" ]]; then
+        stays=true
+        echo "==> The copy that Back Up Everything keeps on Google Drive stays there."
+        if [[ "$data_choice" == "delete" ]]; then
+            echo "    Without this history, Recall can't remove it for you."
+        else
+            echo "    To have Recall remove it, keep the history for now, install Recall again,"
+            echo "    turn the backup off in its Settings and wait until it's off."
+        fi
+    fi
+    if [[ -e "$data_dir/full-backup-source.json" || -e "$data_dir/full-backup-left" ]]; then
+        stays=true
+        echo "==> An earlier full backup may stay on Google Drive."
+    fi
+    [[ "$stays" == true ]] || return 0
+    echo "    To delete that yourself, open Google Drive in a browser with the Google account you"
+    echo "    used. Choose Settings, then Manage apps. Find Recall there, or your own Google"
+    echo "    project if you built Recall with one. Choose Options, then Delete hidden app data."
+    echo "    That deletes everything Recall keeps in that account: video, audio and full"
+    echo "    backups, also from your other Macs."
+}
+
 dest="$prefix/Recall.app"
 link="$bin_dir/recall"
 custom_data_dir="${RECALL_DATA_DIR:-}"
@@ -119,6 +150,7 @@ if [[ "$data_choice" == "ask" ]]; then
         echo "==> Would ask whether to delete $data_dir and the Keychain keys"
     elif [[ -t 0 && -e "$data_dir" ]]; then
         echo ""
+        tell_about_drive
         echo "Delete all recorded history in $data_dir and Recall's Keychain keys?"
         echo "This cannot be undone."
         read -r -p "Type yes to delete, anything else keeps it: " answer
@@ -136,6 +168,8 @@ if [[ "$data_choice" == "delete" && -e "$data_dir/.git" ]]; then
     echo "       Set RECALL_DATA_DIR to Recall's own folder and run this again." >&2
     exit 1
 fi
+
+tell_about_drive
 
 if [[ "$data_choice" == "delete" ]]; then
     echo "==> Deleting $data_dir"

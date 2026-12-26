@@ -959,14 +959,14 @@ private func row(_ id: String, _ name: String) -> String {
     #expect(try DriveForgetList.loadPending(in: folder) == ["late.enc"])
 
     try DriveForgetList.remove(["late.enc"], in: folder)
-    let finished = try DriveForgetList.turnOffIfEmpty(in: folder)
+    let finished = try DriveForgetList.turnOffIfEmpty(in: folder, at: .distantFuture)
     #expect(finished)
     #expect(!GoogleDriveSwitch.isOn(in: folder))
     let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
     let deletion = try deleter.delete(from: .distantPast, to: .distantFuture)
     #expect(deletion.filesDeleted == 1)
-    #expect(!deletion.hasFailures)
-    #expect(!deletion.summary.contains("Google Drive"))
+    #expect(!deletion.hasFailures && deletion.driveCopiesStay)
+    #expect(!deletion.summary.contains("is pending"))
     #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
 }
 

@@ -115,10 +115,61 @@ private func judge(_ windows: [OnScreenWindow], arrived: FrontWindowStamp) -> Fr
     )
 }
 
+private func stamp(
+    _ window: OnScreenWindow,
+    title: String? = nil,
+    ordinary: Set<Int32> = [50, 60]
+) -> FrontWindowStamp {
+    var arrived = window
+    arrived.title = title ?? window.title
+    return FrontWindowStamp(arrived, ordinary: ordinary)
+}
+
+@Test func aHeldFrameStaysWhenOnlyASpinnerOrACountMovedInAnOrdinaryApp() {
+    var spinning = editorWindow
+    spinning.title = "⠙ build 10%"
+    #expect(judge([spinning], arrived: stamp(spinning, title: "⠋ build 9%")) == nil)
+    #expect(judge([spinning], arrived: stamp(spinning, title: "build 9%")) == nil)
+    #expect(
+        judge([spinning], arrived: stamp(spinning, title: "⠋ deploy 9%"))?.reason
+            == .frontWindowChanged
+    )
+}
+
+@Test func aSpinnerDoesNotExcuseABrowserAnUnknownAppOrAnotherProcess() {
+    var page = privateChrome
+    page.title = "0:59 Tea"
+    let filter: Set<Int32> = [40, 50, 60]
+    #expect(
+        judge([page], arrived: stamp(page, title: "1:00 Tea", ordinary: filter))?.reason
+            == .frontWindowChanged
+    )
+
+    var spinning = editorWindow
+    spinning.title = "⠙ build"
+    #expect(
+        judge([spinning], arrived: stamp(spinning, title: "⠋ build", ordinary: []))?.reason
+            == .frontWindowChanged
+    )
+
+    var reused = spinning
+    reused.processID = 50
+    #expect(judge([spinning], arrived: stamp(reused))?.reason == .frontWindowChanged)
+
+    var stranger = spinning
+    stranger.processID = 70
+    #expect(
+        judge([stranger], arrived: stamp(stranger, title: "⠋ build", ordinary: [70]))?.reason
+            == .frontWindowChanged
+    )
+}
+
 @Test func aFrameIsDroppedWhenTheFrontWindowChangedWhileItWasHeld() {
-    let sameWindow = FrontWindowStamp(windowID: editorWindow.windowID, title: "notes.txt")
-    let otherWindow = FrontWindowStamp(windowID: 777, title: "notes.txt")
-    let renamed = FrontWindowStamp(windowID: editorWindow.windowID, title: "bank.txt")
+    let sameWindow = stamp(editorWindow)
+    var other = editorWindow
+    other.windowID = 777
+    let otherWindow = stamp(other)
+    let renamed = stamp(editorWindow, title: "bank.txt")
 
     #expect(judge([editorWindow], arrived: sameWindow) == nil)
     #expect(judge([editorWindow], arrived: otherWindow)?.reason == .frontWindowChanged)
@@ -126,8 +177,8 @@ private func judge(_ windows: [OnScreenWindow], arrived: FrontWindowStamp) -> Fr
 }
 
 @Test func aFrameIsDroppedWhenTheFrontWindowCameOrWentWhileItWasHeld() {
-    let editor = FrontWindowStamp(editorWindow)
-    let noWindow = FrontWindowStamp(nil)
+    let editor = stamp(editorWindow)
+    let noWindow = FrontWindowStamp(nil, ordinary: [])
 
     #expect(judge([], arrived: editor)?.reason == .frontWindowChanged)
     #expect(judge([editorWindow], arrived: noWindow)?.reason == .frontWindowChanged)

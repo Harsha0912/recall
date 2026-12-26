@@ -146,6 +146,64 @@ struct OnboardingGuidanceTests {
         }
     }
 
+    private func spoken(in window: NSWindow) -> [String] {
+        elements(in: window).flatMap { element in
+            let label: (() -> String?)? = element.accessibilityLabel
+            let value: (() -> Any?)? = element.accessibilityValue
+            return [label?(), value?() as? String].compactMap { $0 }
+        }
+    }
+
+    @Test func eachPermissionSaysGrantedOnceAndOnlyWhileItIsOn() async throws {
+        var access = PermissionState.denied
+        let model = OnboardingModel(
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: {
+                PermissionReport(
+                    accessibility: access,
+                    screenRecording: .denied,
+                    microphone: .notAsked
+                )
+            },
+            ask: { _ in Issue.record("Unexpected permission request") },
+            openSettings: { _ in Issue.record("Unexpected settings change") }
+        )
+        let window = host(
+            OnboardingView(
+                model: model,
+                claudeCommand: nil,
+                runConnect: { _ in .failed(1) },
+                onSkip: {},
+                onFinish: {}
+            )
+        )
+        func settle(granted: Int, missing: Int) async throws {
+            model.refresh()
+            for _ in 0..<80 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                let words = spoken(in: window)
+                if words.filter({ $0.hasSuffix("Granted") }).count == granted,
+                    words.filter({ $0 == "Not granted" }).count == missing
+                {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let words = spoken(in: window)
+            #expect(words.filter { $0.hasSuffix("Granted") }.count == granted, "\(words)")
+            #expect(words.filter { $0 == "Not granted" }.count == missing, "\(words)")
+            #expect(!words.contains { $0.contains("Allowed") })
+        }
+        try await settle(granted: 0, missing: 3)
+        access = .granted
+        try await settle(granted: 1, missing: 2)
+        #expect(spoken(in: window).contains("Accessibility: Granted"))
+        #expect(!spoken(in: window).contains("Accessibility: Allow…"))
+        access = .denied
+        try await settle(granted: 0, missing: 3)
+        #expect(spoken(in: window).contains("Accessibility: Allow…"))
+    }
+
     @Test func welcomeReplacesADifferentEntryOnlyAfterAsking() async throws {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-welcome-\(UUID().uuidString)")
@@ -250,7 +308,7 @@ struct OnboardingGuidanceTests {
         var actions: [MenuAction] = []
         let window = host(
             OnboardingDoneView(
-                shortcut: nil,
+                shortcut: { nil },
                 latestSeen: { nil },
                 access: { allAllowed },
                 onAction: { actions.append($0) },
@@ -323,7 +381,7 @@ struct OnboardingGuidanceTests {
         var actions: [MenuAction] = []
         let window = host(
             OnboardingDoneView(
-                shortcut: nil,
+                shortcut: { nil },
                 latestSeen: { nil },
                 access: { access(.denied, .denied, .notAsked) },
                 onAction: { actions.append($0) },
@@ -355,21 +413,40 @@ struct OnboardingGuidanceTests {
         #expect(question(26) == sentence)
         #expect(sentence.contains("“bypass the system private window picker”"))
         #expect(sentence.contains("comes from macOS"))
-        func note(_ state: PermissionState, _ question: String?) -> String? {
-            OnboardingStep(
-                permission: .screenRecording,
-                state: state,
-                screenQuestion: question
-            ).note
+        func welcome(_ screen: PermissionState, _ question: String?) -> String {
+            let model = OnboardingModel(
+                loginItem: LoginItem(service: FakeLoginItemService()),
+                check: {
+                    PermissionReport(
+                        accessibility: .granted,
+                        screenRecording: screen,
+                        microphone: .granted
+                    )
+                },
+                endGuide: {}
+            )
+            return text(
+                in: host(
+                    OnboardingView(
+                        model: model,
+                        claudeCommand: nil,
+                        runConnect: { _ in .failed(1) },
+                        onSkip: {},
+                        onFinish: {},
+                        screenQuestion: question
+                    )
+                )
+            )
         }
-        #expect(note(.granted, sentence) == sentence)
-        #expect(note(.granted, nil) == nil)
-        #expect(note(.denied, sentence)?.hasPrefix("Turn on Recall in the first list.") == true)
-        func shown(_ access: OnboardingAccess, _ question: String?) -> String {
+        let shown = welcome(.granted, sentence)
+        #expect(shown.components(separatedBy: sentence).count == 2)
+        #expect(!welcome(.denied, sentence).contains(sentence))
+        #expect(!welcome(.granted, nil).contains("private window picker"))
+        func done(_ access: OnboardingAccess, _ question: String?) -> String {
             text(
                 in: host(
                     OnboardingDoneView(
-                        shortcut: nil,
+                        shortcut: { nil },
                         latestSeen: { nil },
                         access: { access },
                         onAction: { _ in },
@@ -379,9 +456,50 @@ struct OnboardingGuidanceTests {
                 )
             )
         }
-        #expect(shown(allAllowed, sentence).contains(sentence))
-        #expect(!shown(access(.granted, .denied, .granted), sentence).contains(sentence))
-        #expect(!shown(allAllowed, nil).contains("private window picker"))
+        #expect(!done(allAllowed, sentence).contains("private window picker"))
+        #expect(done(access(.granted, .denied, .granted), sentence).contains(sentence))
+        #expect(!done(access(.granted, .denied, .granted), nil).contains("window picker"))
+    }
+
+    @Test func setupSaysWhatEachPermissionRecords() throws {
+        func step(_ permission: Permission) -> OnboardingStep {
+            OnboardingStep(permission: permission, state: .denied)
+        }
+        #expect(step(.screenRecording).why.contains("off until you turn it on in Settings"))
+        #expect(step(.microphone).why.contains("yours and other people’s"))
+        for permission in PermissionGuide.guided {
+            #expect(step(permission).note?.contains("macOS may ask for your password") == true)
+        }
+        #expect(OnboardingAccess.line(for: .screenRecording).contains("optional call sound"))
+        #expect(OnboardingAccess.line(for: .microphone).contains("speech it hears"))
+        #expect(!MenuBarHint.welcomeLine.contains("recall command"))
+        #expect(MenuBarHint.welcomeLine.contains("once Recall is recording, close this window"))
+    }
+
+    @Test func theFinishScreenNamesAShortcutThatArrivesLate() async throws {
+        var shortcut: String?
+        var polls = 0
+        let window = host(
+            OnboardingDoneView(
+                shortcut: { shortcut },
+                latestSeen: {
+                    polls += 1
+                    return nil
+                },
+                access: { allAllowed },
+                onAction: { _ in },
+                onDone: {}
+            )
+        )
+        for _ in 0..<500 where polls == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(polls > 0)
+        #expect(!text(in: window).contains("in any app to search"))
+        shortcut = "⌥F"
+        for _ in 0..<1000 where !text(in: window).contains("Press ⌥F in any app to search.") {
+            try await Task.sleep(for: .milliseconds(10))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        #expect(text(in: window).contains("Press ⌥F in any app to search."))
     }
 
     @Test func theFinishScreenNamesOnlyWhatIsMissing() {
@@ -389,7 +507,7 @@ struct OnboardingGuidanceTests {
             text(
                 in: host(
                     OnboardingDoneView(
-                        shortcut: nil,
+                        shortcut: { nil },
                         latestSeen: { nil },
                         access: { access },
                         onAction: { _ in },
@@ -421,7 +539,7 @@ struct OnboardingGuidanceTests {
         var current = access(.denied, .denied, .notAsked)
         var polls = 0
         let view = OnboardingDoneView(
-            shortcut: nil,
+            shortcut: { nil },
             latestSeen: {
                 polls += 1
                 return nil
@@ -456,7 +574,7 @@ struct OnboardingGuidanceTests {
             var dismissed = 0
             let window = host(
                 OnboardingDoneView(
-                    shortcut: "⌥F",
+                    shortcut: { "⌥F" },
                     latestSeen: { nil },
                     access: { shown },
                     onAction: { actions.append($0) },

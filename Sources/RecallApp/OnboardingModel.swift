@@ -23,11 +23,14 @@ final class OnboardingModel {
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private let menuBarItemShown: () -> Bool?
     @ObservationIgnored private let checkPause: () -> Bool
+    @ObservationIgnored private let checkUnfinished: () -> Bool
+    @ObservationIgnored private var changedAt: ContinuousClock.Instant?
+    @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
 
     init(
         loginItem: LoginItem = .system,
         permissions: [Permission] = Permission.requestable,
-        check: @escaping () -> PermissionReport = { Permissions.current() },
+        check: @escaping () -> PermissionReport = { Permissions.currentWithChosenApps() },
         ask: @escaping (Permission) async -> Void = { await Permissions.request($0) },
         openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         guide: @escaping @MainActor (Permission) -> Void = { permission in
@@ -35,8 +38,11 @@ final class OnboardingModel {
         },
         endGuide: @escaping @MainActor () -> Void = { PermissionGuide.shared.close() },
         menuBarItemShown: @escaping () -> Bool? = { nil },
-        isPaused: @escaping () -> Bool = { false }
+        isPaused: @escaping () -> Bool = { false },
+        isUnfinished: @escaping () -> Bool = { false }
     ) {
+        self.checkUnfinished = isUnfinished
+        self.isUnfinished = isUnfinished()
         self.checkPause = isPaused
         self.isPaused = isPaused()
         self.menuBarItemShown = menuBarItemShown
@@ -54,11 +60,17 @@ final class OnboardingModel {
         self.loginItemMessage = status == .requiresApproval ? LoginItem.describe(status) : nil
     }
 
+    var offersRestore = true
     var isReturning = false
     var wasSetUp = false
+    var wasAskedFor = false {
+        didSet { if wasAskedFor { offersRestore = false } }
+    }
     private(set) var isPaused: Bool
+    private(set) var isUnfinished: Bool
+    private(set) var hasJustChanged = false
 
-    var keepsRecording: Bool { isReturning && wasSetUp }
+    var keepsRecording: Bool { (wasAskedFor || isReturning && wasSetUp) && !isUnfinished }
 
     var pauseNote: String? {
         keepsRecording && isPaused
@@ -69,13 +81,16 @@ final class OnboardingModel {
 
     var returnSummary: String? {
         guard isReturning else { return nil }
-        let done = steps.filter(\.isDone).map(\.title)
-        guard !done.isEmpty else { return nil }
+        let done = steps.filter(\.isComplete).map(\.title)
+        let some = steps.contains(where: \.isPartial) ? OverrideWords.partial : nil
+        guard !done.isEmpty else { return some }
         let on = "\(done.formatted(.list(type: .and))) \(done.count == 1 ? "is" : "are") on."
         let left = missing.map(\.title)
-        return left.isEmpty
-            ? "\(on) Nothing is left to allow."
-            : "\(on) Left to allow, if you want: \(left.formatted(.list(type: .and)))."
+        let rest =
+            left.isEmpty
+            ? some == nil ? "Nothing is left to allow." : nil
+            : "Left to allow, if you want: \(left.formatted(.list(type: .and)))."
+        return [on, some, rest].compactMap(\.self).joined(separator: " ")
     }
 
     var movedLimit: String? {
@@ -95,6 +110,7 @@ final class OnboardingModel {
     }
 
     func refresh() {
+        let kept = keepsRecording
         steps = OnboardingStep.steps(for: check(), permissions: permissions)
         let hidden = menuBarItemShown() == false
         if hidden != menuBarIconHidden {
@@ -102,6 +118,11 @@ final class OnboardingModel {
         }
         let paused = checkPause()
         if paused != isPaused { isPaused = paused }
+        let unfinished = checkUnfinished()
+        if unfinished != isUnfinished { isUnfinished = unfinished }
+        if kept != keepsRecording { changedAt = now() }
+        let isRecent = changedAt.map { $0.duration(to: now()) < .seconds(1) } ?? false
+        if isRecent != hasJustChanged { hasJustChanged = isRecent }
     }
 
     static let startFailed =
@@ -119,12 +140,21 @@ final class OnboardingModel {
 
     func startRecording(
         in dataDirectory: URL,
+        onlyIfResumed: Bool = false,
         isRelease: Bool = SignedUpdateIdentity.isRelease
     ) -> Bool {
         do {
-            try OnboardingChoice.start(skipped: missing, isRelease: isRelease, in: dataDirectory)
+            try OnboardingChoice.start(
+                skipped: missing,
+                isRelease: isRelease,
+                onlyIfResumed: onlyIfResumed,
+                in: dataDirectory
+            )
             startError = nil
             return true
+        } catch is PausedAgain {
+            startError = nil
+            return false
         } catch {
             startError =
                 switch (error as? RecordingControlError)?.isUnsavedChange {
