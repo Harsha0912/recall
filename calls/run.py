@@ -22,7 +22,7 @@ EXTRA = {
 }
 CALL = {"page": "call.html", "kind": "call", "title": "Made-up meeting", "leave": "Leave", "microphone": True, "connectsEarly": False, "openerFor": 35, "quietAtStart": 1, "pause": 0.8, "quietAtEnd": 1, "leavesByItself": False}
 MEETING = {**CALL, "title": "Meet - abc-defg-hij", "leave": "Leave call"}
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+CHROME = f"{work.parent}/Google Chrome.app/Contents/MacOS/Google Chrome"
 EDGE = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
 
 SCENES = {
@@ -34,6 +34,7 @@ SCENES = {
     "zoom-joined-muted": dict(kind="page", browser=CHROME, address=ROOM, setup={**CALL, "startsMuted": True}, words="main", ask=True, during={3: ["open"]}, late=True),
     "meet-background-second-app": dict(kind="page", browser=CHROME, address=MEET, setup=MEETING, words="main", ask=True, during={3: ["tab"], 9: ["second"]}),
     "meet-video-goes-on": dict(kind="page", browser=CHROME, address=MEET, setup=MEETING, words="small-talk", ask=True, during={3: ["video"]}),
+    "not-clicked": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, clicks=False),
     "two-in-a-row": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, again=SECOND),
     "app-call": dict(kind="app", words="main", ask=True),
     "app-joined-muted": dict(kind="app", words="main", ask=True, startsMuted=True, during={3: ["mic-on"]}, late=True),
@@ -50,6 +51,7 @@ SCENES = {
 }
 GROUPS = {
     "try": ["meet-chrome"],
+    "both": ["meet-chrome", "zoom-chrome", "not-clicked", "two-in-a-row", "video", "calendar-dictation"],
     "chrome": ["meet-chrome", "zoom-chrome", "meet-mute", "meet-mute-lets-go", "zoom-joined-muted", "meet-background-second-app", "meet-video-goes-on", "two-in-a-row"],
     "apps": ["meet-chrome", "app-call", "app-joined-muted", "app-quits", "meet-edge", "podcast-app", "dictation", "dictation-with-beeps", "voice-message", "microphone-test", "dictation-over-video"],
     "new": ["meet-chrome", "app-call", "zoom-chrome", "video", "calendar-dictation", "zoom-lobby", "dictation"],
@@ -240,8 +242,9 @@ class Recall:
         ):
             (self.data / name).write_text(json.dumps(content))
             (self.data / name).chmod(0o600)
-        for kind in os.environ.get("ANY_CALL_ASKS", "teams webex zoom meet other").split():
+        for kind in os.environ.get("ANY_CALL_ASKS", "other").split():
             out("/usr/bin/defaults", "write", ID, f"meetingNotesPreference.{kind}", "ask")
+        out("/usr/bin/defaults", "write", ID, "asksAboutAnyCall", "-bool", "true")
         self.environment = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=ID)
         self.began = time.time()
         self.process = start(self.app / "Contents/MacOS/RecallApp", log=logs / "recall.txt", env=self.environment)
@@ -357,7 +360,10 @@ class Scene:
 
     def answer(self, since, longest):
         card = self.wait_for_card(since, longest)
-        if card:
+        if card and not self.plan.get("clicks", True):
+            self.marks["asked after"] = round(card[0] - since, 1)
+            say("   ASKED", self.name, self.marks["asked after"], "s after sound and microphone, nobody clicks |", card[1][:200])
+        elif card:
             self.press(card, since, "s after sound and microphone")
         else:
             say("   NOT ASKED", self.name, "in", longest, "s")
@@ -529,7 +535,12 @@ def score(scene, began, recall, logged):
     if plan["ask"]:
         found = transcript(recall.data, began - 10, scene.ended + 20)
         counts_from = marks["pressed"] + 2.5 if "pressed" in marks else 0
+        clicked = marks.get("pressed", scene.ended + 20)
+        early = sum(len(text.split()) for start, side, text in found if side == "system" and start < clicked - 1)
+        say("PART", LABEL, name, "| words of the others from before the click" if "pressed" in marks else "| words of the others, nobody clicked", early, "GOOD" if early == 0 else "NOT GOOD")
         for side, stream in (("others", "system"), ("you", "mic")):
+            if side == "others" and not plan.get("clicks", True):
+                continue
             pieces = [piece for piece in scene.pieces if piece["side"] == side and scene.said.get(piece["id"], -1) >= counts_from]
             row = [(len(kept(found, piece["keys"], stream, scene.said[piece["id"]], seconds(piece["id"]))), len(piece["keys"])) for piece in pieces]
             have, wanted = sum(a for a, _ in row), sum(b for _, b in row)
@@ -587,7 +598,7 @@ def check():
         raise SystemExit("STOPPED_THE_OTHERS_WOULD_REACH_THE_MICROPHONE")
     (work / "my-side").write_text("yes" if good else "no")
     say("MY SIDE", "has a voice" if good else "IS SILENT, so nothing about it is proven")
-    for path in (CHROME, EDGE):
+    for path in (CHROME,):
         say("BROWSER", pathlib.Path(path).name, out(path, "--version"))
 
 
@@ -597,13 +608,10 @@ def sound():
     (work / "way").write_text("script")
     pages = serve.Pages(work, key, certificate)
     quiet = {**MEETING, "openerFor": 25, "pieces": []}
-    video = {**CALL, "page": "video.html", "microphone": False, "pieces": [{"id": "opener", "side": "others", "seconds": seconds("opener")}]}
-    ways = [("a call, started by the script", False, MEET, quiet), ("a call, opened by macOS", True, MEET, quiet)]
-    if GROUP == "try":
-        ways += [("a call without microphone, opened by macOS", True, MEET, {**quiet, "microphone": False}), ("a video, opened by macOS", True, VIDEO, video)]
+    ways = [("a call, opened by macOS", True, MEET, quiet), ("the same once more", True, MEET, quiet)]
     works = {}
     for turn, (name, by_macos, address, setup) in enumerate(ways):
-        if GROUP != "try" and works:
+        if works:
             break
         profile, log, child = work / "profiles" / f"sound-{turn}", logs / f"sound-{turn}.txt", None
         arguments = serve.browser_arguments(hosts, pin, profile)
@@ -624,8 +632,10 @@ def sound():
         if child:
             end(child)
         time.sleep(3)
-    (work / "way").write_text("macos" if works.get(True) and not works.get(False) else "script")
+    (work / "way").write_text("macos")
     say("WAY", LABEL, "the browser is", "opened by macOS" if (work / "way").read_text() == "macos" else "started by the script", "| its sound alone can be heard", bool(works), "" if works else "| NOTHING ABOUT THE OTHERS IS PROVEN")
+    if not works:
+        raise SystemExit("STOPPED_CHROME_ALONE_IS_SILENT")
 
 
 def run():

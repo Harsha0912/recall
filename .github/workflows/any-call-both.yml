@@ -1,4 +1,4 @@
-name: Any call, short try
+name: Any call, both sides
 
 on:
   push:
@@ -14,15 +14,15 @@ concurrency:
 jobs:
   scenes:
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         include:
-          - group: try
+          - group: both
             mac: macos-26
-          - group: try
+          - group: both
             mac: xcode-27
     env:
       RECALL_CLOUD_JOB: "1"
@@ -30,4 +30,4 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: bash calls/job.sh ${{ matrix.group }} baec52ab5a33b99f9e9fe5bf044d4735ba04bc19
+      - run: bash calls/job.sh ${{ matrix.group }} 09447c9c8685ba0d576bf3321640c9eff5494366

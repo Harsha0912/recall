@@ -23,6 +23,10 @@ echo "REPOSITORY ${GITHUB_REPOSITORY:-none} COMMIT $commit GROUP $group"
 echo "START MACOS $(sw_vers -productVersion) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize) / 1073741824))"
 mkdir -p w/models w/app
 xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o w/hands > hands.log 2>&1 || { grep error: hands.log | head; echo STOPPED_HANDS_DO_NOT_COMPILE; exit 25; }
+/usr/bin/ditto --noqtn "/Applications/Google Chrome.app" "$p/Google Chrome.app" || { echo STOPPED_NO_COPY_OF_CHROME; exit 26; }
+/usr/bin/xattr -cr "$p/Google Chrome.app" || { echo STOPPED_MARKS_NOT_CLEARED; exit 28; }
+if /usr/bin/xattr -p com.apple.quarantine "$p/Google Chrome.app" > /dev/null 2>&1; then echo STOPPED_COPY_STILL_MARKED; exit 29; fi
+/usr/bin/codesign --verify --strict "$p/Google Chrome.app" && echo "COPY is whole" || { echo STOPPED_COPY_NOT_WHOLE; exit 27; }
 driver=BlackHole2ch-0.7.1.pkg sum=57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf
 if curl -fsS -m 120 -o "$driver" "https://existential.audio/downloads/$driver" && echo "$sum  $driver" | shasum -a 256 -c --quiet; then
     sudo -n installer -pkg "$driver" -target / > driver.log 2>&1 && { sudo -n launchctl kickstart -k system/com.apple.audio.coreaudiod || sudo -n killall coreaudiod; } >> driver.log 2>&1
@@ -32,7 +36,7 @@ else
     echo "DRIVER not fetched"
 fi
 /usr/bin/python3 -B "$here/run.py" "$p/w" check "$group" "$label" || { echo STOPPED_CHECK_FAILED; exit 7; }
-/usr/bin/python3 -B "$here/run.py" "$p/w" sound "$group" "$label" || echo "SOUND CHECK broke off"
+/usr/bin/python3 -B "$here/run.py" "$p/w" sound "$group" "$label" || { echo STOPPED_SOUND_CHECK_FAILED; exit 9; }
 git init -q src && cd src || exit 1
 git fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$commit" || { echo STOPPED_NO_SOURCE; exit 21; }
 git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD || exit 21
@@ -49,7 +53,7 @@ echo "BUILT $label $commit SECONDS $(($(date +%s) - s)), code unchanged: $(git s
 echo "MODEL $(RECALL_DATA_DIR="$p/d" RECALL_MODELS_DIR="$p/w/models" RECALL_KEYCHAIN_SERVICE=$name.model perl -e 'alarm 900; exec @ARGV' "$app/Contents/MacOS/recall" transcribe "$p/voice.wav" 2>&1 | tail -2 | cut -c1-200 | tr '\n' ' ')"
 result=0
 /usr/bin/python3 -B "$here/run.py" "$p/w" run "$group" "$label" || { echo STOPPED_RUN_FAILED; result=8; }
-if [ "$group" != chrome ]; then
+if [ "$group" = apps ] || [ "$group" = new ]; then
     perl -e 'alarm 240; exec @ARGV' /usr/bin/python3 -I -B "$here/webkit-owner.py" "$p/w/hands"
     echo "SAFARI CHECK ended with $? (0 passed, 1 failed, 3 no sound played, others: the check itself broke)"
 fi
