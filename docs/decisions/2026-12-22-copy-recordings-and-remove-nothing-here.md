@@ -11,7 +11,7 @@ The older setting, "Keep old video and audio on Google Drive", works the other w
 1. It checks the Google account and lists this history's folder, `recordings/<keys>/<line>/`.
 2. It removes the copies whose entry is no longer in the database. It doesn't matter why the entry went: a person, a time limit or a pause. Nothing has to be written down at the moment of the delete, so a crash can't lose it.
 3. It uploads finished recordings that aren't there, the newest first. A copy with another size or checksum is replaced. A file on this Mac that is shorter than its entry says is damaged, so it never replaces a copy. A recording whose end lies more than 5 minutes ahead was made while the clock was wrong. It is sent too.
-4. If Drive holds a name twice, it keeps the newest once that one matches the file here.
+4. If Drive holds a name twice, it keeps the newest once that one matches the file here. Two entries with the same ID in Google's list are one copy, not two: the list comes in pages, and a file could be on two of them.
 5. It counts what is still waiting and what can't be found anywhere. Both have to be shown, because "backed up through" says nothing about recordings that are missing.
 
 Before removing anything, a run checks that this database made every backup in its line on Drive. If an older `recall.db` was put back and a newer backup or deletion was sent since, it didn't. The run then removes nothing and asks for a new backup, which starts a new line.
@@ -46,7 +46,10 @@ Recordings that are on Drive and not on this Mac can't be played any more after 
 - When the storage limit removes text or a recording, the entry can come back from a backup made before that. The next daily backup leaves it out.
 - If an older database is copied over the open file and nothing newer was backed up, the recordings made in between leave Drive, because no history names them any more.
 - A recording whose file is damaged but has the right length can replace its copy on Drive.
-- Recall removes the entry of a recent recording whose file was cut short, with or without a backup. Its copy on Drive then goes too.
+- When a file from the last 7 days is cut short, for example after a power cut, a Mac without this backup drops its entry too. Once a first backup has started, or on a restored Mac, Recall removes only the damaged file and keeps the entry, because Drive may hold a good copy. The recording then plays from there. `recall status` counts it as lost either way.
+- If that recording was never copied, its entry stays without a file until a cleanup or a delete removes it. While the backup is on, Settings counts it as one that won't play after a restore, except a video without frames.
+- While the backup is on, or on a restored Mac, and an entry has no file here, old text isn't deleted for room past that moment, except for a video without frames. A recording that Drive has gets its file back when it is played.
+- A Mac that turned the backup off and left the copy on Drive drops the entry of such a recording. So does one with only the older Google Drive archive. The copy stays on Drive, but Recall can't play it any more.
 - A video gets its entry when its file closes, up to 5 minutes after it began. If the database was copied in between, a restore of that backup has the text of those minutes and not the video.
 - The app sends up to 100 recordings per run, so that the number in Settings keeps moving.
 - A first upload can take hours, and Recall never restarts for an update while recordings are being sent. So while an update is ready, the app leaves up to 2 minutes between two runs. The gap never gets longer, so an update that can't install doesn't stop the backup. An update still waits for the run that is going. If those runs are long and the Mac locks soon after its last use, an automatic update can keep missing the gap until the upload is done or Recall quits.
