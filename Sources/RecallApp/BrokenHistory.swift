@@ -6,22 +6,34 @@ import RecallStorage
 
 struct SavingStop: Equatable, Sendable {
     var since: Date?
+    var settingsAreMissing = false
 
     var title: String {
         since.map { "Recall stopped recording at \(MenuState.time($0))" }
             ?? "Recall is stopping the recording"
     }
 
-    var message: String { "\(title). \(Self.reason) \(Self.advice)" }
+    var message: String { "\(title). \(Self.reason) \(advice)" }
+
+    var advice: String {
+        settingsAreMissing
+            ? "\(Self.settingsFirst) \(Self.reopening) Change nothing else in that folder."
+            : Self.advice
+    }
+
+    static let settingsFirst =
+        "Recall’s settings file is missing too. Put the old config.json back in Recall’s data "
+        + "folder first, and don’t make a new one. Without it, Recall won’t record."
 
     static let reason =
         "It can’t save, because part of your history on this disk can’t be read. The last few "
         + "minutes may be missing. While this lasts, Recall also can’t delete old recordings to "
         + "make room."
-    static let advice =
+    static let advice = reopening + " Leave Recall’s data folder as it is."
+    private static let reopening =
         "Quit Recall and open it again. It may then record again, sometimes only for a while. If "
         + "this message comes back, you can do that again, but Recall can’t repair this yet. "
-        + "Recall didn’t delete your history. Leave Recall’s data folder as it is."
+        + "Recall didn’t delete your history."
 
     @MainActor
     func tell(
@@ -36,7 +48,7 @@ struct SavingStop: Equatable, Sendable {
             AskedWindow.answering(askedFrom: place, takesKeyboard: false) {
                 ProblemAlert.show(
                     title,
-                    message: [Self.reason, Self.advice, closing].compactMap { $0 }
+                    message: [Self.reason, advice, closing].compactMap { $0 }
                         .joined(separator: "\n\n"),
                     details: details,
                     run: { alert in
@@ -115,7 +127,7 @@ extension AppDelegate {
         }
         await stopped?.value
         controller.update {
-            if $0.savingStopped != nil { $0.savingStopped = SavingStop(since: Date()) }
+            $0.savingStopped?.since = Date()
         }
         return true
     }

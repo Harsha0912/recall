@@ -49,6 +49,24 @@ func aRecorderThatHasNotStoppedYetIsNamed(paused: Bool) {
     #expect(state.stateLine.contains("Still closing: Sound recording."))
 }
 
+@Test func aMissingSettingsFileGoesFirstWhenNothingCanBeSaved() throws {
+    var state = stopped()
+    state.settingsWentMissing = true
+    let message = try #require(state.savingStopped?.message)
+    #expect(state.menuStatus == "Not Saving")
+    #expect(state.menuWarning?.title == "Settings File Missing…")
+    #expect(state.stateLine == message)
+    let first = try #require(message.range(of: "Put the old config.json back"))
+    let then = try #require(message.range(of: "Quit Recall and open it again"))
+    #expect(first.upperBound < then.lowerBound)
+    #expect(!message.contains("Leave Recall’s data folder as it is"))
+    state.savingStopped = SavingStop()
+    #expect(state.savingStopped?.settingsAreMissing == true)
+    state.settingsWentMissing = false
+    #expect(state.savingStopped?.message.contains("Leave Recall’s data folder as it is") == true)
+    #expect(state.savingStopped?.message.contains("config.json") == false)
+}
+
 @Test func untilEveryRecorderHasStoppedTheMenuSaysStopping() {
     var state = stopped()
     state.savingStopped = SavingStop()

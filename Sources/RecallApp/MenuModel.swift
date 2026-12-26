@@ -432,6 +432,7 @@ extension MenuState {
         if quitCleanupPending { return "Recording Stopped • Remote Cleanup Pending" }
         if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
         if isKeyDenied { return "Keychain Access Needed" }
+        if settingsAreLost { return "Not Recording • Settings Missing" }
         if let quiet = shownQuietStop, quiet.part == .looking { return quiet.menuTitle }
         if let problem = permissionProblem(compact: true), !hasFailureBesidesPermission {
             return problem
@@ -496,6 +497,10 @@ extension MenuState {
     var menuWarning: MenuButton? {
         if databaseLost {
             return MenuButton(title: "Review Recovery Steps…", action: .settings(.diagnostics))
+        }
+        if settingsAreLost { return MenuButton(title: "Settings Missing…", action: .retry) }
+        if settingsWentMissing, openFailure == nil {
+            return MenuButton(title: "Settings File Missing…", action: .settings(.neverRecorded))
         }
         if canRetryStartup { return MenuButton(title: "Retry", action: .retry) }
         if case .error = phase {

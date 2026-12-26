@@ -12,8 +12,13 @@ package struct ClaudeSharing: Sendable {
 
     func current(in directory: URL, keeping: @Sendable () -> Bool) throws -> ShareFilter? {
         try lastFilter.withLock { previous in
-            let current = try ConfigFile.claudeFilter(in: directory)
-            guard keeping() else {
+            var current = try ConfigFile.claudeFilter(in: directory)
+            var isInPlace = keeping()
+            if isInPlace, current == nil {
+                current = try ConfigFile.savedFilter(in: directory)
+                isInPlace = keeping()
+            }
+            guard isInPlace else {
                 var passing = current ?? previous
                 passing?.windowCopies = nil
                 return passing
@@ -68,6 +73,15 @@ public struct RecallQueries: Sendable {
             guard launched.windowCopies != nil else { return current }
             launched.windowCopies = nil
             return current.hiding(launched)
+        } catch let error as ConfigFileError where error.isLost {
+            throw APIError(
+                status: 500,
+                code: "config",
+                message: "Recall's settings file is missing, so nothing is shared. "
+                    + "Only the person who uses that Mac can fix this. Don't create or change "
+                    + "the file. Ask them to look in the Recall menu there, or to open Recall "
+                    + "if it's closed."
+            )
         } catch {
             throw APIError(
                 status: 500,

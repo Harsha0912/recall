@@ -4,7 +4,7 @@ A timed hide is saved as a start and an end in `aiHiddenIntervals`. When the Mac
 
 ## Where it runs
 
-The app does small jobs every 5 seconds. `AppHideClock` in `Sources/RecallKit/AppHideClock.swift` compares the wall clock with the continuous clock there and calls `ShareFilter.extendAppHides`. The new stretch reaches back to the last check. If the settings file can't be read or saved, the next check tries again. A missing file counts as having no hides. A change that lands inside the saved stretch adds nothing.
+The app does small jobs every 5 seconds. `AppHideClock` in `Sources/RecallKit/AppHideClock.swift` compares the wall clock with the continuous clock there and calls `ShareFilter.extendAppHides`. The new stretch reaches back to the last check. If the settings file can't be read or saved, the next check tries again. If there never was a file, there are no hides. A change that lands inside the saved stretch adds nothing.
 
 Choosing a new time for a running hide keeps the earlier start and also saves the moment of the change as a start of its own, both with the new end. `ShareFilter.setAppHide` does this for every change, even if the clock never moved, because the clock can still move back later. Joining the two would lose the later start, so removing the hide after such a move could cut more time than it did before this change. The menu and Settings still show one hide per app, with the end that was just chosen. Removing it ends every stretch that applies at that moment.
 

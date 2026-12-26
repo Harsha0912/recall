@@ -31,8 +31,16 @@ struct MenuState: Equatable {
     var isAsleep = false
     var lastTick: TickResult?
     var openFailure: String?
+    var settingsWentMissing = false {
+        didSet {
+            let areMissing = settingsWentMissing
+            savingStopped?.settingsAreMissing = areMissing
+        }
+    }
     private(set) var databaseLost = false
-    var savingStopped: SavingStop?
+    var savingStopped: SavingStop? {
+        didSet { savingStopped?.settingsAreMissing = settingsWentMissing }
+    }
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
@@ -40,6 +48,11 @@ struct MenuState: Equatable {
     var isCleaningUp = false
     var earlierRecordings: EarlierRecordingsNote?
     var storageLimitNote: String?
+    var leavesOutLimitAdvice: Bool { settingsWentMissing || databaseLost }
+    var shownStorageLimitNote: String? {
+        leavesOutLimitAdvice
+            ? storageLimitNote.map(RetentionReport.withoutAdvice) : storageLimitNote
+    }
     var dateJump: DateJump?
     var keptAfterJump: Date?
     var asksAboutDate: Bool { dateJump?.asks == true && dateJump?.since != keptAfterJump }
@@ -303,8 +316,11 @@ struct MenuState: Equatable {
 
     var canRetryStartup: Bool { openFailure != nil && !databaseLost }
 
+    var settingsAreLost: Bool { openFailure?.hasPrefix(ConfigFileError.lost) == true }
+
     var historyUnavailable: String? {
         if databaseLost { return Self.databaseChanged }
+        if settingsAreLost { return LostSettings.message }
         guard openFailure != nil else { return nil }
         if initialPauseUnconfirmed {
             return

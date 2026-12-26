@@ -14,10 +14,21 @@ struct NeverRecordedSection: View {
         "Changes count from now on. What’s already saved stays, and connected AI apps can still read it. To keep an app’s saved screens from them, choose Always for it in Hidden from AI. Your microphone can still hear sound from these apps through the speakers. Recall can miss a website if it can’t read the browser’s address."
 
     static let missing =
-        "The settings file, config.json, is missing from the data folder. Your list still counts until you quit Recall. Put the file back to keep it. Without the file, Recall starts with only its own list the next time you open it."
+        "The settings file, config.json, is missing from the data folder. Your settings still count until you quit Recall, but you can’t change them and AI apps get no answers. Put the file back. Without it, Recall doesn’t record the next time you open it."
 
-    static func unreadable(isMissing: Bool) -> String {
-        isMissing ? missing : "Check config.json in the data folder."
+    static func unreadable(isMissing: Bool, isRunning: Bool, state: MenuState) -> String {
+        guard isMissing else { return "Check config.json in the data folder." }
+        if isRunning { return missing }
+        if state.databaseLost { return MenuState.databaseChanged }
+        return state.settingsAreLost ? LostSettings.message : LostSettings.advice
+    }
+
+    static func unreadable(_ model: SettingsModel) -> String {
+        unreadable(
+            isMissing: model.settingsFileIsMissing,
+            isRunning: model.exclusionsInUse() != nil,
+            state: model.state
+        )
     }
 
     var body: some View {
@@ -58,7 +69,7 @@ struct NeverRecordedSection: View {
                     Button("Try Again") { model.refresh() }
                 } label: {
                     Text("Couldn’t read the list")
-                    Text(Self.unreadable(isMissing: model.settingsFileIsMissing))
+                    Text(Self.unreadable(model))
                 }
             }
         }
