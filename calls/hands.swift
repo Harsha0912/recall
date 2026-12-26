@@ -242,6 +242,9 @@ final class Heard: NSObject, SCStreamOutput, @unchecked Sendable {
 final class Keeper: NSObject, SCStreamOutput, @unchecked Sendable {
     private let file: FileHandle
     private var begun = false
+    private var second = 0
+    private var count = 0
+    private var peak: Float = 0
 
     init(_ file: FileHandle) { self.file = file }
 
@@ -256,6 +259,13 @@ final class Keeper: NSObject, SCStreamOutput, @unchecked Sendable {
             }
             let whole = values.map { Int16(max(-1, min(1, $0)) * 32_767) }
             file.write(whole.withUnsafeBufferPointer { Data(buffer: $0) })
+            let now = Int(Date().timeIntervalSince1970)
+            if now != second {
+                if second > 0 { print(String(format: "SECOND %d samples %d peak %.4f", second, count, peak)) }
+                (second, count, peak) = (now, 0, 0)
+            }
+            count += values.count
+            peak = max(peak, values.map { abs($0) }.max() ?? 0)
         }
     }
 }

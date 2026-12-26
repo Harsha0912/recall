@@ -87,6 +87,18 @@ const orders = {
   leave,
 }
 
+async function stillPlaying() {
+  while (!over) {
+    const now = { time: others.currentTime, paused: others.paused, context: context?.state ?? null }
+    for (const one of (await near.getStats()).values()) {
+      if (one.type === "inbound-rtp" && one.kind === "audio") now.energy = one.totalAudioEnergy ?? null
+      if (one.type === "media-playout") now.played = one.totalSamplesDuration ?? null
+    }
+    if (!over) log("playing", now)
+    await wait(1)
+  }
+}
+
 async function listen() {
   while (!over) {
     const next = await fetch("/made-up/next", { cache: "no-store" }).then(reply => reply.json()).catch(() => [])
@@ -120,6 +132,7 @@ async function start() {
   state.textContent = "In the meeting"
   log("joined")
   const joined = Date.now()
+  stillPlaying().catch(error => log("playing unknown", { error: String(error) }))
   while (!go && !over && Date.now() - joined < setup.openerFor * 1000) {
     await speak({ id: setup.opener ?? "opener", side: "others" }, voice)
     await wait(setup.openerPause ?? 1)

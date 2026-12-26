@@ -419,6 +419,7 @@ class Scene:
         self.pages.order("leave")
         time.sleep(2)
         self.marks["left"] = (self.pages.seen("hung up") or [{"at": time.time()}])[0]["at"]
+        self.playing = self.pages.seen("playing")
         return joined
 
     def app_call(self):
@@ -572,6 +573,32 @@ def plain(text):
     return re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'"))
 
 
+def second_by_second(scene, recall):
+    """Whether the page was still playing in each second in which the whole Mac's recording was silent or got nothing."""
+    name, marks = scene.name, scene.marks
+    heard = {int(at): (int(samples), float(peak)) for at, samples, peak in re.findall(r"SECOND (\d+) samples (\d+) peak ([0-9.]+)", scene.kept[1].read_text())}
+    page = scene.playing
+    if not heard or len(page) < 2 or "left" not in marks:
+        say("SECONDS", LABEL, name, "NOT MEASURED | recorder", len(heard), "| page", len(page))
+        return
+    rows = []
+    for at in range(int(page[0]["at"]) + 1, int(marks["left"])):
+        samples, peak = heard.get(at, (0, 0.0))
+        before, after = [one for one in page if one["at"] <= at][-1:], [one for one in page if one["at"] >= at + 1][:1]
+        moved = {key: round(after[0][key] - before[0][key], 4) for key in ("time", "energy", "played") if before and after and before[0].get(key) is not None and after[0].get(key) is not None}
+        rows.append((at, samples, peak, moved, after[0].get("paused") if after else None))
+    say("SECONDS", LABEL, name, len(rows), "| recorder got under half the sound", sum(row[1] < 8000 for row in rows), "| silent", sum(row[2] < 0.003 for row in rows), "| page's clock stood still", sum(row[3].get("time") == 0 for row in rows), "| page got no voice", sum(row[3].get("energy") == 0 for row in rows), "| page's lines", len(page))
+    found, quiet = [one for one in transcript(recall.data, marks.get("pressed", 0) - 2, marks["left"] + 2) if one[1] == "system"], []
+    for row in rows + [None]:
+        if row and (row[2] < 0.003 or row[1] < 8000):
+            quiet.append(row)
+            continue
+        if len(quiet) >= 2:
+            first, last = quiet[0][0], quiet[-1][0] + 1
+            say("   QUIET", LABEL, name, "for", last - first, "s from", round(first - marks.get("pressed", first), 1), "s after the click | samples", [one[1] for one in quiet][:20], "| the page moved on by", [one[3] for one in quiet][:20], "| paused", sorted({str(one[4]) for one in quiet}), "| Recall's entries that begin then", sum(first <= one[0] < last for one in found))
+        quiet = []
+
+
 def every_word(scene, recall):
     """What Recall wrote beside what the same model writes from the whole Mac's sound of the same time."""
     name, marks = scene.name, scene.marks
@@ -617,6 +644,10 @@ def settle(waiting, recall, age):
         try:
             score(one[0], one[1], recall, logged)
             if getattr(one[0], "kept", None):
+                try:
+                    second_by_second(one[0], recall)
+                except Exception as error:
+                    say("SECONDS", LABEL, one[0].name, "NOT MEASURED", type(error).__name__, str(error)[:200])
                 every_word(one[0], recall)
         except Exception as error:
             say("NOT SCORED", LABEL, one[0].name, type(error).__name__, str(error)[:200])
