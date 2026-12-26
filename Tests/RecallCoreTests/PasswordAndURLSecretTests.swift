@@ -256,3 +256,63 @@ func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
 func masksAPasswordThatStartsInsideAnEarlierPassword(line: String) {
     #expect(!redactor.redact(line).contains("3cretValue"))
 }
+
+@Test(arguments: [63, 64, 65, 257, 4097])
+func masksTheWholeUnquotedPassword(length: Int) {
+    let value = String(repeating: "x", count: length - 1) + "Z"
+    let result = redactor.redactCollectingSecrets("password=\(value), next")
+    #expect(result.text == "password=[REDACTED:password], next")
+    #expect(result.secrets.map(\.text) == [value])
+    #expect(redactor.redact(value, carrying: result.secrets) == "[REDACTED:password]")
+}
+
+@Test(arguments: [", next", "; next", "\r\nnext", "\nnext", ",", ";"])
+func keepsSeparatorsAfterLongPasswords(separator: String) {
+    let value = String(repeating: "東京,α;β ", count: 12) + "end"
+    let input = "DB_PASS：\(value)\(separator)"
+    #expect(redactor.redact(input) == "DB_PASS：[REDACTED:password]\(separator)")
+}
+
+@Test func masksLongPasswordsWithManyInternalSeparators() {
+    let value = String(repeating: "x,", count: 65_536) + "end"
+    let rule = Redactor(rules: [.passwordAssignment])
+    #expect(rule.redact("pwd=\(value); next") == "pwd=[REDACTED:password]; next")
+}
+
+@Test(arguments: ["\"", "'"], [255, 256, 257, 4097])
+func masksTheWholeQuotedAssignment(quote: String, length: Int) {
+    let value = quote + String(repeating: "x", count: length - 1) + "Z" + quote
+    let result = redactor.redactCollectingSecrets("password=\(value), next")
+    #expect(result.text == "password=[REDACTED:password], next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test(arguments: ["\"", "'"], [1, 2, 3, 4])
+func onlyAnEvenNumberOfBackslashesLetsTheQuoteClose(quote: String, count: Int) {
+    let prefix = quote + longPassword + String(repeating: "\\", count: count) + quote
+    let value = count.isMultiple(of: 2) ? prefix : prefix + ", still; secret" + quote
+    let result = redactor.redactCollectingSecrets("pwd=\(value); next")
+    #expect(result.text == "pwd=[REDACTED:password]; next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test(arguments: ["\"", "'"], ["", "\nnext", "\r\nnext"])
+func anUnclosedQuotedAssignmentEndsAtTheLineBoundary(quote: String, boundary: String) {
+    let value = quote + String(repeating: "x, y; \\" + quote, count: 65_536) + "end\\"
+    let rule = Redactor(rules: [.passwordAssignment])
+    #expect(rule.redact("pwd=\(value)\(boundary)") == "pwd=[REDACTED:password]\(boundary)")
+}
+
+@Test(arguments: ["\"", "'"], [64, 1024, 4096])
+func masksANestedQuotedPasswordAcrossAnInternalSeparator(quote: String, length: Int) {
+    let inner = quote + String(repeating: "x", count: length) + "\\" + quote + ", inner" + quote
+    let value = "outer pwd=" + inner
+    let result = redactor.redactCollectingSecrets("password=\(value); next")
+    #expect(result.text == "password=[REDACTED:password]; next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test func aNestedClosingQuoteBeforeTheSeparatorKeepsTheWholeOuterValueMasked() {
+    let value = "outer pwd=\"" + String(repeating: "x", count: 4096) + "\" private tail"
+    #expect(redactor.redact("password=\(value), next") == "password=[REDACTED:password], next")
+}

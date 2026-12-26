@@ -1183,6 +1183,12 @@ enum AskTool {
             break
         }
         start = max(0, min(start, characters.count - excerptLength))
+        if start > 0, start + excerptLength == characters.count,
+            !characters[start - 1].isWhitespace,
+            let space = characters[start...].prefix(20).firstIndex(where: \.isWhitespace)
+        {
+            start = space + 1
+        }
         var back = 0
         while start > 0, back < 20, !characters[start - 1].isWhitespace {
             start -= 1
