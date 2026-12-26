@@ -941,6 +941,68 @@ struct UnclearCallTests {
         #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
     }
 
+    @Test(arguments: [false, true])
+    func aDeleteFromOutsideTakesTheSoundThatWaits(isDeleted: Bool) async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        for second in 1...10 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 1.9), startingAt: call.at(10))
+        #expect(call.isUnclear(at: 11))
+        await call.input.refreshFilter()
+        #expect(call.isUnclear(at: 12))
+        if isDeleted {
+            let request = call.at(12)
+            call.control.withLock { $0.discardBuffersRequestedAt = request }
+        }
+        #expect(call.isUnclear(at: 13))
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds > 1.5)
+        #expect(try call.saved().isEmpty)
+        call.confirm(at: 14)
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds == 0)
+        call.hangUp()
+        #expect(await call.report() == !isDeleted)
+        #expect(try call.saved().count == (isDeleted ? 0 : 1))
+        #expect(try call.files() == (isDeleted ? 0 : 1))
+        await call.close()
+        #expect(call.handler.chunks.isEmpty == isDeleted)
+    }
+
+    @Test func aLockRightAfterTheCallIsConfirmedAgainKeepsWhatWasSaidBefore() async throws {
+        let locked = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+        let call = try EndingCall(
+            refuses: { heard in locked.withLock { $0.map { heard >= $0 } ?? false } }
+        )
+        try await call.begin()
+        for second in 1...10 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 4.5), startingAt: call.at(10))
+        for second in 11...13 {
+            #expect(call.isUnclear(at: second))
+            await call.input.refreshFilter()
+        }
+        #expect(try call.saved().isEmpty)
+        call.confirm(at: 14)
+        let lock = call.clock.heard(at: call.at(14.5))
+        locked.withLock { $0 = lock }
+        call.source.push(Array(repeating: 0.5, count: 16_000), startingAt: call.at(14.5))
+        call.clock.set(call.at(15.9))
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds == 0)
+        #expect(await eventually(within: 60) { (try? call.saved().isEmpty) == false })
+        call.hangUp()
+        #expect(await call.report() == false)
+        let saved = try call.saved()
+        #expect(saved.count == 1)
+        let clip = try #require(saved.first)
+        #expect(clip.startedAt <= call.at(10))
+        #expect(clip.endedAt > call.at(14))
+        #expect(clip.endedAt <= call.at(14.5))
+        await call.close()
+        #expect(!call.handler.chunks.isEmpty)
+        #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
+    }
+
     private func checkThatMeetsTheHangUp(_ call: EndingCall) async -> Bool {
         await call.recorder.apply(RecordingState())
         let ended = OSAllocatedUnfairLock(initialState: false)
