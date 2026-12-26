@@ -1,11 +1,12 @@
 {
-  "label": "Folder flush on a disk image",
-  "commit": "baec52ab5a33b99f9e9fe5bf044d4735ba04bc19",
+  "label": "window read timing",
+  "commit": "d19869ebbdd93c29078eb2ffa9ec815dc749307b",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "folder-flush.py",
+  "script": "window-reads.py",
   "arguments": [
-    "full"
+    "6fb37654531c6da0995c8fc9bf3ff2f7725ae38c",
+    "a94fdd1fbfd242be4c757f9098d16534a6d3850f"
   ]
 }
