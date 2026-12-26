@@ -1,14 +1,14 @@
 {
-  "label": "map tests to code sound",
+  "label": "map tests to code rest 2",
   "commit": "a8b2213091b23ed5282384454d42387433084a89",
   "groups": [],
   "names": [],
   "times": 1,
   "script": "which-tests-run-which-code.py",
   "arguments": [
-    "sound",
-    "1",
-    "1",
+    "rest",
+    "2",
+    "2",
     "2400"
   ]
 }
