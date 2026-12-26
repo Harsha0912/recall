@@ -338,7 +338,11 @@ enum DeleteDialogs {
     static func problemMessage(_ report: DeletionReport) -> String {
         var message = report.plainSummary
         if report.fileErrors.count > (report.driveCopiesMayRemain ? 1 : 0) {
-            message += " Some files could not be removed. Copy Details lists them."
+            message +=
+                " Some files could not be removed. Copy Details lists them. Recall usually tries "
+                + "again by itself. But if this history was restored from a backup, or began after an "
+                + "older one went missing, some recordings can stay, encrypted, for a long time. See "
+                + "“Delete recent history” in Recall’s README for how to remove those."
         }
         if report.driveCopiesMayRemain {
             message += " " + DeletionReport.driveNotAskedNote
