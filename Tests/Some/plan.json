@@ -1,9 +1,9 @@
 {
-  "label": "any call third version app tests",
-  "commit": "5124bb5c27a18677573a084c71cabe1119266b6e",
-  "groups": [
-    "app"
-  ],
+  "label": "a8b221309 ask at two times",
+  "commit": "0f7a0f26ba95b7e95853971fcfa257f39029a6dc",
+  "groups": [],
   "names": [],
-  "times": 1
+  "times": 1,
+  "script": "two-times.py",
+  "arguments": []
 }
