@@ -12,7 +12,9 @@ else {
 
 switch first {
 case "compare":
-    for kind in Compare.kinds { try Compare.run(kind) }
+    let kind = words.count > 1 ? words[1] : ""
+    guard Compare.kinds.contains(kind) else { exit(2) }
+    try Compare.run(kind, extraWork: words.last == "slower" ? 0.1 : 0)
 case "stage":
     Stage.run("document", "typing", log: words[1], turn: -1)
 case "live":

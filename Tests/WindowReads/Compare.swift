@@ -145,7 +145,15 @@ enum Compare {
         }
     }
 
-    static func run(_ kind: String) throws {
+    static func work(until end: Double) {
+        var hash = SHA256()
+        while threadCPU() < end { hash.update(data: filler) }
+        withExtendedLifetime(hash.finalize()) {}
+    }
+
+    static let filler = Data(repeating: 7, count: 256)
+
+    static func run(_ kind: String, extraWork: Double = 0) throws {
         let folder = try scratch("compare")
         defer { try? FileManager.default.removeItem(at: folder) }
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
@@ -173,6 +181,7 @@ enum Compare {
             let begin = threadCPU()
             feed.current = reader.readContent(in: node, snapshot: empty)
             let outcome = try pipeline.captureOnce()
+            work(until: begin + (threadCPU() - begin) * (1 + extraWork))
             if step > 0 {
                 each.append(threadCPU() - begin)
                 whole.append((ContinuousClock.now - started) / .milliseconds(1))

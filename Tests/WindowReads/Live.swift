@@ -3,6 +3,13 @@ import Foundation
 import RecallScreen
 
 enum Live {
+    @MainActor
+    static func stageIsInFront() -> Bool {
+        CFRunLoopRunInMode(.defaultMode, 0.02, false)
+        return NSWorkspace.shared.frontmostApplication?.executableURL?.lastPathComponent
+            == "StageApp"
+    }
+
     static func appSeconds() throws -> Double {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -24,6 +31,10 @@ enum Live {
     static func run(reads: Int) async throws {
         guard AccessibilityReader.isTrusted else { return say("live NOT ALLOWED") }
         let reader = AccessibilityReader()
+        for _ in 0..<40 where await !stageIsInFront() {
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        guard await stageIsInFront() else { return say("live NOT IN FRONT") }
         try await Task.sleep(for: .seconds(3))
         let theirs = try appSeconds()
         let own = Usage.of().cpu
@@ -32,6 +43,7 @@ enum Live {
         var characters = 0
         var apps: Set<String> = []
         for turn in 1...reads {
+            guard await stageIsInFront() else { return say("live NOT IN FRONT") }
             let start = ContinuousClock.now
             let snapshot = try reader.snapshot()
             each.append((ContinuousClock.now - start) / .milliseconds(1))
