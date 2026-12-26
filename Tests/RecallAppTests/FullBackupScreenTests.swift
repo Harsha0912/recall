@@ -339,6 +339,30 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
         #expect(board.string(forType: .string) == nil)
     }
 
+    @Test func theCodePageStopsSayingCopiedOnceTheClipboardIsCleared() {
+        let board = NSPasteboard(name: .init("recall-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let clipboard = SecretClipboard(board: board)
+        let model = FullBackupSetup(
+            signIn: {},
+            turnOn: { _ in },
+            copyCode: { clipboard.copy($0, lifetime: .seconds(600)) }
+        )
+        clipboard.onClear = { [weak model] in model?.clipboardCleared() }
+
+        model.copy()
+        #expect(model.isCopied)
+        clipboard.clear()
+        #expect(!model.isCopied && board.string(forType: .string) == nil)
+
+        model.copy()
+        #expect(model.isCopied)
+        board.clearContents()
+        board.setString("mine", forType: .string)
+        clipboard.clear()
+        #expect(!model.isCopied && board.string(forType: .string) == "mine")
+    }
+
     @Test func theCodeWindowAsksToStayOutOfScreenSharing() {
         let window = FullBackupWindow.makeWindow(
             title: "Back Up Everything",
