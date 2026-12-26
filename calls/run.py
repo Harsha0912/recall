@@ -693,7 +693,7 @@ def stage(name, pages, arguments, voice=None):
                 if voice:
                     tell(child, "mic-on")
                 else:
-                    tell(child, "say", voices / "main-00.wav")
+                    tell(child, "repeat", voices / "main-00.wav")
                 plays = True
             else:
                 profile = work / "profiles" / f"stage-{number}"

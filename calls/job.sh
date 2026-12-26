@@ -25,6 +25,8 @@ mkdir -p w/models w/app
 xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o w/hands > hands.log 2>&1 || { grep error: hands.log | head; echo STOPPED_HANDS_DO_NOT_COMPILE; exit 25; }
 if [ "$group" = probe ]; then
     /usr/bin/python3 -B "$here/run.py" "$p/w" before "$group" "$label" || echo "BEFORE broke off"
+    echo "DONE $label"
+    exit 0
 fi
 driver=BlackHole2ch-0.7.1.pkg sum=57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf
 if curl -fsS -m 120 -o "$driver" "https://existential.audio/downloads/$driver" && echo "$sum  $driver" | shasum -a 256 -c --quiet; then
