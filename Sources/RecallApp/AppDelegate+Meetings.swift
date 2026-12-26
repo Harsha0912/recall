@@ -34,17 +34,45 @@ extension AppDelegate {
         return meetingSessionOpen
     }
 
-    func makeMeetingController() -> MeetingController {
-        let defaults = meetingPreferencesEnabled ? UserDefaults.standard : nil
-        let prefix = "meetingNotesPreference."
+    static let meetingPreferencePrefix = "meetingNotesPreference."
+
+    static func meetingPreferences(in defaults: UserDefaults?) -> [MeetingApp: MeetingPreference] {
+        guard let defaults else { return [:] }
         var preferences: [MeetingApp: MeetingPreference] = [:]
-        if let defaults {
-            for app in MeetingApp.allCases {
-                if let saved = defaults.string(forKey: prefix + app.rawValue) {
-                    preferences[app] = MeetingPreference(rawValue: saved)
-                }
+        for app in MeetingApp.allCases {
+            if let saved = defaults.string(forKey: meetingPreferencePrefix + app.rawValue) {
+                preferences[app] = MeetingPreference(rawValue: saved)
             }
         }
+        if AnyCall.isSwitchedOn(defaults) {
+            let saved = defaults.string(forKey: meetingPreferencePrefix + MeetingApp.other.rawValue)
+            preferences[.other] = saved.flatMap(MeetingPreference.init) ?? .ask
+        }
+        return preferences
+    }
+
+    static func anyCallCheck(in defaults: UserDefaults?) -> MeetingController.AnyCallCheck? {
+        guard AnyCall.isSwitchedOn(defaults) else { return nil }
+        return { ordinary, enabled, check, access in
+            AnyCall.check(
+                ordinary: ordinary,
+                enabled: enabled,
+                never: check.never,
+                accepted: check.accepted,
+                refused: check.refused,
+                interrupted: check.interrupted,
+                access: access
+            )
+        }
+    }
+
+    func makeMeetingController() -> MeetingController {
+        let defaults = meetingPreferencesEnabled ? UserDefaults.standard : nil
+        let preferences = Self.meetingPreferences(in: defaults)
+        let anyCall = Self.anyCallCheck(in: defaults)
+        let neverAsk =
+            anyCall == nil
+            ? nil : defaults?.dictionary(forKey: AnyCall.neverKey) as? [String: String]
         let monitor = MeetingController(
             preferences: preferences,
             eligible: { [weak self] in self?.meetingDetectionAvailable == true },
@@ -60,7 +88,12 @@ extension AppDelegate {
                 guard let context = self?.context else { return { nil } }
                 return { MeetingAccess(context) }
             },
-            save: { app, value in defaults?.set(value.rawValue, forKey: prefix + app.rawValue) },
+            save: { app, value in
+                defaults?.set(value.rawValue, forKey: Self.meetingPreferencePrefix + app.rawValue)
+            },
+            anyCall: anyCall,
+            neverAsk: neverAsk ?? [:],
+            saveNeverAsk: { defaults?.set($0, forKey: AnyCall.neverKey) },
             addsSound: { [weak self] endpoint in
                 guard let context = self?.context, CGPreflightScreenCaptureAccess() else {
                     return false
@@ -70,7 +103,7 @@ extension AppDelegate {
             leavesOutSound: { [weak self] endpoint in
                 guard let context = self?.context else { return false }
                 return MeetingAccess.leavesOutSound(
-                    of: endpoint.app,
+                    of: endpoint,
                     in: context.exclusions.current
                 )
             },
@@ -116,9 +149,11 @@ extension AppDelegate {
         monitor.onStatus = { [weak self, weak monitor] status in
             guard let self else { return }
             statusItem.updateMeeting(status)
-            meetingPrompt.show(status.offer) { [weak monitor] offer, accept in
-                monitor?.respond(to: offer, accept: accept)
-            }
+            meetingPrompt.show(
+                status.offer,
+                never: { [weak monitor] in monitor?.neverAsk(for: $0) },
+                answer: { [weak monitor] in monitor?.respond(to: $0, accept: $1) }
+            )
         }
         return monitor
     }
@@ -168,6 +203,7 @@ extension AppDelegate {
             end: review.end,
             noticed: review.noticed,
             app: review.app,
+            source: review.source,
             microphoneOnly: review.microphoneOnly,
             soundLost: review.soundLost,
             soundCameLate: review.soundCameLate,
