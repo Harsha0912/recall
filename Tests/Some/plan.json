@@ -1,9 +1,10 @@
 {
-  "label": "a8b221309 ask at two times",
-  "commit": "0f7a0f26ba95b7e95853971fcfa257f39029a6dc",
-  "groups": [],
+  "label": "small pieces main and serial",
+  "commit": "da222e653f835a2dbf5b5ada3bef00bfda2f9c2b",
+  "groups": [
+    "main",
+    "serial"
+  ],
   "names": [],
-  "times": 1,
-  "script": "two-times.py",
-  "arguments": []
+  "times": 1
 }
