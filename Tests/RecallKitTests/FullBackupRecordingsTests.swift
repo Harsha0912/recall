@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import Testing
+import os
 
 @testable import RecallDrive
 @testable import RecallKit
@@ -1068,6 +1069,139 @@ private final class Mac: @unchecked Sendable {
         #expect(try await new.play(file) == Data("sound 0".utf8))
     }
 
+    @Test(arguments: [
+        "cut before it is sent", "the other copy is not listed", "already on Drive",
+        "already on Drive, removal at once",
+    ])
+    func aHalfFileNeverCostsTheLastWholeCopy(_ moment: String) async throws {
+        let old = try Mac()
+        let file = try old.addSound(0)
+        try await old.turnOn()
+        try await old.copy()
+        let whole = try #require(old.drive.files().first { $0.name.hasSuffix(file) })
+        let new = try await old.restored()
+        new.drive.onRequest { _, what in what.hasSuffix("/copy") ? .status(403) : nil }
+        try await new.turnOn()
+        new.drive.onRequest { _, _ in nil }
+        #expect(try new.onDrive().isEmpty)
+        _ = try await new.play(file)
+
+        if moment.hasPrefix("already on Drive") {
+            let name = whole.name.replacingOccurrences(of: try old.line(), with: try new.line())
+            new.drive.add(name, whole.data.prefix(10))
+            try new.cutShort(file)
+        } else {
+            if moment == "the other copy is not listed" {
+                new.drive.hide(RecordingName.root, inTheNext: 1)
+            }
+            let steps = OSAllocatedUnfairLock(initialState: (hasListed: false, isCut: false))
+            new.drive.onRequest { _, what in
+                let cutsNow = steps.withLock { steps in
+                    if what.hasSuffix("/drive/v3/files") { steps.hasListed = true }
+                    guard steps.hasListed, !steps.isCut, what.hasSuffix("/about") else {
+                        return false
+                    }
+                    steps.isCut = true
+                    return true
+                }
+                if cutsNow { #expect(throws: Never.self) { try new.cutShort(file) } }
+                return nil
+            }
+            _ = try? await new.copy()
+            #expect(steps.withLock { $0.isCut })
+            new.drive.onRequest { _, _ in nil }
+            let sent = new.drive.files().filter { $0.name.hasSuffix(file) }
+            #expect(sent.allSatisfy { $0.data == whole.data })
+        }
+        if !moment.hasSuffix("at once") {
+            try await new.copy()
+            let line = try new.line()
+            let own = new.drive.files().filter { $0.name.hasSuffix(file) && $0.name.contains(line) }
+            #expect(own.map(\.data) == [whole.data])
+        }
+
+        try await new.backup().removeOldMacsBackup()
+        #expect(new.drive.files().contains { $0.name.hasSuffix(file) && $0.data == whole.data })
+        try? FileManager.default.removeItem(at: new.folder.appendingPathComponent(file))
+        #expect(try await new.play(file) == Data("sound 0".utf8))
+    }
+
+    @Test func aRecordingDeletedWhileItsHalfCopyIsReplacedLeavesThisMacsFolder() async throws {
+        let old = try Mac()
+        let file = try old.addSound(0)
+        try await old.turnOn()
+        try await old.copy()
+        let whole = try #require(old.drive.files().first { $0.name.hasSuffix(file) })
+        let new = try await old.restored()
+        try await new.turnOn()
+        for copy in new.drive.files() where copy.name.hasSuffix(file) && copy.name != whole.name {
+            try await new.drive.client.delete(id: copy.id)
+        }
+        let line = try new.line()
+        new.drive.add(
+            whole.name.replacingOccurrences(of: try old.line(), with: line),
+            whole.data.prefix(10)
+        )
+        let deleter = RecentDeleter(
+            database: new.database,
+            mediaFolder: MediaFolder(dataDirectory: new.folder)
+        )
+        let deleted = OSAllocatedUnfairLock(initialState: 0)
+        new.drive.onRequest { _, what in
+            guard what.hasSuffix("/copy") else { return nil }
+            deleted.withLock { $0 += 1 }
+            #expect(throws: Never.self) { try deleter.delete(from: .distantPast, to: later) }
+            return nil
+        }
+        try await new.copy()
+        #expect(deleted.withLock { $0 } == 1)
+        #expect(!new.drive.names().contains { $0.hasSuffix(file) && $0.contains(line) })
+    }
+
+    @Test func twoHalfCopiesAreLeftAloneAndCountAsMissing() async throws {
+        let old = try Mac()
+        let file = try old.addSound(0)
+        try await old.turnOn()
+        try await old.copy()
+        let whole = try #require(old.drive.files().first { $0.name.hasSuffix(file) })
+        let new = try await old.restored()
+        try await new.turnOn()
+        let own = whole.name.replacingOccurrences(of: try old.line(), with: try new.line())
+        for copy in new.drive.files() where copy.name.hasSuffix(file) {
+            try await new.drive.client.delete(id: copy.id)
+        }
+        new.drive.add(own, whole.data.prefix(20))
+        new.drive.add(whole.name, whole.data.prefix(10))
+        let names = new.drive.names()
+        #expect(names.count { $0.hasSuffix(file) } == 2)
+        for _ in 0..<2 {
+            let report = try await new.copy()
+            #expect(report.uploaded == 0 && report.count.missing == 1)
+            #expect(new.drive.names() == names)
+        }
+        try await new.backup().removeOldMacsBackup()
+        let left = new.drive.files().filter { $0.name.hasSuffix(file) }
+        #expect(left.map(\.name) == [own] && left.first?.data == whole.data.prefix(20))
+    }
+
+    @Test func aNewerHalfCopyDoesNotHideAnotherMacsWholeOne() throws {
+        let recording = SavedRecording(file: "a.enc", bytes: 100, startedAt: day, endedAt: day)
+        let lines = (0..<3).map { _ in UUID() }
+        func copy(_ line: UUID, _ size: Int64, made: String) -> DriveFile {
+            let name = RecordingName(owner: "owner", line: line, file: recording.file).text
+            return DriveFile(id: made, name: name, size: size, createdTime: made)
+        }
+        let whole = copy(lines[0], 100, made: "2026-12-01T00:00:00Z")
+        let half = copy(lines[1], 10, made: "2026-12-02T00:00:00Z")
+        let own = copy(lines[2], 10, made: "2026-12-03T00:00:00Z")
+        let all = StoredRecordings([whole, half, own], owner: "owner")
+        #expect(all.wholeCopy(of: recording, in: lines[2]) == nil)
+        #expect(all.copyToTake(of: recording, for: lines[2]) == whole)
+        #expect(all.copyToTake(of: recording, for: lines[2], from: lines[1]) == nil)
+        let without = StoredRecordings([half], owner: "owner")
+        #expect(without.copyToTake(of: recording, for: lines[2]) == half)
+    }
+
     @Test func theNewestOfTwoCopiesIsPlayedAndTheOtherGoes() async throws {
         let mac = try Mac()
         let file = try mac.addSound(0)
@@ -1096,6 +1230,42 @@ private final class Mac: @unchecked Sendable {
         #expect(try new.onDrive() == Set(files))
         #expect(files.allSatisfy { !new.has($0) })
         #expect(!new.has(BackupSpace.recordingCopies))
+    }
+
+    @Test func aDownloadCutShortBeforeItIsSentAgainStaysHere() async throws {
+        let old = try Mac()
+        let file = try old.addSound(0)
+        try await old.turnOn()
+        try await old.copy()
+        let whole = try #require(old.drive.files().first { $0.name.hasSuffix(file) })
+        let new = try await old.restored()
+        try await new.turnOn()
+        let folder = new.folder.appendingPathComponent(BackupSpace.recordingCopies)
+        let uploads = Counter()
+        new.drive.onRequest { _, what in
+            if what.hasSuffix("/copy") { return .status(403) }
+            guard what.hasPrefix("PUT"), uploads.next() == 1 else { return nil }
+            #expect(throws: Never.self) {
+                let copies = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+                #expect(copies.count == 1)
+                for copy in copies {
+                    let handle = try FileHandle(
+                        forWritingTo: folder.appendingPathComponent(copy)
+                    )
+                    defer { try? handle.close() }
+                    try handle.truncate(atOffset: 10)
+                }
+            }
+            return .status(500)
+        }
+        _ = try? await new.copy()
+        let left = new.drive.files().filter { $0.name.hasSuffix(file) }
+        #expect(left.map(\.name) == [whole.name] && left.first?.data == whole.data)
+        #expect(uploads.next() == 2)
+
+        new.drive.onRequest { _, _ in nil }
+        try await new.copy()
+        #expect(try new.onDrive() == [file])
     }
 
     @Test func oneRefusedRecordingDoesNotHoldUpTheOthers() async throws {

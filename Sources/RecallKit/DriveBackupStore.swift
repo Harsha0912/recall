@@ -53,8 +53,10 @@ actor DriveBackupStore: BackupStore {
 
     func put(_ file: URL, as name: String) async throws { _ = try await save(file, as: name) }
 
-    func save(_ file: URL, as name: String) async throws -> DriveFile {
-        try await save(as: name) { [drive] in try await drive.upload(file, name: name) }
+    func save(_ file: URL, as name: String, holding bytes: Int64 = 0) async throws -> DriveFile {
+        try await save(as: name) { [drive] in
+            try await drive.upload(file, name: name, holding: bytes)
+        }
     }
 
     func save(copyOf file: DriveFile, as name: String) async throws -> DriveFile {

@@ -25,10 +25,15 @@ public struct DriveClient: Sendable {
         self.refused = refused
     }
 
-    public func upload(_ file: URL, name: String) async throws -> DriveFile {
+    public func upload(
+        _ file: URL,
+        name: String,
+        holding bytes: Int64 = 0
+    ) async throws -> DriveFile {
         var file = file
         file.removeAllCachedResourceValues()
         let size = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        guard size >= bytes else { throw CocoaError(.fileReadCorruptFile) }
         let md5 = try Self.md5(of: file)
         var start = try await request(
             "POST",
