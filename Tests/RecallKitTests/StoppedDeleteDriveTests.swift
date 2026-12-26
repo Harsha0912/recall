@@ -214,6 +214,30 @@ private func aDeleteThatStopsBeforeItAsksDriveStillRemovesTheCopy(_ way: Stopped
 }
 
 @Test(arguments: StoppedDelete.allCases)
+private func aDeleteThatFailsAtItsEndTakesBackItsNoteForDrive(_ way: StoppedDelete) throws {
+    let rig = try StoppedDeleteRig()
+    defer { rig.remove() }
+    let (file, run) = try rig.prepare(way)
+    try rig.database.database.execute(
+        """
+        CREATE TABLE missing_in_this_test (id INTEGER PRIMARY KEY);
+        CREATE TABLE only_for_this_test (
+            id INTEGER REFERENCES missing_in_this_test(id) DEFERRABLE INITIALLY DEFERRED
+        );
+        CREATE TRIGGER stop_at_the_end AFTER DELETE ON video_segments
+        BEGIN INSERT INTO only_for_this_test VALUES (1); END;
+        """
+    )
+
+    if way == .storageLimit { try run() } else { #expect(throws: StorageError.self) { try run() } }
+
+    #expect(try rig.database.mediaFilePaths().contains(file))
+    #expect(try FileManager.default.fileExists(atPath: rig.media.url(for: file).path))
+    #expect(try !DriveForgetList.hasUnsureNotes(in: rig.folder))
+    #expect(try DriveForgetList.loadPending(in: rig.folder).isEmpty)
+}
+
+@Test(arguments: StoppedDelete.allCases)
 private func aDeleteFinishesWithDriveOffEvenWhenTheSwitchCannotBeRead(_ way: StoppedDelete) throws {
     let rig = try StoppedDeleteRig()
     defer { try? FileManager.default.removeItem(at: rig.folder) }
