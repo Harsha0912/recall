@@ -7,6 +7,9 @@ nonisolated enum MeetingApp: String, CaseIterable, Sendable, Hashable {
     case zoom
     case webex
     case meet
+    case other
+
+    static let allCases: [MeetingApp] = [.teams, .zoom, .webex, .meet]
 
     var displayName: String {
         switch self {
@@ -14,6 +17,7 @@ nonisolated enum MeetingApp: String, CaseIterable, Sendable, Hashable {
         case .zoom: "Zoom"
         case .webex: "Webex"
         case .meet: "Google Meet"
+        case .other: "Any other call"
         }
     }
 
@@ -22,17 +26,17 @@ nonisolated enum MeetingApp: String, CaseIterable, Sendable, Hashable {
         case .teams: "com.microsoft.teams2"
         case .zoom: "us.zoom.xos"
         case .webex: "Cisco-Systems.Spark"
-        case .meet: nil
+        case .meet, .other: nil
         }
     }
 
-    var asksEveryTime: Bool { self == .zoom || self == .meet }
+    var asksEveryTime: Bool { self == .zoom || self == .meet || self == .other }
 
     var callAssertionName: String? {
         switch self {
         case .teams: "Microsoft Teams Call in progress"
         case .webex: "On a call"
-        case .zoom, .meet: nil
+        case .zoom, .meet, .other: nil
         }
     }
 }
@@ -41,8 +45,12 @@ nonisolated struct MeetingEndpoint: Equatable, Sendable {
     let app: MeetingApp
     let pid: Int32
     var call: Int?
+    var source: CallSource?
+
+    var displayName: String { source?.name ?? app.displayName }
 
     var bundleID: String? {
+        if let source { return source.bundleID }
         if let known = app.bundleID { return known }
         return CallApp.running(pid)?.bundleIdentifier.flatMap {
             MeetBrowser(rawValue: $0)?.rawValue

@@ -7,6 +7,9 @@ struct MeetingSettings: View {
     let caption: String?
     var mark: SettingsMark?
     let review: (MeetingReview) -> Void
+    static let anyCallNote =
+        "When an app or a browser uses your microphone and plays sound for about 5 seconds, Recall asks once if you’re on a call. Nothing changes until you choose Record It. Then Recall records both sides until the call ends. In a browser that is the sound of every tab. If your settings leave out private windows, a browser call uses only your microphone. It also asks about apps below that show Off, unless you turned them off yourself. Google Meet is the exception: Recall doesn’t read which site a browser call is on, so choose Not for that browser instead."
+
     static let soundNote =
         "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time. If your settings leave out private windows, its notes use only your microphone, because Recall can’t always tell if a hidden browser window is private. Then there is no offer while the microphone is off. If your settings include private windows, Recall records sound from every tab in that browser, private windows too, until the call ends. Another call in that browser can keep it going."
 
@@ -18,6 +21,7 @@ struct MeetingSettings: View {
             .foregroundStyle(.secondary)
             .marked(.meetingNotes, mark)
             if #available(macOS 14.2, *) {
+                if controller.offersAnyCall { AnyCallSettings(controller: controller) }
                 ForEach(MeetingApp.allCases, id: \.self) { app in
                     Picker(
                         app.displayName,
@@ -54,7 +58,11 @@ struct MeetingSettings: View {
                     )
                     .foregroundStyle(.secondary)
                 } else if let offer = controller.status.offer {
-                    MeetingOfferActions(offer: offer) { controller.respond(to: offer, accept: $0) }
+                    MeetingOfferActions(
+                        offer: offer,
+                        never: { controller.neverAsk(for: offer) },
+                        answer: { controller.respond(to: offer, accept: $0) }
+                    )
                 } else if let caption {
                     Text(caption)
                 }
@@ -82,18 +90,23 @@ struct MeetingSettings: View {
 
 private struct MeetingOfferActions: View {
     let offer: MeetingOffer
+    let never: () -> Void
     let answer: (Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Take notes for \(offer.endpoint.app.displayName)?", systemImage: "waveform")
+            Label(offer.question, systemImage: "waveform")
                 .font(.headline)
             Text(offer.explanation)
             HStack {
                 Button("Skip") { answer(false) }
                     .help("Dismiss for this meeting. Normal recording continues.")
+                if offer.isAnyCall {
+                    Button("Not for \(offer.endpoint.displayName)") { never() }
+                        .help("Recall no longer asks for this app. Change it in Settings.")
+                }
                 Spacer()
-                Button("Take Notes") { answer(true) }
+                Button(offer.acceptTitle) { answer(true) }
                     .buttonStyle(.borderedProminent)
                     .help("Use this meeting only. Stop anytime in the Recall menu.")
             }
@@ -107,13 +120,21 @@ final class MeetingPrompt {
     private var visible: UUID?
     private var panel: NSPanel?
 
-    func show(_ offer: MeetingOffer?, answer: @escaping (MeetingOffer, Bool) -> Void) {
+    func show(
+        _ offer: MeetingOffer?,
+        never: @escaping (MeetingOffer) -> Void,
+        answer: @escaping (MeetingOffer, Bool) -> Void
+    ) {
         guard visible != offer?.id else { return }
         dismiss()
         guard let offer, let frame = NSScreen.main?.visibleFrame else { return }
         let view = NSHostingView(
             rootView:
-                MeetingOfferActions(offer: offer) { answer(offer, $0) }
+                MeetingOfferActions(
+                    offer: offer,
+                    never: { never(offer) },
+                    answer: { answer(offer, $0) }
+                )
                 .padding(18).frame(width: min(352, frame.width - 24))
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         )
@@ -151,5 +172,30 @@ final class MeetingPrompt {
         panel?.close()
         panel = nil
         visible = nil
+    }
+}
+
+private struct AnyCallSettings: View {
+    let controller: MeetingController
+
+    var body: some View {
+        Picker(
+            "Ask about any other call",
+            selection: Binding(
+                get: { controller.preferences[.other] ?? .off },
+                set: { controller.set($0, for: .other) }
+            )
+        ) {
+            Text("Off").tag(MeetingPreference.off)
+            Text("Ask me").tag(MeetingPreference.ask)
+        }
+        Text(MeetingSettings.anyCallNote).foregroundStyle(.secondary)
+        ForEach(controller.neverAsk.sorted { $0.value < $1.value }, id: \.key) { app in
+            HStack {
+                Text("Never asks for \(app.value)")
+                Spacer()
+                Button("Ask Again") { controller.askAgain(for: app.key) }
+            }
+        }
     }
 }

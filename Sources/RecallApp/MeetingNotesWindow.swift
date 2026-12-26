@@ -17,6 +17,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         let range: MeetingNotesRange
         let noticed: Date?
         let app: MeetingApp
+        let source: CallSource?
         let microphoneOnly: Bool
         let soundLost: Bool
         let soundCameLate: Bool
@@ -166,6 +167,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         end: Date,
         noticed: Date?,
         app: MeetingApp,
+        source: CallSource? = nil,
         microphoneOnly: Bool,
         soundLost: Bool,
         soundCameLate: Bool,
@@ -187,6 +189,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             range: range,
             noticed: noticed,
             app: app,
+            source: source,
             microphoneOnly: microphoneOnly,
             soundLost: soundLost,
             soundCameLate: soundCameLate,
@@ -211,6 +214,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             context: context,
             range: opened.range,
             app: opened.app,
+            source: opened.source,
             board: board,
             noticed: opened.noticed,
             microphoneOnly: opened.microphoneOnly,
@@ -426,6 +430,9 @@ private final class ClosableWindow: NSWindow {
 final class MeetingNotesModel: ObservableObject {
     let range: MeetingNotesRange
     let app: MeetingApp
+    private let callSource: CallSource?
+    var appName: String { callSource?.name ?? app.displayName }
+    private var hearsBrowser: Bool { app == .meet || callSource?.isBrowser == true }
     private let noticed: Date?
     let microphoneOnly: Bool
     let soundLost: Bool
@@ -529,6 +536,7 @@ final class MeetingNotesModel: ObservableObject {
         context: CaptureContext,
         range: MeetingNotesRange,
         app: MeetingApp,
+        source: CallSource? = nil,
         board: NSPasteboard = .general,
         noticed: Date? = nil,
         microphoneOnly: Bool = false,
@@ -545,6 +553,7 @@ final class MeetingNotesModel: ObservableObject {
         self.context = context
         self.range = range
         self.app = app
+        callSource = source
         self.noticed = noticed
         self.microphoneOnly = microphoneOnly
         self.soundLost = soundLost
@@ -622,13 +631,13 @@ final class MeetingNotesModel: ObservableObject {
         concern = nil
         loading = true
         status = "Loading permitted transcript…"
-        task = Task { [weak self, range, app, microphoneOnly, noticed] in
+        task = Task { [weak self, range, hearsBrowser, microphoneOnly, noticed] in
             do {
                 let preview = try await MeetingNotesPreview.load(
                     context: context,
                     range: range,
                     micOnly: microphoneOnly,
-                    expectsSound: app == .meet && !microphoneOnly,
+                    expectsSound: hearsBrowser && !microphoneOnly,
                     noticed: noticed
                 )
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
@@ -738,9 +747,9 @@ final class MeetingNotesModel: ObservableObject {
     var source: String {
         if microphoneOnly {
             return
-                "Microphone only. \(app.displayName)’s sound wasn’t added, so other people may be missing. May include unrelated speech."
+                "Microphone only. \(appName)’s sound wasn’t added, so other people may be missing. May include unrelated speech."
         }
-        return app == .meet
+        return hearsBrowser
             ? "Microphone and sound from every tab in the browser. May include other tabs, another call and unrelated speech."
             : "Microphone and system audio may include unrelated speech."
     }
@@ -748,10 +757,10 @@ final class MeetingNotesModel: ObservableObject {
     var gap: String {
         if soundCameLate {
             return
-                "Coverage is incomplete. \(app.displayName)’s sound was on for only part of this call, so other people may be missing."
+                "Coverage is incomplete. \(appName)’s sound was on for only part of this call, so other people may be missing."
         }
         return soundLost
-            ? "Coverage is incomplete. \(app.displayName)’s sound stopped during this call, so other people may be missing."
+            ? "Coverage is incomplete. \(appName)’s sound stopped during this call, so other people may be missing."
             : Self.incompleteNote
     }
 
@@ -761,7 +770,7 @@ final class MeetingNotesModel: ObservableObject {
 
     var contextText: String {
         var text = draft.context(range: range, micOnly: microphoneOnly)
-        if app == .meet, !microphoneOnly {
+        if hearsBrowser, !microphoneOnly {
             text +=
                 "\nSystem audio covers every tab in the browser. Some of it may be from other tabs or another call."
         }

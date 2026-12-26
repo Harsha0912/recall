@@ -77,7 +77,7 @@ nonisolated enum MeetingSignalHardware {
     }
 
     @available(macOS 14.2, *)
-    private static func soundUsers() -> [SoundUser]? {
+    static func soundUsers() -> [SoundUser]? {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
@@ -191,7 +191,7 @@ nonisolated enum MeetingSignalHardware {
         return value?.takeRetainedValue() as String?
     }
 
-    private static func heldAssertions() -> [NSNumber: [[String: Any]]]? {
+    static func heldAssertions() -> [NSNumber: [[String: Any]]]? {
         var raw: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess, let raw else { return nil }
         return raw.takeRetainedValue() as? [NSNumber: [[String: Any]]]

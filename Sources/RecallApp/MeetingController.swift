@@ -9,13 +9,30 @@ struct MeetingOffer: Equatable {
     let endpoint: MeetingEndpoint
     var addsSound = true
     var privateWindowsLeftOut = false
+    var microphoneIsOff = false
+
+    var isAnyCall: Bool { endpoint.app == .other }
+
+    var question: String {
+        isAnyCall ? "Are you on a call?" : "Take notes for \(endpoint.displayName)?"
+    }
+
+    var acceptTitle: String { isAnyCall ? "Record It" : "Take Notes" }
 
     var menuTitle: String {
         guard addsSound else { return "Use My Microphone Only" }
         return switch endpoint.app {
+        case .other:
+            microphoneIsOff
+                ? "Record the Other Side Until the Call Ends"
+                : "Record Both Sides Until the Call Ends"
         case .meet: "Record All Browser Sound During Call"
         case .teams, .webex, .zoom: "Allow This App’s Audio During Call"
         }
+    }
+
+    private var notice: String {
+        "It looks like a call in \(endpoint.displayName)."
     }
 
     var explanation: String {
@@ -24,10 +41,19 @@ struct MeetingOffer: Equatable {
                 privateWindowsLeftOut
                 ? "Your settings leave out private windows, and Recall can’t always tell if a hidden browser window is private."
                 : "It may be excluded or hidden from AI apps, or Recall may need Screen Recording permission."
-            return
-                "Recall will use the microphone transcript already being recorded. \(endpoint.app.displayName)’s sound stays off. \(why) Other people may be missing, but your microphone can hear them through your speakers. Get everyone’s consent first."
+            return (isAnyCall ? notice + " " : "")
+                + "Recall will use the microphone transcript already being recorded. \(endpoint.displayName)’s sound stays off. \(why) Other people may be missing, but your microphone can hear them through your speakers. Get everyone’s consent first."
         }
         return switch endpoint.app {
+        case .other:
+            notice
+                + (microphoneIsOff
+                    ? " Your microphone is off in Recall, so only the other side is recorded until the call ends: "
+                    : " Recall will record both sides until the call ends: your microphone and ")
+                + (endpoint.source?.isBrowser == true
+                    ? "all sound from \(endpoint.displayName), other tabs and private windows too. "
+                    : "all sound from \(endpoint.displayName). ")
+                + "Get everyone’s consent first."
         case .zoom:
             "Recall will use your microphone notes, unless the microphone is off. If the call is confirmed, it will add Zoom’s sound, including other windows. Get everyone’s consent first."
         case .meet:
@@ -41,6 +67,7 @@ struct MeetingOffer: Equatable {
 struct MeetingReview: Equatable {
     let id: UUID
     let app: MeetingApp
+    var source: CallSource?
     let start: Date
     let end: Date
     var noticed: Date?
@@ -78,12 +105,17 @@ struct MeetingStatus: Equatable {
 
     var caption: String? {
         if let active {
-            if soundStopped { return active.app.displayName + " · Call sound stopped" }
-            if microphoneOnly { return active.app.displayName + " · Microphone notes" }
-            return active.app.displayName
+            if soundStopped { return active.displayName + " · Call sound stopped" }
+            if microphoneOnly { return active.displayName + " · Microphone notes" }
+            if active.app == .other {
+                return active.displayName
+                    + (active.source?.isBrowser == true
+                        ? " · Recording this call and all its sound" : " · Recording this call")
+            }
+            return active.displayName
                 + (active.app == .meet ? " · Recording all browser sound" : " · Meeting notes")
         }
-        if let waiting { return "Waiting for \(waiting.app.displayName)" }
+        if let waiting { return "Waiting for \(waiting.displayName)" }
         return notice?.rawValue
     }
 }
@@ -118,6 +150,10 @@ final class MeetingController {
         let id = UUID()
         let revision: UUID
         let enabled: Set<MeetingApp>
+        var never: Set<String> = []
+        var accepted: MeetingEndpoint?
+        var refused: [MeetingEndpoint] = []
+        var interrupted: MeetingEndpoint?
         let started: ContinuousClock.Instant
     }
 
@@ -125,7 +161,15 @@ final class MeetingController {
     private(set) var status = MeetingStatus()
     private(set) var monitoring = false
     private(set) var incompleteReviews: Set<UUID> = []
-    var configured: Bool { !enabled.isEmpty }
+    var configured: Bool { !enabled.subtracting([.other]).isEmpty }
+    typealias AnyCallCheck =
+        @Sendable (MeetingSignal, Set<MeetingApp>, Check, () -> MeetingAccess?) -> MeetingSignal
+    private let anyCall: AnyCallCheck?
+    var offersAnyCall: Bool { anyCall != nil }
+    private var skippedCalls: [MeetingEndpoint] = []
+    private var interruptedCall: MeetingEndpoint?
+    private(set) var neverAsk: [String: String]
+    private let saveNeverAsk: ([String: String]) -> Void
     static let updateWaitsForSaving: Duration = .seconds(180)
     var savingCallEnd: Bool {
         savingEnd.map { clock() - $0.since < Self.updateWaitsForSaving } ?? false
@@ -187,6 +231,9 @@ final class MeetingController {
         micTurnedOff: @escaping () -> Bool = { false },
         access: @escaping () -> @Sendable () -> MeetingAccess? = { { nil } },
         save: @escaping (MeetingApp, MeetingPreference) -> Void,
+        anyCall: AnyCallCheck? = nil,
+        neverAsk: [String: String] = [:],
+        saveNeverAsk: @escaping ([String: String]) -> Void = { _ in },
         addsSound: @escaping (MeetingEndpoint) -> Bool = { _ in true },
         leavesOutSound: @escaping (MeetingEndpoint) -> Bool = { _ in false },
         renew: @escaping (MeetingEndpoint, Bool) -> Bool,
@@ -199,12 +246,17 @@ final class MeetingController {
         isMessageOpen: @escaping () -> Bool = { NSApp?.modalWindow != nil },
         schedulesChecks: Bool = true
     ) {
-        self.preferences = preferences.filter { !$0.key.asksEveryTime || $0.value == .ask }
+        self.preferences = preferences.filter {
+            (!$0.key.asksEveryTime || $0.value != .always) && ($0.key != .other || anyCall != nil)
+        }
+        self.anyCall = anyCall
         self.eligible = eligible
         self.micAvailable = micAvailable
         self.micTurnedOff = micTurnedOff
         self.access = access
         self.save = save
+        self.neverAsk = neverAsk
+        self.saveNeverAsk = saveNeverAsk
         self.addsSound = addsSound
         self.leavesOutSound = leavesOutSound
         self.renew = renew
@@ -220,6 +272,24 @@ final class MeetingController {
 
     private var enabled: Set<MeetingApp> {
         Set(preferences.compactMap { $0.value == .off ? nil : $0.key })
+    }
+
+    private var skipped: Set<String> {
+        Set(neverAsk.keys).union(
+            preferences.compactMap { $0.value == .off ? $0.key.bundleID : nil }
+        )
+    }
+
+    func neverAsk(for offer: MeetingOffer) {
+        guard !closed, let source = offer.endpoint.source else { return }
+        neverAsk[source.bundleID] = source.name
+        saveNeverAsk(neverAsk)
+        respond(to: offer, accept: false)
+    }
+
+    func askAgain(for bundleID: String) {
+        guard !closed, neverAsk.removeValue(forKey: bundleID) != nil else { return }
+        saveNeverAsk(neverAsk)
     }
 
     func set(_ preference: MeetingPreference, for app: MeetingApp) {
@@ -285,8 +355,13 @@ final class MeetingController {
     private func sample() {
         guard let check = beginCheck() else { return }
         let access = access()
+        let anyCall = check.enabled.contains(.other) ? anyCall : nil
         let read = Task.detached(priority: .utility) {
-            MeetingSignalReader(access: access).read(enabled: check.enabled)
+            let known = anyCall != nil ? check.enabled.subtracting([.other]) : check.enabled
+            let ordinary =
+                known.isEmpty
+                ? MeetingSignal.none : MeetingSignalReader(access: access).read(enabled: known)
+            return anyCall?(ordinary, known, check, access) ?? ordinary
         }
         Task { [weak self] in
             let answer = await read.value
@@ -308,6 +383,7 @@ final class MeetingController {
         if offerSince != nil, isMessageOpen() { offerSince = instant }
         if let offered = status.offer, let offerSince, instant - offerSince >= .seconds(25) {
             if consent.confirmed {
+                skip(offered.endpoint)
                 consent.decline(offered.endpoint)
             } else {
                 consent.lapse()
@@ -319,7 +395,16 @@ final class MeetingController {
             interrupt(notice: .notConfirmed, lapsing: true)
         }
         guard outstanding == nil else { return nil }
-        let check = Check(revision: revision, enabled: apps, started: instant)
+        let check = Check(
+            revision: revision,
+            enabled: apps,
+            never: skipped,
+            accepted: consent.active,
+            refused: skippedCalls,
+            interrupted: interruptedCall,
+            started: instant
+        )
+        interruptedCall = nil
         outstanding = check
         return check
     }
@@ -425,7 +510,7 @@ final class MeetingController {
     }
 
     private func mayKeepEnd(of endpoint: MeetingEndpoint) -> Bool {
-        endpoint.app != .meet || addsSound(endpoint)
+        (endpoint.app != .meet && endpoint.app != .other) || addsSound(endpoint)
     }
 
     private func stopSound(of endpoint: MeetingEndpoint) {
@@ -452,6 +537,10 @@ final class MeetingController {
         offer.addsSound && leavesOutSound(offer.endpoint)
     }
 
+    private func namesOldMicrophone(_ offer: MeetingOffer) -> Bool {
+        offer.isAnyCall && offer.addsSound && offer.microphoneIsOff != micTurnedOff()
+    }
+
     func respond(to offer: MeetingOffer, accept: Bool) {
         guard !closed else { return }
         guard status.offer == offer, consent.prompt == offer.endpoint else {
@@ -465,6 +554,7 @@ final class MeetingController {
             if available, accept {
                 consent.lapse()
             } else {
+                skip(offer.endpoint)
                 consent.decline(offer.endpoint)
             }
             revision = UUID()
@@ -484,19 +574,27 @@ final class MeetingController {
             refuse(closedCard: episode)
             return
         }
+        notes.map(skip)
         soundEnd = .stopped
         interrupt()
+    }
+
+    private func skip(_ endpoint: MeetingEndpoint) {
+        guard endpoint.app == .other else { return }
+        skippedCalls = skippedCalls.suffix(15) + [endpoint]
     }
 
     private func refuse(closedCard: UUID) {
         guard !closed, let endpoint = closedCards[closedCard] else { return }
         revision = UUID()
+        skip(endpoint)
         consent.refuseOffers(for: endpoint)
         reconcile(fresh: false)
     }
 
     func suspend(forget: Bool = false) {
         monitoring = false
+        if let current = consent.current, current.app == .other { interruptedCall = current }
         loop?.cancel()
         loop = nil
         soundEnd = .paused
@@ -605,6 +703,7 @@ final class MeetingController {
                 let ended = MeetingReview(
                     id: (soundCameLate ? nil : ending?.id) ?? UUID(),
                     app: active.app,
+                    source: active.source,
                     start: start,
                     end: end,
                     noticed: sound == .off || sound == .refused ? date : nil,
@@ -647,7 +746,7 @@ final class MeetingController {
             next.notice = nil
         }
         if next.offer?.endpoint != consent.prompt || next.offer.map(lacksMicrophone) == true
-            || next.offer.map(promisesTooMuch) == true
+            || next.offer.map(promisesTooMuch) == true || next.offer.map(namesOldMicrophone) == true
         {
             next.offer = consent.prompt.flatMap {
                 if needsMicrophone($0), !addsSound($0) { return nil }
@@ -655,7 +754,8 @@ final class MeetingController {
                     id: UUID(),
                     endpoint: $0,
                     addsSound: !$0.app.asksEveryTime || addsSound($0),
-                    privateWindowsLeftOut: leavesOutSound($0)
+                    privateWindowsLeftOut: leavesOutSound($0),
+                    microphoneIsOff: $0.app == .other && micTurnedOff()
                 )
             }
             offerSince = next.offer == nil ? nil : instant

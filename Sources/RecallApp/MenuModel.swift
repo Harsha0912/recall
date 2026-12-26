@@ -96,7 +96,9 @@ enum MenuModel {
                 if let offer = state.meeting.offer {
                     entries.append(
                         .submenu(
-                            "Notes for \(offer.endpoint.app.displayName)?",
+                            offer.isAnyCall
+                                ? "Record \(offer.endpoint.displayName) Call?"
+                                : "Notes for \(offer.endpoint.displayName)?",
                             [
                                 .button(
                                     MenuButton(

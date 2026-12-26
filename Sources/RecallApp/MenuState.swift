@@ -99,19 +99,19 @@ struct MenuState: Equatable {
     }
 
     var meetingCaption: String? {
-        if let app = meeting.active?.app, !meeting.microphoneOnly,
+        if let call = meeting.active, !meeting.microphoneOnly,
             wholeRecorderIsDown
                 || ["waiting to retry", "off", "stopping", "still closing", "not answering"]
                     .contains(where: systemStatus.hasPrefix)
         {
-            return app.displayName + " · Waiting to record its sound"
+            return call.displayName + " · Waiting to record its sound"
         }
-        if let app = meeting.active?.app, !meeting.microphoneOnly,
+        if let call = meeting.active, !meeting.microphoneOnly,
             ["saving nothing", "recording (silenced:", "needs "].contains(
                 where: systemStatus.hasPrefix
             )
         {
-            return app.displayName + " · Its sound isn’t being saved"
+            return call.displayName + " · Its sound isn’t being saved"
         }
         return meeting.caption
     }
