@@ -1,0 +1,28 @@
+name: Lost words
+
+on:
+  push:
+    branches: [test/lost-words-9]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lost-words-9
+  cancel-in-progress: false
+
+jobs:
+  words:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26]
+        model: [english]
+        part: [compare, lost, endings]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash lost/job.sh ${{ matrix.model }} ${{ matrix.part }}
