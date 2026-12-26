@@ -1,9 +1,9 @@
 {
-  "label": "browser cost",
-  "commit": "e18717b6fb7a5b047391150359bd934f99b54631",
+  "label": "Folder flush on a disk image",
+  "commit": "baec52ab5a33b99f9e9fe5bf044d4735ba04bc19",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "browser-cost.sh",
+  "script": "folder-flush.py",
   "arguments": []
 }
