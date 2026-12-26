@@ -1,14 +1,9 @@
 {
-  "label": "map tests to code app",
-  "commit": "a8b2213091b23ed5282384454d42387433084a89",
-  "groups": [],
+  "label": "any call switched off app tests",
+  "commit": "0dbeffc90065f936e247f15f0632a274ee29eb6f",
+  "groups": [
+    "app"
+  ],
   "names": [],
-  "times": 1,
-  "script": "which-tests-run-which-code.py",
-  "arguments": [
-    "app",
-    "1",
-    "1",
-    "2400"
-  ]
+  "times": 1
 }
