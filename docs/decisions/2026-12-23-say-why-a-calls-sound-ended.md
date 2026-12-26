@@ -2,7 +2,7 @@
 
 December 23, 2026
 
-Meeting notes could lose the others in a call without a trace, so nobody could tell why. Now Recall writes one line to macOS's log when a call's sound ends: `call sound ended:` and one word.
+Meeting notes could lose the others in a call without a trace, so nobody could tell why. Now Recall writes one line to macOS's log when a call's sound ends: `call sound ended:` and one word. After `unclear`, it now also [names the reading](2026-12-23-say-which-reading-was-unclear.md).
 
 | Word | What happened |
 |---|---|
