@@ -1,10 +1,11 @@
 {
-  "label": "small pieces main and serial",
-  "commit": "da222e653f835a2dbf5b5ada3bef00bfda2f9c2b",
-  "groups": [
-    "main",
-    "serial"
-  ],
+  "label": "Recording commands again",
+  "commit": "baec52ab5a33b99f9e9fe5bf044d4735ba04bc19",
+  "groups": [],
   "names": [],
-  "times": 1
+  "times": 1,
+  "script": "recording_commands_stop.py",
+  "arguments": [
+    "without"
+  ]
 }
