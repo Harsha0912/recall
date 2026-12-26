@@ -1,0 +1,42 @@
+name: Tab key in the themes
+
+on:
+  push:
+    branches: [test/theme-keys]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: theme-keys-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  pictures:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Draw the pictures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash calls/theme-keys.sh
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: theme-keys-${{ matrix.mac }}
+          path: ${{ runner.temp }}/theme-pictures
+          if-no-files-found: warn
+          retention-days: 7
