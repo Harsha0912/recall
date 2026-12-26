@@ -1,0 +1,30 @@
+name: Words at the end
+
+on:
+  push:
+    branches: [test/end-words-1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: end-words-1
+  cancel-in-progress: false
+
+jobs:
+  words:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+        model: [english, multilingual]
+        exclude:
+          - mac: xcode-27
+            model: multilingual
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash words/job.sh ${{ matrix.model }}
