@@ -1,9 +1,26 @@
 {
-  "label": "window pictures",
-  "commit": "fb2b14278cfaf0d802e87278abe2bea374f23366",
+  "label": "picture beside a page before",
+  "commit": "fea47025056349bd1d9fc566fb37b6917771fd61",
   "groups": [],
-  "names": [],
-  "times": 1,
-  "script": "restore-pages-4.sh",
-  "arguments": []
+  "names": [
+    "detailPreviewDoesNotCrossRecordingGaps",
+    "detailPreviewRejectsStaleFrames",
+    "detailPreviewKeepsOneDisplayAndChronologicalFrames",
+    "aMomentOpensWithItsOwnPictureAfterAQuickPageChange",
+    "aMomentOpensOnTheNearestPicturesDisplayWhenAnotherIsFirstAfterIt",
+    "aMomentOpensWithTheNearestPictureWhenNoneComesSoonAfterIt",
+    "matchingAudioIsLimitedToItsTranscriptAndAvailableDuration",
+    "matchingAudioRejectsAnUnrelatedSegmentOrMissingRange",
+    "detailAudioSeekingClampsAndDismissalClearsMedia",
+    "detailNeighborsOmitTheSelectedTranscriptAfterSpeakerCorrection",
+    "detailNeighborsKeepNewSpeechWhenAStoredIDIsReused",
+    "detailNeighborsWithoutIDsUseRecordEquality",
+    "detailRejectsDeletedSpeechAndAReusedTranscriptID",
+    "detailRejectsADeletedScreen",
+    "anOpenDetailClearsWhenItsMomentGoes",
+    "anOpenDetailDropsNeighborsThatGo",
+    "SearchPicturesTests",
+    "demoSync"
+  ],
+  "times": 1
 }
