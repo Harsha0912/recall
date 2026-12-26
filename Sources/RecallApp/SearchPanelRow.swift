@@ -11,6 +11,7 @@ struct SearchPanelRow: View {
     var phrase = false
     var picture: NSImage?
     var tidied: String?
+    var glass: GlassLook?
     @State private var hovered = false
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
@@ -131,6 +132,7 @@ struct SearchPanelRow: View {
     }
 
     private var fill: Color {
+        if let glass, selected || marked { return glass.selection(marked: marked) }
         if marked { return RecallPalette.selection.opacity(selected ? 0.36 : 0.27) }
         return selected
             ? RecallPalette.selection.opacity(0.16) : Color.primary.opacity(hovered ? 0.06 : 0)
@@ -146,26 +148,26 @@ struct SearchPanelRow: View {
                         .font(.system(size: 13, weight: .semibold))
                     if !heading.context.isEmpty {
                         Text(heading.context).lineLimit(1).truncationMode(.tail)
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .font(.system(size: 12)).foregroundStyle(.quiet)
                             .layoutPriority(-1)
                     }
                     if item.similar > 0 {
                         Text("+\(item.similar)").font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.quiet)
                             .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(.primary.opacity(0.08), in: Capsule())
+                            .background(.primary.opacity(glass == nil ? 0.08 : 0), in: Capsule())
                             .accessibilityLabel("\(item.similar) similar moments")
                     }
                     Spacer(minLength: 6)
                     if !hint.isEmpty {
-                        Text(hint).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(hint).font(.system(size: 12)).foregroundStyle(.quiet)
                             .fixedSize()
-                        Text("·").foregroundStyle(.secondary)
+                        Text("·").foregroundStyle(.quiet)
                     }
-                    Text(time).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                    Text(time).font(.system(size: 12).monospacedDigit()).foregroundStyle(.quiet)
                         .fixedSize().help(item.time.formatted(date: .complete, time: .standard))
                 }
-                Text(highlighted).font(.system(size: 13)).lineLimit(1)
+                Text(glass.marking(highlighted)).font(.system(size: 13)).lineLimit(1)
                     .foregroundStyle(.primary.opacity(0.86))
             }
             if differentiate && marked { Image(systemName: "checkmark.circle.fill") }
@@ -173,8 +175,18 @@ struct SearchPanelRow: View {
         }
         .padding(.horizontal, 10).frame(height: 66)
         .background(fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay {
+            if glass != nil, selected || marked {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        glass.accent.opacity(marked ? 1 : 0.75),
+                        lineWidth: marked && selected ? 4 : marked ? 1.5 : 1
+                    )
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
+        .modifier(ThemeText(look: glass))
     }
 
     private var spoken: Bool {
@@ -184,7 +196,9 @@ struct SearchPanelRow: View {
     private var preview: some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return ZStack {
-            shape.fill(spoken ? Color.indigo.opacity(0.13) : Color.primary.opacity(0.07))
+            shape.fill(
+                spoken && glass == nil ? Color.indigo.opacity(0.13) : Color.primary.opacity(0.07)
+            )
             if let picture {
                 Image(nsImage: picture).resizable().scaledToFill()
             } else {
@@ -219,7 +233,10 @@ struct SearchPanelRow: View {
         } else {
             Image(systemName: spoken ? "waveform" : "macwindow")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(spoken ? Color.indigo : Color.secondary)
+                .foregroundStyle(
+                    glass.map { GlassLook.color($0.smallText) }
+                        ?? (spoken ? Color.indigo : Color.secondary)
+                )
         }
     }
 

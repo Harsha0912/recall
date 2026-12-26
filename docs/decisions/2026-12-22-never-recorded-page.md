@@ -8,7 +8,7 @@
 - A change made while Recall is still opening its history counts too: the list is read again right before recording starts.
 - The Timeline has no separate reason for this short gap. It can say the Mac was locked or asleep.
 - An entry added to `config.json` by hand while Recall runs is shown as not in use yet. The next change on the page puts it to use too.
-- The Settings sidebar uses the small row size with the same text size, so all twelve pages fit without scrolling at the usual window size. It no longer follows the sidebar icon size chosen in System Settings.
+- The Settings sidebar uses the small row size with the same text size, so all pages fit without scrolling at the usual window size. It no longer follows the sidebar icon size chosen in System Settings.
 - If the file can't be saved, the list stays as it was and Recall says so. If the file is gone while Recall still uses apps or websites from it, the page says so and can't change anything. It can't tell when another part of Recall has written a new file without the list in the meantime.
 - What's already saved stays. The page says so, and that the microphone can hear these apps through the speakers.
 - Recall's own list of password apps, banks and similar websites is shown and can't be removed.
