@@ -177,6 +177,16 @@ public actor AudioRecorder: CaptureSource {
         return true
     }
 
+    package static let longestUnclearCall: Duration = .seconds(5)
+
+    package nonisolated func waitUnclearMeeting(bundleID: String, pid: Int32) -> Bool {
+        guard let input = systemInput,
+            input.meeting.waitUnclear(ListedApp(processID: pid, bundleID: bundleID))
+        else { return false }
+        Task { await self.reconcileMeetingAudio() }
+        return true
+    }
+
     package nonisolated func endMeetingAudio() {
         systemInput?.meeting.end()
         if systemInput?.meeting.isManual == false { systemInput?.discardHeld() }
