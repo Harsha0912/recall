@@ -1,0 +1,33 @@
+name: Any call, whose sound
+
+on:
+  push:
+    branches: [test/any-call-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: any-call-probe
+  cancel-in-progress: false
+
+jobs:
+  scenes:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - group: probe
+            mac: macos-26
+          - group: probe
+            mac: xcode-27
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh ${{ matrix.group }} baec52ab5a33b99f9e9fe5bf044d4735ba04bc19

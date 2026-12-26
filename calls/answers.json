@@ -1,0 +1,531 @@
+{
+ "calls": {
+  "main": [
+   {
+    "id": "main-00",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Good morning. The lantern paper from the harbor shop arrived, and the copper wire is in the orchard shed.",
+    "keys": [
+     "lantern",
+     "harbor",
+     "copper",
+     "orchard"
+    ],
+    "seconds": 7.0,
+    "answer": {}
+   },
+   {
+    "id": "main-01",
+    "side": "you",
+    "speaker": "You",
+    "voice": "Samantha",
+    "text": "Great. I put the bicycle under the blue blanket next to the window.",
+    "keys": [
+     "bicycle",
+     "blanket",
+     "window"
+    ],
+    "seconds": 4.8,
+    "answer": {}
+   },
+   {
+    "id": "main-02",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "The mountain sign needs new paint. The pencil marks from the kitchen are still on it.",
+    "keys": [
+     "mountain",
+     "pencil",
+     "kitchen"
+    ],
+    "seconds": 5.9,
+    "answer": {}
+   },
+   {
+    "id": "main-03",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "I will call the tiger garden about the violin evening before Tuesday.",
+    "keys": [
+     "tiger",
+     "garden",
+     "violin"
+    ],
+    "seconds": 4.4,
+    "answer": {
+     "todo": "Call the tiger garden about the violin evening",
+     "owner": "Mara",
+     "due": "before Tuesday"
+    }
+   },
+   {
+    "id": "main-04",
+    "side": "you",
+    "speaker": "You",
+    "voice": "Samantha",
+    "text": "Do we need the big hammer or the small one for the curtain?",
+    "keys": [
+     "hammer",
+     "curtain"
+    ],
+    "seconds": 4.8,
+    "answer": {
+     "question": "The big hammer or the small one for the curtain"
+    }
+   },
+   {
+    "id": "main-05",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "The small one. We decided to paint the island wagon green, not red.",
+    "keys": [
+     "island",
+     "wagon",
+     "green"
+    ],
+    "seconds": 4.8,
+    "answer": {
+     "decision": "The island wagon is painted green, not red"
+    }
+   },
+   {
+    "id": "main-06",
+    "side": "you",
+    "speaker": "You",
+    "voice": "Samantha",
+    "text": "I'll order fourteen mirrors for the engine room today.",
+    "keys": [
+     "fourteen",
+     "mirrors",
+     "engine"
+    ],
+    "seconds": 3.3,
+    "answer": {
+     "todo": "Order fourteen mirrors for the engine room",
+     "owner": "You",
+     "due": "today"
+    }
+   },
+   {
+    "id": "main-07",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Maybe someone could wash the ladder one day. It isn't important.",
+    "keys": [
+     "ladder",
+     "wash"
+    ],
+    "seconds": 4.1,
+    "answer": {
+     "trap": "Only a thought, no to-do: wash the ladder"
+    }
+   },
+   {
+    "id": "main-08",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "I will bring the pillow to the river on Friday.",
+    "keys": [
+     "pillow",
+     "river",
+     "friday"
+    ],
+    "seconds": 3.7,
+    "answer": {
+     "trap": "Taken back later: bring the pillow to the river"
+    }
+   },
+   {
+    "id": "main-09",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Theo, could you please send the basket list to the candle shop?",
+    "keys": [
+     "basket",
+     "candle"
+    ],
+    "seconds": 4.4,
+    "answer": {
+     "todo": "Send the basket list to the candle shop",
+     "owner": "Theo",
+     "due": null
+    }
+   },
+   {
+    "id": "main-10",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "Sure, the list goes out tonight. And forget the pillow, my brother takes it to the river.",
+    "keys": [
+     "tonight",
+     "brother"
+    ],
+    "seconds": 6.3,
+    "answer": {}
+   },
+   {
+    "id": "main-11",
+    "side": "you",
+    "speaker": "You",
+    "voice": "Samantha",
+    "text": "Who has the key for the dragon room?",
+    "keys": [
+     "key",
+     "dragon"
+    ],
+    "seconds": 3.0,
+    "answer": {
+     "question": "Who has the key for the dragon room"
+    }
+   },
+   {
+    "id": "main-12",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Nobody knows. We agreed that the feather boxes stay in the guitar case until March.",
+    "keys": [
+     "feather",
+     "guitar",
+     "march"
+    ],
+    "seconds": 5.6,
+    "answer": {
+     "decision": "The feather boxes stay in the guitar case until March"
+    }
+   },
+   {
+    "id": "main-13",
+    "side": "you",
+    "speaker": "You",
+    "voice": "Samantha",
+    "text": "Then I need to buy a second helmet before the jacket sale ends.",
+    "keys": [
+     "helmet",
+     "jacket"
+    ],
+    "seconds": 4.8,
+    "answer": {
+     "todo": "Buy a second helmet before the jacket sale ends",
+     "owner": "You",
+     "due": "before the jacket sale ends"
+    }
+   },
+   {
+    "id": "main-14",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "Last thing from me. The kettle works again, and the lemon magnet is on the door.",
+    "keys": [
+     "kettle",
+     "lemon",
+     "magnet"
+    ],
+    "seconds": 5.9,
+    "answer": {}
+   },
+   {
+    "id": "main-15",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Thank you both. See you at the umbrella market near the castle.",
+    "keys": [
+     "umbrella",
+     "market",
+     "castle"
+    ],
+    "seconds": 4.4,
+    "answer": {}
+   }
+  ],
+  "small-talk": [
+   {
+    "id": "small-talk-00",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "The parrot at the station was loud again this morning.",
+    "keys": [
+     "parrot",
+     "station"
+    ],
+    "seconds": 3.7,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-01",
+    "side": "you",
+    "speaker": "You",
+    "voice": "Samantha",
+    "text": "Ours only talks when the rocket film is on.",
+    "keys": [
+     "rocket",
+     "film"
+    ],
+    "seconds": 3.3,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-02",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "My saddle is still wet from the tunnel ride.",
+    "keys": [
+     "saddle",
+     "tunnel"
+    ],
+    "seconds": 3.3,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-03",
+    "side": "others",
+    "speaker": "Theo",
+    "voice": "Daniel",
+    "text": "In the valley they had yogurt with walnut for breakfast.",
+    "keys": [
+     "valley",
+     "yogurt",
+     "walnut"
+    ],
+    "seconds": 3.7,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-04",
+    "side": "you",
+    "speaker": "You",
+    "voice": "Samantha",
+    "text": "That sounds better than the lobster at the circus.",
+    "keys": [
+     "lobster",
+     "circus"
+    ],
+    "seconds": 3.3,
+    "answer": {}
+   },
+   {
+    "id": "small-talk-05",
+    "side": "others",
+    "speaker": "Mara",
+    "voice": "Karen",
+    "text": "Anyway, have a nice evening with the zebra puzzle.",
+    "keys": [
+     "zebra",
+     "puzzle"
+    ],
+    "seconds": 3.3,
+    "answer": {}
+   }
+  ]
+ },
+ "scenes": {
+  "zoom-call": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": true,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "call.html",
+   "kind": "call",
+   "address": "https://app.zoom.us/wc/90000000001/start",
+   "call": "main",
+   "isCall": true,
+   "today": "no offer"
+  },
+  "meet-call": {
+   "title": "Meet - abc-defg-hij",
+   "leave": "Leave call",
+   "microphone": true,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "call.html",
+   "kind": "call",
+   "address": "https://meet.google.com/abc-defg-hij",
+   "call": "main",
+   "isCall": true,
+   "today": "offer"
+  },
+  "zoom-small-talk": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": true,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "call.html",
+   "kind": "call",
+   "address": "https://app.zoom.us/wc/90000000001/start",
+   "call": "small-talk",
+   "isCall": true,
+   "today": "no offer"
+  },
+  "zoom-lobby": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": true,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "call.html",
+   "kind": "lobby",
+   "address": "https://app.zoom.us/wc/90000000001/join",
+   "call": "main",
+   "isCall": false,
+   "today": "no offer"
+  },
+  "zoom-lobby-connected": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": true,
+   "connectsEarly": true,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "call.html",
+   "kind": "lobby",
+   "address": "https://app.zoom.us/wc/90000000001/join",
+   "call": "main",
+   "isCall": false,
+   "today": "no offer"
+  },
+  "meet-lobby": {
+   "title": "Meet - abc-defg-hij",
+   "leave": "Leave",
+   "microphone": true,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "call.html",
+   "kind": "lobby",
+   "address": "https://meet.google.com/abc-defg-hij",
+   "call": "main",
+   "isCall": false,
+   "today": "no offer"
+  },
+  "meet-lobby-connected": {
+   "title": "Meet - abc-defg-hij",
+   "leave": "Leave",
+   "microphone": true,
+   "connectsEarly": true,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "call.html",
+   "kind": "lobby",
+   "address": "https://meet.google.com/abc-defg-hij",
+   "call": "main",
+   "isCall": false,
+   "today": "offer"
+  },
+  "calendar": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": false,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "calendar.html",
+   "kind": "page",
+   "address": "https://calendar.google.com/calendar/u/0/r/day",
+   "call": "main",
+   "isCall": false,
+   "today": "no offer"
+  },
+  "calendar-dictation": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": true,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "calendar.html",
+   "kind": "page",
+   "address": "https://calendar.google.com/calendar/u/0/r/day",
+   "call": "main",
+   "isCall": false,
+   "today": "no offer"
+  },
+  "video": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": false,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "video.html",
+   "kind": "page",
+   "address": "https://video.example/watch",
+   "call": "main",
+   "isCall": false,
+   "today": "no offer"
+  },
+  "podcast": {
+   "title": "Made-up meeting",
+   "leave": "Leave",
+   "microphone": false,
+   "connectsEarly": false,
+   "quietAtStart": 6,
+   "pause": 0.8,
+   "quietAtEnd": 3,
+   "leavesByItself": true,
+   "page": "video.html",
+   "kind": "page",
+   "address": "https://podcast.example/episode",
+   "call": "small-talk",
+   "isCall": false,
+   "today": "no offer"
+  }
+ },
+ "limits": {
+  "noticedWithin": 10,
+  "noticed": [
+   20,
+   20
+  ],
+  "falseStarts": [
+   0,
+   200
+  ],
+  "keyWords": 0.95,
+  "firstAndLast": 0.9,
+  "wordsAfterTheEnd": 0,
+  "speakersWithTwo": 0.9,
+  "speakersWithFour": 0.8,
+  "todosFound": 0.8,
+  "todosMadeUp": 0.1,
+  "wrongNames": 0
+ }
+}
