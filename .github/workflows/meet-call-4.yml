@@ -1,0 +1,47 @@
+name: Meet call, ordinary settings
+
+on:
+  push:
+    branches: [test/meet-call-4]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meet-call-4
+  cancel-in-progress: false
+
+jobs:
+  call:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: first
+            mac: xcode-27
+          - group: first
+            mac: macos-26
+          - group: words
+            mac: xcode-27
+          - group: words
+            mac: macos-26
+          - group: rest
+            mac: xcode-27
+    env:
+      RECALL_CLOUD_JOB: "1"
+      ANY_CALL_PRIVATE: "0"
+      ANY_CALL_EVIDENCE: ${{ github.workspace }}/evidence
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh ${{ matrix.group }} d80b1db92287d4bdd2b6336e86d3eccf6f82f786
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.group }}-${{ matrix.mac }}
+          path: evidence
+          if-no-files-found: warn
+          retention-days: 7
