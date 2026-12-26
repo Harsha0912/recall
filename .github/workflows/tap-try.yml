@@ -1,0 +1,29 @@
+name: Made-up tone in a browser
+
+on:
+  push:
+    branches: [test/tap-try]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tap-try
+  cancel-in-progress: false
+
+jobs:
+  tone:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mac: [macos-26, xcode-27]
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash tap/job.sh
