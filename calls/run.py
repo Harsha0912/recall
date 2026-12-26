@@ -8,6 +8,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 work, STEP, GROUP, LABEL = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 ID, PORT, DRIVER = "test.example.recall-any-call", 48773, "BlackHole2ch_UID"
 BUTTONS = ["Record It", "Take Notes"]
+MADE_UP = "--use-fake-device-for-media-stream"
 HANDS, voices, logs = work / "hands", work / "voices", work / "logs"
 ROOM = "https://app.zoom.us/wc/90000000001/start"
 MEET = "https://meet.google.com/abc-defg-hij"
@@ -37,7 +38,7 @@ SCENES = {
     "meet-video-goes-on": dict(kind="page", browser=CHROME, address=MEET, setup=MEETING, words="small-talk", ask=True, during={3: ["video"]}),
     "not-clicked": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, clicks=False),
     "every-word": dict(kind="page", browser=CHROME, address=MEET, setup={**MEETING, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True),
-    "every-word-again": dict(kind="page", browser=CHROME, address=ROOM, setup={**CALL, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True),
+    "every-word-again": dict(kind="page", browser=CHROME, address=ROOM, setup={**CALL, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True, more=[MADE_UP]),
     "two-in-a-row": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, again=SECOND),
     "app-call": dict(kind="app", words="main", ask=True),
     "app-joined-muted": dict(kind="app", words="main", ask=True, startsMuted=True, during={3: ["mic-on"]}, late=True),
@@ -316,13 +317,14 @@ class Scene:
 
     def browser(self, address, first=False):
         profile = work / "profiles" / self.profile
+        options = [*self.arguments(profile), *({*self.plan.get("more", []), *(work / "microphone").read_text().split()})]
         if not first:
-            return start(self.plan["browser"], *self.arguments(profile), address, log=logs / f"{self.name}-more.txt")
+            return start(self.plan["browser"], *options, address, log=logs / f"{self.name}-more.txt")
         log = logs / f"{self.name}-browser.txt"
         if (work / "way").read_text() == "macos":
-            child = open_browser(self.plan["browser"], profile, self.arguments(profile), address, log)
+            child = open_browser(self.plan["browser"], profile, options, address, log)
         else:
-            child = start(self.plan["browser"], *self.arguments(profile), "--new-window", address, log=log)
+            child = start(self.plan["browser"], *options, "--new-window", address, log=log)
         self.mine.append(child)
         return child
 
@@ -687,19 +689,20 @@ def check():
 def sound():
     hosts = sorted({urllib.parse.urlsplit(address).hostname for address in (MEET, VIDEO)})
     key, certificate, pin = serve.make_certificate(hosts, work)
-    (work / "way").write_text("script")
     pages = serve.Pages(work, key, certificate)
     quiet = {**MEETING, "openerFor": 25, "pieces": []}
-    ways = [("a call, opened by macOS", True, MEET, quiet), ("the same once more", True, MEET, quiet)]
+    ways = [("a call with the Mac's microphone", [], MEET, quiet), ("a call with Chrome's made-up microphone", [MADE_UP], MEET, quiet)]
+    (work / "microphone").write_text(MADE_UP)
     works = {}
-    for turn, (name, by_macos, address, setup) in enumerate(ways):
+    for turn, (name, more, address, setup) in enumerate(ways):
         if works:
             break
         profile, log, child = work / "profiles" / f"sound-{turn}", logs / f"sound-{turn}.txt", None
-        arguments = serve.browser_arguments(hosts, pin, profile)
+        arguments = serve.browser_arguments(hosts, pin, profile) + more
+        pages.fetched.clear()
         pages.show(address, setup)
         try:
-            child = open_browser(CHROME, profile, arguments, address, log) if by_macos else start(CHROME, *arguments, "--new-window", address, log=log)
+            child = open_browser(CHROME, profile, arguments, address, log)
             until = time.time() + 40
             while time.time() < until and not pages.seen("say"):
                 time.sleep(0.2)
@@ -707,7 +710,9 @@ def sound():
             heard = out(HANDS, "capture", child.pid, 8)
             alone = re.search(r"only the app: peak ([0-9.]+)", heard)
             if alone and float(alone[1]) > 0.01 and address == MEET and pages.seen("microphone"):
-                works[by_macos] = True
+                works[name] = True
+                (work / "microphone").write_text(" ".join(more))
+            say("   PAGE FETCHED", pages.fetched[:12], "| happened", [one["event"] for one in pages.events][:12], "| questions on the screen", out(HANDS, "questions").replace("\n", " | ")[:500])
             say("SOUND CHECK", LABEL, name, "| the page speaks", bool(pages.seen("say")), "| microphone", [one.get("label") or one.get("error") for one in pages.seen("microphone") + pages.seen("microphone failed")] or "not opened", "|", heard.replace("\n", " | "), "| energy arrived in the page", [round(one.get("energy") or 0, 3) for one in pages.seen("arrived")][:3])
         except Exception as error:
             say("SOUND CHECK", LABEL, name, "broke:", type(error).__name__, str(error)[:200])
@@ -715,7 +720,7 @@ def sound():
             end(child)
         time.sleep(3)
     (work / "way").write_text("macos")
-    say("WAY", LABEL, "the browser is", "opened by macOS" if (work / "way").read_text() == "macos" else "started by the script", "| its sound alone can be heard", bool(works), "" if works else "| NOTHING ABOUT THE OTHERS IS PROVEN")
+    say("WAY", LABEL, "the browser is", "opened by macOS" if (work / "way").read_text() == "macos" else "started by the script", "| its sound alone can be heard", list(works) or False, "" if works else "| NOTHING ABOUT THE OTHERS IS PROVEN")
     if not works:
         raise SystemExit("STOPPED_CHROME_ALONE_IS_SILENT")
 

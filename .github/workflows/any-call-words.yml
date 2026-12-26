@@ -24,6 +24,10 @@ jobs:
             mac: macos-26
           - group: words
             mac: xcode-27
+          - group: both
+            mac: macos-26
+          - group: both
+            mac: xcode-27
     env:
       RECALL_CLOUD_JOB: "1"
     steps:

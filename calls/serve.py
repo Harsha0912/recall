@@ -25,7 +25,7 @@ class Pages:
     """Answers for whichever page the current scene opened. One server for all scenes."""
 
     def __init__(self, work, key, certificate):
-        self.work, self.pages, self.orders, self.events = work, {}, [], []
+        self.work, self.pages, self.orders, self.events, self.fetched = work, {}, [], [], []
         self.lock = threading.Lock()
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), self.handler())
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -59,6 +59,8 @@ class Pages:
 
             def do_GET(self):
                 wanted = urllib.parse.urlsplit(self.path).path
+                if wanted != "/made-up/next":
+                    pages.fetched.append(wanted)
                 if wanted == "/made-up/setup.json":
                     return self.reply(json.dumps(pages.setup_for(self.headers)).encode(), "application/json")
                 if wanted == "/made-up/next":

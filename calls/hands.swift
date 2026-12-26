@@ -307,6 +307,15 @@ case "capture":
         exit(0)
     }
     RunLoop.main.run()
+case "questions":
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let owners = Set(all.compactMap { $0[kCGWindowOwnerName as String] as? String })
+    print("windows of \(owners.sorted().joined(separator: ", "))")
+    for name in ["UserNotificationCenter", "CoreServicesUIAgent", "universalAccessAuthWarn"] {
+        for one in NSWorkspace.shared.runningApplications where one.executableURL?.lastPathComponent == name {
+            for window in windows(of: one.processIdentifier) { print("\(name): \(look(window).texts.joined(separator: " / "))") }
+        }
+    }
 case "access":
     print("ACCESS accessibility \(AXIsProcessTrusted()) screen \(CGPreflightScreenCaptureAccess()) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
 case "devices":
