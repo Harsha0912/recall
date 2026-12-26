@@ -1,0 +1,36 @@
+name: Published version on macOS 26
+
+on:
+  push:
+    branches: [test/published-26b]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-26b
+  cancel-in-progress: false
+
+jobs:
+  call:
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        turn: [1, 2]
+    env:
+      RECALL_CLOUD_JOB: "1"
+      ANY_CALL_EVIDENCE: ${{ github.workspace }}/evidence
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh published 09447c9c8685ba0d576bf3321640c9eff5494366
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-published-macos-26-${{ matrix.turn }}
+          path: evidence
+          if-no-files-found: warn
+          retention-days: 7
