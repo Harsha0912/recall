@@ -1,0 +1,29 @@
+name: Read a saved clip in a version built here
+
+on:
+  push:
+    branches: [test/clip-key]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clip-key
+  cancel-in-progress: false
+
+jobs:
+  key:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [published, built]
+        mac: [xcode-27, macos-26]
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh ${{ matrix.version }} d80b1db92287d4bdd2b6336e86d3eccf6f82f786
