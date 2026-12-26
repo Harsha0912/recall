@@ -1,12 +1,11 @@
 {
-  "label": "window read timing",
-  "commit": "d19869ebbdd93c29078eb2ffa9ec815dc749307b",
+  "label": "window read scale",
+  "commit": "8ec2239de99c95285aff54c19aafe355dd3bf24d",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "window-reads.py",
+  "script": "window-scale.py",
   "arguments": [
-    "6fb37654531c6da0995c8fc9bf3ff2f7725ae38c",
-    "a94fdd1fbfd242be4c757f9098d16534a6d3850f"
+    "4b5bbfc620b4d5e43431d4ffc162dd927582aa40"
   ]
 }
