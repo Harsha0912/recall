@@ -1,9 +1,9 @@
 {
-  "label": "window parts",
-  "commit": "e18717b6fb7a5b047391150359bd934f99b54631",
+  "label": "Command line answers without sign-in",
+  "commit": "baec52ab5a33b99f9e9fe5bf044d4735ba04bc19",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "window-parts.sh",
+  "script": "command-line-answers.sh",
   "arguments": []
 }
