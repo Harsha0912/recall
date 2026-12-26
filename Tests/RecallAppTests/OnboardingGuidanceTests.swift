@@ -245,6 +245,103 @@ struct OnboardingGuidanceTests {
         #expect(!text(in: window).contains("my-recall"))
     }
 
+    private func draw(_ window: NSWindow, as name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["RECALL_SETUP_PICTURES"],
+            let view = window.contentView,
+            let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let data = try #require(bitmap.representation(using: .png, properties: [:]))
+        try data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+    }
+
+    private func below(_ parent: AnyObject, inOrder: Bool, depth: Int) -> [AnyObject] {
+        guard depth < 12 else { return [] }
+        let ordered: (() -> [any NSAccessibilityElementProtocol]?)? =
+            parent.accessibilityChildrenInNavigationOrder
+        let direct: (() -> [Any]?)? = parent.accessibilityChildren
+        let children =
+            inOrder
+            ? (ordered?() ?? []).map { $0 as AnyObject }
+            : (direct?() ?? []).map { $0 as AnyObject }
+        return children.flatMap { [$0] + below($0, inOrder: inOrder, depth: depth + 1) }
+    }
+
+    private func note(_ moment: String, in window: NSWindow) {
+        guard let view = window.contentView else { return }
+        for (list, inOrder) in [("in order", true), ("direct", false)] {
+            let all = below(view, inOrder: inOrder, depth: 0)
+            print("PAGE \(moment) \(list): \(all.count) parts")
+            for element in all {
+                let value: (() -> Any?)? = element.accessibilityValue
+                let label: (() -> String?)? = element.accessibilityLabel
+                let frame: (() -> NSRect)? = element.accessibilityFrame
+                let words = [value?() as? String, label?()].compactMap { $0 }
+                guard
+                    words.contains(where: { word in
+                        ["my-recall", "Added", "Replace Entry", "After setup"]
+                            .contains { word.contains($0) }
+                    })
+                else { continue }
+                let place = frame?() ?? .zero
+                let kind = String(describing: type(of: element))
+                let mark = ObjectIdentifier(element).hashValue % 100_000
+                print(
+                    "PAGE \(moment) \(list): \(kind) \(mark) at \(Int(place.minX)),\(Int(place.minY)) "
+                        + "\(Int(place.width))x\(Int(place.height)): "
+                        + words.joined(separator: " / ").prefix(150)
+                )
+            }
+        }
+    }
+
+    @Test func theSetupPageAfterReplacingAnEntry() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-welcome-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data(#"{"mcpServers":{"recall":{"command":"/Tools/my-recall","args":["mcp"]}}}"#.utf8)
+            .write(to: home.appendingPathComponent(".claude.json"))
+        let entry = try #require(
+            try ClaudeEntry.saved("recall", environment: ["HOME": home.path])
+        )
+        let model = OnboardingModel(
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: {
+                PermissionReport(
+                    accessibility: .denied,
+                    screenRecording: .denied,
+                    microphone: .notAsked
+                )
+            },
+            ask: { _ in Issue.record("Unexpected permission request") },
+            openSettings: { _ in Issue.record("Unexpected settings change") }
+        )
+        let window = host(
+            OnboardingView(
+                model: model,
+                claudeCommand: "sample command",
+                runConnect: { $0 == entry ? .added : .different(entry) },
+                onSkip: {},
+                onFinish: {}
+            )
+        )
+        try press("Connect", in: window)
+        try await wait(for: "It runs /Tools/my-recall mcp.", in: window)
+        note("before", in: window)
+        try draw(window, as: "before")
+        try press("Replace Entry", in: window)
+        try await wait(for: "Added to Claude Code", in: window)
+        let start = ContinuousClock.now
+        for moment in [0, 100, 300, 1_000, 2_000, 5_000] {
+            try await Task.sleep(until: start + .milliseconds(moment), clock: .continuous)
+            window.contentView?.layoutSubtreeIfNeeded()
+            note("\(moment) ms", in: window)
+            try draw(window, as: "after-\(moment)")
+        }
+        #expect(text(in: window).contains("Added to Claude Code"))
+    }
+
     @Test func theAppReplacesOnlyTheEntryItShowed() throws {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-app-connect-\(UUID().uuidString)")
