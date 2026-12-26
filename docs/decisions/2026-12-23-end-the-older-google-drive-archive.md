@@ -5,7 +5,7 @@
 Recall doesn't ignore that file and doesn't remove it by itself. Both would let the next cleanup delete old recordings that never reached Drive, because the person was told that they stay until a copy is safe. So while the file is there:
 
 - No recordings and no text are deleted by age or space (`RetentionJob.runUnlessHeld`). Text is held too, so that everything waits for one choice.
-- Database copies from before an upgrade stay too, because one can hold the only text of an earlier history. Files that no recording points at are still cleaned up.
+- Database copies from before an upgrade stay too, because one can hold the only text of an earlier history. Files that no recording points at are still cleaned up, except those of an earlier history.
 - Nothing is uploaded. Copies of recordings the person deletes are still removed from Drive.
 - In a build that can sign in, recordings that are only on Drive still play.
 - Settings says that the archive has ended and that the limits don't apply until it is turned off. The menu says **Storage Limits Are Off…** when nothing else needs attention. `recall status` says that nothing is deleted, and why.
