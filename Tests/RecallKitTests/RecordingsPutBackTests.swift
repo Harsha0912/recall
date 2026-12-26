@@ -252,6 +252,32 @@ private struct RestoredMac {
         for file in mac.after { #expect(mac.isThere(file), "\(file)") }
     }
 
+    @Test(arguments: [14, 4])
+    func aCleanupOnAFullDiskGoesByTheirAgeToo(videoDays: Int) async throws {
+        let mac = try await RestoredMac()
+        defer { mac.remove() }
+        let full = StorageError.sqlite(code: 13, message: "database or disk is full")
+        var job = RetentionJob(
+            database: mac.database,
+            mediaFolder: mac.media,
+            policy: RetentionPolicy(videoDays: videoDays, audioDays: 2)
+        )
+        job.beforeDeleting = { step in
+            if mac.isThere(mac.listed) { throw full }
+            guard case .recordings = step else { return }
+            for file in mac.after { #expect(mac.isThere(file), "\(file)") }
+        }
+
+        let report = try job.run(now: mac.now + hour)
+
+        #expect(report.madeRoom && report.fileErrors.isEmpty)
+        #expect(!mac.isThere(mac.listed))
+        #expect(try mac.database.mediaFilePaths().isEmpty)
+        #expect(mac.isThere(mac.after[0]) == (videoDays == 14))
+        for file in mac.after.dropFirst() { #expect(mac.isThere(file), "\(file)") }
+        #expect(report.earlierExpired == (videoDays == 14 ? 0 : 1))
+    }
+
     @Test func theNoteNeverSuggestsLowerLimitsAfterARestore() async throws {
         let mac = try await RestoredMac()
         defer { mac.remove() }
