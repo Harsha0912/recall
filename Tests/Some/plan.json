@@ -1,9 +1,9 @@
 {
-  "label": "Folder flush on a disk image",
+  "label": "Audio command sound",
   "commit": "baec52ab5a33b99f9e9fe5bf044d4735ba04bc19",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "folder-flush.py",
+  "script": "audio_command_sound.py",
   "arguments": []
 }
