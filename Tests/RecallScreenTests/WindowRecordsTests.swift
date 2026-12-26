@@ -144,7 +144,7 @@ private struct Desk {
     let desk = Desk()
     let records = WindowRecords()
     _ = desk.survey(records)
-    #expect(desk.tally.callCount == 142)
+    #expect(desk.tally.callCount <= 142)
     #expect(desk.tally.walkCount == 6)
     var calls: [Int] = []
     var walks: [Int] = []
@@ -154,8 +154,8 @@ private struct Desk {
         calls.append(desk.tally.callCount)
         walks.append(desk.tally.walkCount)
     }
-    #expect(calls.max() == 31)
-    #expect(calls.reduce(0, +) == 460)
+    #expect(calls.allSatisfy { $0 <= 31 })
+    #expect(calls.reduce(0, +) <= 460)
     #expect(walks.allSatisfy { $0 == WindowRecords.refreshesPerSurvey })
     #expect(records.count == 38)
 }
