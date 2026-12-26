@@ -19,7 +19,7 @@ There are no new files, fields or settings.
 
 ## Limits
 
-- A lock counts from the first question that macOS answers with "locked". Sound from between the real lock and that question can still be kept, usually about 0.1 to 0.3 seconds. While an answer is late, no new question is asked, and sound that is already in the open clip by then is kept. So it can be longer. If it never answers, sound goes on until the main thread handles the lock, as before. Pictures and window text then wait for the answer, without a time limit.
+- A lock counts from the first question that macOS answers with "locked". Sound from between the real lock and that question can still be kept, usually about 0.1 to 0.3 seconds. While an answer is late, no new question is asked, and sound that is already in the open clip by then is kept. So it can be longer. If it never answers, sound goes on until the main thread handles the lock, as before. Pictures and window text then wait for the answer, without a time limit. The video recorder waits with them. If Recall quits during that wait, the open video can be lost.
 - This needs a macOS that says whether the screen is locked. If macOS never says so, only the notice counts, as before. If macOS gives no session information at all, nothing changes: a lock that was noted stays noted. Information without the lock key counts as unlocked.
 - If a slow answer is "locked", sound from between the question and the real lock that is still waiting is missing too.
 - A piece of sound that reaches Recall late counts as later than it was. For the microphone that is usually about one buffer, 0.1 to 0.2 seconds. For the Mac's sound it wasn't measured.
