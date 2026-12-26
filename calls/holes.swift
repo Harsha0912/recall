@@ -115,16 +115,18 @@ func listen(_ filter: SCContentFilter, _ heard: Heard) async throws -> SCStream 
     return stream
 }
 
-func measure(_ pid: Int32, _ seconds: Double, beside: Bool) async throws {
+func measure(_ pid: Int32, _ seconds: Double, beside: Bool, silent: Int32) async throws {
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
     guard let display = content.displays.first, let app = content.applications.first(where: { $0.processID == pid }) else {
         print("HOLES the app isn't in macOS's list")
         return
     }
-    var ways: [(String, SCContentFilter)] = [("only the app", SCContentFilter(display: display, including: [app], exceptingWindows: []))]
-    if let window = content.windows.first(where: { $0.owningApplication?.processID == pid && $0.isOnScreen && $0.frame.width > 200 && $0.frame.height > 100 }) {
-        ways.append(("only its window", SCContentFilter(desktopIndependentWindow: window)))
+    guard let other = content.applications.first(where: { $0.processID == silent }) else {
+        print("HOLES the silent test app isn't in macOS's list")
+        return
     }
+    print("LISTED \(app.bundleIdentifier) and \(other.bundleIdentifier)")
+    let ways = [("all apps but the silent test app", SCContentFilter(display: display, excludingApplications: [other], exceptingWindows: []))]
     for (name, filter) in ways {
         let alone = Heard(), whole = Heard()
         var streams = [try await listen(filter, alone)]
@@ -164,15 +166,25 @@ case "tone":
     file.append(contentsOf: Array("data".utf8)); add(size)
     for value in sound { add(Int16(value * 32_767)) }
     try file.write(to: URL(fileURLWithPath: args[2]))
+case "sit":
+    DispatchQueue.main.asyncAfter(deadline: .now() + 600) { exit(0) }
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 320, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Silent test app"
+        window.orderFront(nil)
+        withExtendedLifetime(window) { app.run() }
+    }
 case "measure":
     let environment = ProcessInfo.processInfo.environment
-    guard environment["RECALL_CLOUD_JOB"] == "1", environment["GITHUB_ACTIONS"] == "true", environment["RUNNER_ENVIRONMENT"] == "github-hosted", args.count == 5, let pid = Int32(args[2]), let seconds = Double(args[3]) else {
+    guard environment["RECALL_CLOUD_JOB"] == "1", environment["GITHUB_ACTIONS"] == "true", environment["RUNNER_ENVIRONMENT"] == "github-hosted", args.count == 6, let silent = Int32(args[5]), let pid = Int32(args[2]), let seconds = Double(args[3]) else {
         print("Only for GitHub's Macs.")
         exit(3)
     }
     _ = CGMainDisplayID()
     Task.detached {
-        do { try await measure(pid, seconds, beside: args[4] == "beside") } catch { print("HOLES failed \(error.localizedDescription)") }
+        do { try await measure(pid, seconds, beside: args[4] == "beside", silent: silent) } catch { print("HOLES failed \(error.localizedDescription)") }
         exit(0)
     }
     RunLoop.main.run()

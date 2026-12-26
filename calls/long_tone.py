@@ -1,4 +1,4 @@
-import base64, os, pathlib, signal, subprocess, sys, time
+import base64, os, pathlib, plistlib, shutil, signal, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 OPENING = 40
@@ -38,6 +38,24 @@ def close(program, profile):
             time.sleep(0.3)
 
 
+def silent_app(work):
+    inside = work / "Silent.app/Contents"
+    (inside / "MacOS").mkdir(parents=True)
+    shutil.copy(work / "holes", inside / "MacOS/Silent")
+    (inside / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "test.example.silent", "CFBundleName": "Silent", "CFBundleExecutable": "Silent", "CFBundlePackageType": "APPL"}))
+    out("/usr/bin/codesign", "-f", "-s", "-", inside.parent)
+    out("/usr/bin/open", "-n", "-g", "-a", inside.parent, "--args", "sit")
+    until = time.time() + 15
+    while time.time() < until:
+        for line in out("/bin/ps", "-axo", "pid=,command=").splitlines():
+            number, _, command = line.strip().partition(" ")
+            if command.strip() == f"{inside}/MacOS/Silent sit":
+                return int(number)
+        time.sleep(0.3)
+    say("NOT MEASURED, the silent test app did not open")
+    raise SystemExit(5)
+
+
 def main():
     if not all((os.environ.get("RECALL_CLOUD_JOB") == "1", os.environ.get("GITHUB_ACTIONS") == "true", os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")):
         raise SystemExit("ONLY_FOR_GITHUBS_OWN_MACS")
@@ -71,10 +89,11 @@ addEventListener("load", make)
     if len(found) != 1 or found[0][1].startswith("T"):
         say("NOT MEASURED, Chrome did not open | open said:", said[:200] or "nothing", "| programs", found)
         raise SystemExit(4)
+    silent = silent_app(work)
     time.sleep(6)
     for way in ("beside", "alone"):
         say("TURN", "the whole Mac is recorded beside it" if way == "beside" else "nothing else is recorded")
-        say(out(work / "holes", "measure", found[0][0], SECONDS, way, limit=2 * SECONDS + 40))
+        say(out(work / "holes", "measure", found[0][0], SECONDS, way, silent, limit=2 * SECONDS + 40))
     close(program, profile)
 
 

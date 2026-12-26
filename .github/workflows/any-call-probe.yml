@@ -1,4 +1,4 @@
-name: Any call, one app for a minute
+name: Any call, sound beside a silent app
 
 on:
   push:
