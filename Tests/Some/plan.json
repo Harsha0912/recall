@@ -1,14 +1,11 @@
 {
-  "label": "map tests to code rest 1",
-  "commit": "a8b2213091b23ed5282384454d42387433084a89",
+  "label": "Recording commands",
+  "commit": "baec52ab5a33b99f9e9fe5bf044d4735ba04bc19",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "which-tests-run-which-code.py",
+  "script": "recording_commands_stop.py",
   "arguments": [
-    "rest",
-    "1",
-    "2",
-    "2400"
+    "without"
   ]
 }
