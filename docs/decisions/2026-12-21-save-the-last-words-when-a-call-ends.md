@@ -1,6 +1,6 @@
 # Save the last words when a detected call ends
 
-This replaces one rule in [App-scoped meeting system audio](app-scoped-meeting-system-audio.md): revoking automatic capture no longer always discards the open chunk. The end of a call saves it. Every other stop still discards it.
+This replaces one rule in [App-scoped meeting system audio](2026-12-19-app-scoped-meeting-system-audio.md): revoking automatic capture no longer always discards the open chunk. The end of a call saves it. Every other stop still discards it.
 
 ## Why
 

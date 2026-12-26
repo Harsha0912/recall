@@ -1,6 +1,6 @@
 # Ask before closing edited meeting notes
 
-Closing the meeting notes window used to discard typed text without a question. This replaces "Closing the window discards the title, labels and notes" in [`meeting-notes-review.md`](meeting-notes-review.md).
+Closing the meeting notes window used to discard typed text without a question. This replaces "Closing the window discards the title, labels and notes" in [`2026-12-19-meeting-notes-review.md`](2026-12-19-meeting-notes-review.md).
 
 The red button, Command-W and both Quit items in the Recall menu now show a sheet when the draft has edits: Copy Notes, Cancel or Discard Edits. Return copies, Escape cancels and Command-Delete discards. An untouched draft closes at once. So does a draft whose exact text Recall just copied, as long as nothing else has replaced it on the clipboard.
 

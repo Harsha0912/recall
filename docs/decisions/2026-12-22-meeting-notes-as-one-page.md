@@ -10,7 +10,7 @@ Copy Notes now writes Markdown headings and `- [ ]` checkboxes. Untouched quotes
 
 Moving to a line puts the cursor at its end. macOS normally selects the whole line, so the next key would replace a quote after a blank line is deleted. The app has no Edit menu, so the window handles Command-A, C, X, V, Z and Shift-Command-Z itself, as the search window does.
 
-This replaces two details in earlier notes. In [`meeting-notes-review.md`](meeting-notes-review.md), a refresh cleared the old draft at once. Untouched quotes now stay in place until the new transcript is read, so the cursor keeps its line, and an untouched draft cannot be copied until then. In [`2026-12-19-meeting-invite-suggestions.md`](2026-12-19-meeting-invite-suggestions.md), Use Calendar Suggestions is now **Fill From Calendar…** in the **…** menu.
+This replaces two details in earlier notes. In [`2026-12-19-meeting-notes-review.md`](2026-12-19-meeting-notes-review.md), a refresh cleared the old draft at once. Untouched quotes now stay in place until the new transcript is read, so the cursor keeps its line, and an untouched draft cannot be copied until then. In [`2026-12-19-meeting-invite-suggestions.md`](2026-12-19-meeting-invite-suggestions.md), Use Calendar Suggestions is now **Fill From Calendar…** in the **…** menu.
 
 Any edit, including a ticked box or an added line, stops a refresh from replacing the draft and makes closing ask first. Nothing is saved to disk, and no table or stored format changed. Reverting this one commit restores the old window and keeps the question before closing.
 

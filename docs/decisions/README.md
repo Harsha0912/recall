@@ -10,7 +10,6 @@ Create a file in this folder in the same pull request as the change:
 docs/decisions/2026-12-12-short-name-of-the-choice.md
 ```
 
-- Start the name with the date you write it, then a few words in lowercase joined by hyphens.
 - Start the file with a heading that says the decision as a sentence, for example `# Record private windows only when the config says so`.
 - Say what you chose, why, and what it costs. Name the files and tests a reader should open.
 - Use plain words, sentence-case headings, active voice and no em dashes, as in CONTRIBUTING.md.
