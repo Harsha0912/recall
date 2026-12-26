@@ -109,14 +109,15 @@ public struct RecallQueries: Sendable {
         _ parameters: QueryParameters,
         answerLines: Bool = false
     ) async throws -> SearchReply {
-        try await search(parameters, answerLines: answerLines, phrase: false)
+        try await search(parameters, answerLines: answerLines, phrase: false, excerptLength: nil)
     }
 
     func search(
         _ parameters: QueryParameters,
         answerLines: Bool,
         phrase: Bool,
-        groupsRepeatedSpeech: Bool = false
+        groupsRepeatedSpeech: Bool = false,
+        excerptLength: Int?
     ) async throws -> SearchReply {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
@@ -152,6 +153,7 @@ public struct RecallQueries: Sendable {
         request.phrase = phrase
         request.answerLines = answerLines && !phrase
         request.groupsRepeatedSpeech = groupsRepeatedSpeech
+        request.excerptLength = excerptLength
         request.newerFirst = NewerFirst.forApps
         request.askedAt = parameters.now
         guard followsSharing else { return try await searcher.search(request) }
