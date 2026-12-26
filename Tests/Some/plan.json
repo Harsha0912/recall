@@ -1,6 +1,6 @@
 {
-  "label": "picture beside a page before",
-  "commit": "fea47025056349bd1d9fc566fb37b6917771fd61",
+  "label": "picture beside a page with the fix",
+  "commit": "9826a56816052d52220dbbd4954ada5869bbf180",
   "groups": [],
   "names": [
     "detailPreviewDoesNotCrossRecordingGaps",
@@ -9,6 +9,7 @@
     "aMomentOpensWithItsOwnPictureAfterAQuickPageChange",
     "aMomentOpensOnTheNearestPicturesDisplayWhenAnotherIsFirstAfterIt",
     "aMomentOpensWithTheNearestPictureWhenNoneComesSoonAfterIt",
+    "aPictureCloseBeforeTheNextPageCountsOnlyWhileThisPageWasStillRead",
     "matchingAudioIsLimitedToItsTranscriptAndAvailableDuration",
     "matchingAudioRejectsAnUnrelatedSegmentOrMissingRange",
     "detailAudioSeekingClampsAndDismissalClearsMedia",
@@ -20,7 +21,21 @@
     "anOpenDetailClearsWhenItsMomentGoes",
     "anOpenDetailDropsNeighborsThatGo",
     "SearchPicturesTests",
-    "demoSync"
+    "demoSync",
+    "momentMovieShowsTheFrameAtTheRequestedMillisecond",
+    "panelShowsTextThenTheNewlySavedFrameForTheSelectedMoment",
+    "panelSeeksAcrossDisplaysWithMatchingMovieOffsets",
+    "anOpenPageDropsItsPictureWhenOnlyThePictureIsDeleted",
+    "aPictureThatNeedsTheInternetSaysSo",
+    "timelineStillShowsPicturesFromBeforeTheDeletedPeriod",
+    "aTimelineWithAnEmptiedPageStaysAsItIs",
+    "anOpenTimelineKeepsOnlyThePicturesOfAPageThatIsEmptied",
+    "aPageBesideSpeechLosesItsTextWhenItIsEmptied",
+    "anEmptiedPageCountsAsGoneInAnOldList",
+    "anOldRowOfAnEmptiedPageNoLongerOpens",
+    "quickSearchShowsNoPictureOfAnEmptiedPage",
+    "theQuestionSaysWhatGoesAndWhatStays",
+    "OwnWindowPicturesTests"
   ],
   "times": 1
 }
