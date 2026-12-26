@@ -199,3 +199,9 @@ private struct LockedDuringTheRead: ScreenSnapshotProvider {
     _ = await source.tick()
     #expect(try store.count() == 0)
 }
+
+@Test func aSessionWithoutTheLockKeyIsUnlockedAndNoSessionIsUnknown() {
+    #expect(EarlyStop.isLocked(in: ["CGSSessionScreenIsLocked": true]) == .some(true))
+    #expect(EarlyStop.isLocked(in: ["kCGSSessionOnConsoleKey": true]) == .some(false))
+    #expect(EarlyStop.isLocked(in: nil) == .none)
+}

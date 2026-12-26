@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import IOKit.ps
 import IOKit.pwr_mgt
 import RecallKit
@@ -71,8 +72,7 @@ final class SessionWatcher: SystemStateSource {
     func probe() -> SessionProbe { Self.currentProbe() }
 
     nonisolated static func readsLocked() -> Bool? {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return nil }
-        return session["CGSSessionScreenIsLocked"] as? Bool == true
+        EarlyStop.isLocked(in: CGSessionCopyCurrentDictionary() as? [String: Any])
     }
 
     nonisolated static func currentProbe() -> SessionProbe { .current() }

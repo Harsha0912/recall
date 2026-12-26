@@ -182,7 +182,8 @@ public final class CapturePipeline {
             ocr?.leaveWindow()
             provider.forgetLastRead()
             try finishHeld()
-            throw CancellationError()
+            store.savedPages.dropped(at: clock())
+            return .nothingOnScreen
         }
         lastReadAt = next?.capturedAt
         isRecallInFront =

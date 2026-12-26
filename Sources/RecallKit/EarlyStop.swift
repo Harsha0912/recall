@@ -32,6 +32,11 @@ public final class EarlyStop: @unchecked Sendable {
         self.readsLocked = readsLocked
     }
 
+    package static func isLocked(in session: [String: Any]?) -> Bool? {
+        guard let session else { return nil }
+        return session["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
     public func sleepBegan() { lock.withLock { begin(&asleep, at: now()) } }
 
     public func sleepEnded() { lock.withLock { end(&asleep, at: now()) } }

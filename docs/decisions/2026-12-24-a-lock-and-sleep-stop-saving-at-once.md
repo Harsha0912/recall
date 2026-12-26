@@ -13,7 +13,7 @@ Sleep had a second gap. Only the Mac's sound stopped right away. The microphone,
 - **Sound is judged by when it reached Recall, minus its length,** not by when it is sorted. So sound from before the lock is kept, also if a privacy check releases it later. Once the main thread has handled the lock, held sound is dropped, as before.
 - **The open sound clip is saved when the first sound is refused,** without waiting for the main thread. The other side of a detected call can be saved this way too, if the call's permission still holds, but normally not during [an unclear moment of the call](2026-12-23-keep-a-calls-sound-through-an-unclear-moment.md). Handling the lock would have discarded it. If the call ended just before the lock and Recall hadn't noticed, that clip can hold about 2.5 seconds from after the call. A clip under 1 second is dropped, as at every stop.
 - **The end of a call:** its checks don't change. If something audible from the other side was refused before the call ended, the call counts as incomplete.
-- **Window text is checked again after each read.** If the Mac locked or went to sleep during the read, that text isn't saved.
+- **Window text is checked again after each read.** If the Mac locked or went to sleep during the read, that text isn't saved. If the lock comes after this check, while the read is already being saved, that read can still get through, with text from before the lock. If a read is dropped and [nothing can be saved any more](2026-12-24-keep-sound-and-video-when-nothing-can-be-saved.md), the sound and pictures from that time are kept only up to the look before it.
 
 There are no new files, fields or settings.
 

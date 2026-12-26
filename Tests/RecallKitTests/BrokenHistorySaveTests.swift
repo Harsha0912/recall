@@ -682,3 +682,105 @@ private func rigWithAFileThatCannotBeAdded() throws -> Rig {
     #expect(rig.files().isEmpty)
     #expect(rig.waiting == 0)
 }
+
+private final class LockedDuringARead {
+    let rig: Rig
+    let screen = ScriptedScreen()
+    let pipeline: CapturePipeline
+    private var isLocked = false
+
+    init(breaksBefore: Bool) throws {
+        let rig = try Rig()
+        let screen = screen
+        self.rig = rig
+        pipeline = CapturePipeline(
+            provider: screen,
+            store: rig.database.moments,
+            exclusions: ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: []),
+            clock: { screen.time }
+        )
+        pipeline.isAway = { [unowned self] in isLocked }
+        _ = try look("Shown", at: -60)
+        #expect(try look("Shown", at: -52) == .unchanged)
+        if breaksBefore { try rig.breakTheConnection() }
+        screen.whileReading = { [unowned self] in isLocked = true }
+        #expect(try look("Hidden", at: -50) == .nothingOnScreen)
+        screen.whileReading = {}
+        pipeline.stopLooking()
+    }
+
+    func look(_ app: String, at second: Double) throws -> CaptureOutcome {
+        screen.time = rig.now + second
+        screen.current = ScreenSnapshot(
+            appName: app,
+            bundleID: "com.example.\(app)",
+            windowTitle: app,
+            url: nil,
+            text: "a page in \(app)",
+            capturedAt: rig.now + second
+        )
+        return try pipeline.captureOnce()
+    }
+
+    func unlock(at second: Double) {
+        isLocked = false
+        screen.time = rig.now + second
+        pipeline.startLooking()
+    }
+
+    func pictures(in database: RecallDatabase) throws -> [Double] {
+        try database.video.frames(from: .distantPast, to: .distantFuture)
+            .map { $0.capturedAt.timeIntervalSince(rig.now).rounded() }
+    }
+
+    func soundEnds(in database: RecallDatabase) throws -> [Double] {
+        try database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+            .map { $0.endedAt.timeIntervalSince(rig.now).rounded() }
+    }
+}
+
+@Test func aPageDroppedByALockCountsAsLost() throws {
+    let lock = try LockedDuringARead(breaksBefore: true)
+    let rig = lock.rig
+    defer { rig.remove() }
+    #expect(throws: StorageError.self) { try rig.film(at: -58) }
+    #expect(throws: StorageError.self) { try rig.say(at: -56, for: 10) }
+
+    let next = try rig.reopen()
+    #expect(try rig.sweep(next).recovered == 2)
+    #expect(try lock.pictures(in: next) == [-57, -53])
+    #expect(try lock.soundEnds(in: next) == [-52])
+}
+
+@Test func anOrdinaryLockDuringAReadCutsNothing() throws {
+    let lock = try LockedDuringARead(breaksBefore: false)
+    let rig = lock.rig
+    defer { rig.remove() }
+    try rig.film(at: -58)
+    try rig.say(at: -56, for: 10)
+    lock.unlock(at: -30)
+    try rig.film(at: -29)
+    try rig.say(at: -29, for: 5)
+    _ = try lock.look("Shown", at: -28)
+
+    #expect(try lock.pictures(in: rig.database).sorted() == [-57, -53, -40, -28, -24, -11])
+    #expect(try lock.soundEnds(in: rig.database).sorted() == [-46, -24])
+    #expect(rig.waiting == 0 && rig.lost == 0)
+}
+
+@Test func aHistoryThatBreaksAfterAnUnlockKeepsWhatCameAfterIt() throws {
+    let lock = try LockedDuringARead(breaksBefore: false)
+    let rig = lock.rig
+    defer { rig.remove() }
+    lock.unlock(at: -30)
+    _ = try lock.look("Shown", at: -26)
+    _ = try lock.look("Shown", at: -12)
+    try rig.breakTheConnection()
+    #expect(throws: StorageError.self) { try rig.film(at: -28) }
+    #expect(throws: StorageError.self) { try rig.say(at: -28, for: 5) }
+
+    let next = try rig.reopen()
+    #expect(try rig.sweep(next).recovered == 2)
+    #expect(try lock.pictures(in: next) == [-27, -23])
+    #expect(try lock.soundEnds(in: next) == [-23])
+}

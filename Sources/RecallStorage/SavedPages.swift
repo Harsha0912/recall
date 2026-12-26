@@ -85,6 +85,14 @@ package final class SavedPages: Sendable {
         }
     }
 
+    package func dropped(at date: Date) {
+        state.withLock {
+            let start = [$0.heldSince, $0.lookedUntil].compactMap { $0 }.min()
+            $0.heldSince = start ?? $0.stoppedAt ?? .distantPast
+            $0.forgetHeld(at: date)
+        }
+    }
+
     package func end(for start: Date) -> Date? {
         state.withLock {
             let gaps = $0.gaps.filter { $0.end.map { $0 >= start } ?? true }.map(\.start)
