@@ -1,0 +1,59 @@
+name: Theme pictures
+
+on:
+  push:
+    branches: [test/themes]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: themes-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  pictures:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Choose Xcode 26
+        if: matrix.mac == 'macos-15'
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          test -n "$newest"
+          echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Draw the pictures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash calls/theme-pictures.sh
+      - name: Tests of the themes and Settings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          red=0
+          for name in WindowThemeTests SettingsSearchTests everySectionFitsAtTheUsualSize; do
+            swift test --skip-build --no-parallel --filter "[./]$name[(/]" 2>&1 | tee "$RUNNER_TEMP/one.txt"
+            [ "${PIPESTATUS[0]}" = 0 ] || red=1
+            grep -Eq 'Test run with [1-9][0-9]* tests?.* passed after' "$RUNNER_TEMP/one.txt" || { echo "::error::$name ran nothing or failed"; red=1; }
+          done
+          exit "$red"
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: theme-pictures-${{ matrix.mac }}
+          path: ${{ runner.temp }}/theme-pictures
+          if-no-files-found: warn
+          retention-days: 7
