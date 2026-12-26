@@ -156,6 +156,8 @@ public struct RetentionJob: Sendable {
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
         var copyFiles: [String] = []
+        var note: DriveForgetList.Note?
+        defer { note.map { DriveForgetList.discard($0, unlessGoneFrom: database) } }
         let copyTextCutoff = now.addingTimeInterval(
             -OwnWindowReview.copyLife(textDays: policy.textDays)
         )
@@ -213,6 +215,7 @@ public struct RetentionJob: Sendable {
                 copyFiles += expired.videoSegments.map(\.file)
             }
             if report.textRecords > 0 { try database.markPurgePending() }
+            note = try? DriveForgetList.prepare(copyFiles, in: directory)
             return report
         }
         if !dryRun,
@@ -258,11 +261,8 @@ public struct RetentionJob: Sendable {
             report.noteDriveCopies(in: directory)
             return report
         }
-        do {
-            try DriveForgetList.addIfEnabled(copyFiles, in: directory)
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
-        }
+        report.fileErrors += DriveForgetList.queue(copyFiles, noted: note, in: directory).errors
+        note = nil
         deleteFiles(of: &report)
         report.videoSegments += oldText.videoSegments
         report.frames += oldText.frames
@@ -309,18 +309,21 @@ public struct RetentionJob: Sendable {
         copiesBefore copyCutoff: Date,
         into report: inout RetentionReport
     ) throws {
-        let copies = try database.deleteCopiesOfOldText(before: cutoff, copiesBefore: copyCutoff)
+        let directory = mediaFolder.dataDirectory
+        var note: DriveForgetList.Note?
+        defer { note.map { DriveForgetList.discard($0, unlessGoneFrom: database) } }
+        let copies = try database.deleteCopiesOfOldText(
+            before: cutoff,
+            copiesBefore: copyCutoff,
+            beforeCommit: { note = try? DriveForgetList.prepare($0.map(\.file), in: directory) }
+        )
         if copies.records > 0 || !copies.videoSegments.isEmpty { onRemoval() }
         report.videoSegments = copies.videoSegments
         report.frames = copies.frames
-        do {
-            try DriveForgetList.addIfEnabled(
-                copies.videoSegments.map(\.file),
-                in: mediaFolder.dataDirectory
-            )
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
-        }
+        report.fileErrors +=
+            DriveForgetList.queue(copies.videoSegments.map(\.file), noted: note, in: directory)
+            .errors
+        note = nil
         deleteFiles(of: &report)
         report.textRecords =
             try copies.records

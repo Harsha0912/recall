@@ -14,7 +14,7 @@ If a delete fails, a second try should cover the same time as the first, not cou
 
 **After the clock was set back by more than half a second there is no retry.** New recordings could carry times inside the period.
 
-**Nothing is saved.** Closing the alert or quitting forgets the period. The alert names the exact times, so a longer period can be chosen instead.
+**Nothing is saved.** Closing the alert or quitting forgets the period. The alert names the exact times, so a longer period can be chosen instead. If nothing in the menu reaches back that far any more, it gives a command for Terminal, counted from the moment the message opens, and says until when it reaches back far enough. The Mac may have been locked, so someone can read it much later. The command names the app's full path, because a downloaded copy doesn't add `recall` to Terminal, and the history folder, because Terminal may be set to another one. If the clock was set back since the click, there is no command, because it would count back from the wrong time.
 
 Two things follow from having an end:
 

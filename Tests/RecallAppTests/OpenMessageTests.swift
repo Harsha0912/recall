@@ -68,9 +68,8 @@ struct OpenMessageTests {
         let message = OpenMessage()
         await DeleteDialogs.showMissedRetry(period, run: message.answer)
         #expect(message.othersWentOn == 1)
-        await DeleteDialogs.showUnfinishedRetry(
-            period,
-            CocoaError(.fileWriteOutOfSpace),
+        await DeleteDialogs.showUnfinished(
+            UnfinishedDeletion(period, details: "\(CocoaError(.fileWriteOutOfSpace))"),
             run: message.answer
         )
         #expect(message.othersWentOn == 2)

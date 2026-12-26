@@ -12,7 +12,7 @@ The installer asks only the Recall running from `<prefix>/Recall.app`, as the cu
 
 It does not use plain `recall quit`. That command addresses whichever app serves the current data folder, which can be a copy in another folder. When this copy's own command can address only that pid's launch, the installer asks through it first. See `2026-12-18-update-asks-the-running-copy-through-its-own-command.md`. A copy running from another folder, another user's copy and any other program are never asked to quit. If another user runs Recall from the same folder, nothing changes and the message says so. If the bundle check fails, nothing changes.
 
-If Recall is still running 60 seconds after the request, nothing changes and no second copy is opened. The message says Recall may still be saving and may quit by itself once it finishes, in which case the user opens it again.
+If Recall is still running 80 seconds after the request, nothing changes and no second copy is opened. The message says Recall may still be saving and may quit by itself once it finishes, in which case the user opens it again.
 
 ## Assistant connections
 

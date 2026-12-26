@@ -1,21 +1,70 @@
 import AppKit
+import Carbon.HIToolbox
 import RecallKit
 
 @MainActor
+final class OpenProblems {
+    static let inApp = OpenProblems()
+
+    var count = 0
+}
+
+@MainActor
 enum DeleteDialogs {
+    private(set) static weak var question: NSWindow?
+    private(set) static var asksToQuitAnyway = false
+
+    private static func asking<Answer: Sendable>(
+        _ problems: OpenProblems,
+        _ question: @escaping @MainActor () -> Answer
+    ) async -> Answer {
+        problems.count += 1
+        defer { problems.count -= 1 }
+        return await RunLoopCall.answer(question)
+    }
+
+    private static func telling(
+        _ problems: OpenProblems = .inApp,
+        _ message: @escaping @MainActor () -> Void
+    ) async {
+        problems.count += 1
+        await RunLoopCall.answer {
+            problems.count -= 1
+            message()
+        }
+    }
+
+    private static func lettingQuit(
+        _ run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse
+    ) -> @MainActor (NSAlert) -> NSApplication.ModalResponse {
+        { alert in
+            alert.window.preventsApplicationTerminationWhenModal = false
+            return run(alert)
+        }
+    }
+
     static func confirm(
         minutes: Int,
         isCurrent: () -> Bool,
         hasRecallWindows: Bool = false,
-        ask: (@MainActor (Int) -> NSApplication.ModalResponse)? = nil
+        ask: (@MainActor (Int) -> NSApplication.ModalResponse)? = nil,
+        becameUnavailable: () -> Void = {}
     ) -> Bool {
         guard isCurrent() else { return false }
         let answer =
             ask?(minutes)
             ?? AskedWindow.asking {
-                show(confirmationAlert(minutes: minutes, hasRecallWindows: hasRecallWindows))
+                let alert = confirmationAlert(minutes: minutes, hasRecallWindows: hasRecallWindows)
+                question = alert.window
+                defer { question = nil }
+                return show(alert)
             }
-        return answer == .alertSecondButtonReturn && isCurrent()
+        guard answer == .alertSecondButtonReturn else { return false }
+        guard isCurrent() else {
+            becameUnavailable()
+            return false
+        }
+        return true
     }
 
     static func confirmationAlert(minutes: Int, hasRecallWindows: Bool = false) -> NSAlert {
@@ -44,6 +93,7 @@ enum DeleteDialogs {
             + "can still show the page. \(olderPagesAdvice(minutes: minutes))"
             + "\(recallWindows)\n\n\(RecentDeleter.olderCopiesNote) This cannot be undone."
         alert.addButton(withTitle: "Cancel")
+        alert.window.preventsApplicationTerminationWhenModal = false
         let delete = alert.addButton(withTitle: "Delete")
         delete.markDestructive()
         return alert
@@ -61,34 +111,60 @@ enum DeleteDialogs {
     static func showResult(
         _ report: DeletionReport,
         askedFrom place: AskedWindow.Place,
+        didNotQuit: Bool = false,
         answering: @escaping @MainActor (AskedWindow.Place, Bool, () -> Void) -> Void = {
             AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
         }
     ) async {
-        await RunLoopCall.answer { answering(place, report.isClean) { showResult(report) } }
+        let opened: @MainActor @Sendable () -> Void = {
+            answering(place, report.isClean) { showResult(report, didNotQuit: didNotQuit) }
+        }
+        if report.isComplete {
+            await RunLoopCall.answer(opened)
+        } else {
+            await telling(.inApp, opened)
+        }
     }
 
     static func wantsRetry(
         of period: DeletionPeriod,
         after error: any Error,
         askedFrom place: AskedWindow.Place,
+        didNotQuit: Bool = false,
+        problems: OpenProblems = .inApp,
         answering: @escaping @MainActor (AskedWindow.Place, Bool, () -> Bool) -> Bool = {
             AskedWindow.answering(askedFrom: $0, takesKeyboard: $1, $2)
         }
     ) async -> Bool {
-        await RunLoopCall.answer {
-            answering(place, false) { wantsRetry(of: period, after: error) }
+        await asking(problems) {
+            answering(place, false) {
+                wantsRetry(of: period, after: error, didNotQuit: didNotQuit)
+            }
         }
     }
 
-    static func showResult(_ report: DeletionReport) {
-        guard !report.hasFailures else { return showProblem(report) }
+    static func showResult(
+        _ report: DeletionReport,
+        didNotQuit: Bool = false,
+        run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
+    ) {
+        guard !report.hasFailures else {
+            return showProblem(report, didNotQuit: didNotQuit, run: run)
+        }
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "Deletion result"
-        alert.informativeText = report.summary
+        alert.window.preventsApplicationTerminationWhenModal = false
+        alert.informativeText = message(report.summary, didNotQuit: didNotQuit)
         alert.addButton(withTitle: "OK")
-        show(alert)
+        _ = run(alert)
+    }
+
+    private static func message(_ text: String, didNotQuit: Bool) -> String {
+        didNotQuit
+            ? text
+                + "\n\nRecall didn’t quit. Close this first, then quit again if you still want to."
+            : text
     }
 
     static func showControlProblem(_ error: any Error) {
@@ -106,21 +182,27 @@ enum DeleteDialogs {
             + " The Recall menu shows whether Recall is recording."
     }
 
-    static func showProblem(_ report: DeletionReport) {
+    static func showProblem(
+        _ report: DeletionReport,
+        didNotQuit: Bool = false,
+        run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
+    ) {
         ProblemAlert.show(
             problemTitle,
-            message: problemMessage(report),
-            details: report.errorDetails.joined(separator: "\n")
+            message: message(problemMessage(report), didNotQuit: didNotQuit),
+            details: report.errorDetails.joined(separator: "\n"),
+            run: lettingQuit(run)
         )
     }
 
     static func wantsRetry(
         of period: DeletionPeriod,
         after error: any Error,
+        didNotQuit: Bool = false,
         pasteboard: NSPasteboard = .general,
         run: @MainActor (NSAlert) -> NSApplication.ModalResponse = show
     ) -> Bool {
-        let message = retryMessage(period, after: error)
+        let message = message(retryMessage(period, after: error), didNotQuit: didNotQuit)
         while true {
             switch run(retryAlert(message)) {
             case .alertSecondButtonReturn:
@@ -152,15 +234,16 @@ enum DeleteDialogs {
         _ period: DeletionPeriod,
         _ error: ClockSetBack,
         askedFrom place: AskedWindow.Place,
+        didNotQuit: Bool = false,
         run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
     ) async {
-        await RunLoopCall.answer {
+        await telling {
             AskedWindow.answering(askedFrom: place, takesKeyboard: false) {
                 ProblemAlert.show(
                     problemTitle,
-                    message: period.clockNote,
+                    message: message(period.clockNote, didNotQuit: didNotQuit),
                     details: "\(error)",
-                    run: run
+                    run: lettingQuit(run)
                 )
             }
         }
@@ -168,34 +251,89 @@ enum DeleteDialogs {
 
     static func showMissedRetry(
         _ period: DeletionPeriod,
+        didNotQuit: Bool = false,
         run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
     ) async {
-        await RunLoopCall.answer {
+        await telling {
             ProblemAlert.show(
                 problemTitle,
-                message: period.missedNote,
+                message: message(period.missedNote, didNotQuit: didNotQuit),
                 details: "the history was not available",
-                run: run
+                run: lettingQuit(run)
             )
         }
     }
 
-    static func showUnfinishedRetry(
-        _ period: DeletionPeriod,
-        _ error: any Error,
+    static func quitsAnyway(
+        after problem: RunningDeletions.Problem,
+        stays: [String] = [],
+        problems: OpenProblems = .inApp,
+        run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
+    ) async -> Bool {
+        switch problem {
+        case .alreadyTold:
+            return false
+        case .unfinished(let unfinished):
+            await showUnfinished(unfinished, didNotQuit: true, problems: problems, run: run)
+            return false
+        case .stillRunning:
+            asksToQuitAnyway = true
+            defer { asksToQuitAnyway = false }
+            return await RunLoopCall.answer {
+                run(stillDeletingAlert(stays: stays)) == .alertSecondButtonReturn
+            }
+        }
+    }
+
+    static func showUnfinished(
+        _ unfinished: UnfinishedDeletion,
+        didNotQuit: Bool = false,
+        problems: OpenProblems = .inApp,
         run: @escaping @MainActor (NSAlert) -> NSApplication.ModalResponse = show
     ) async {
-        await RunLoopCall.answer {
+        await telling(problems) {
             ProblemAlert.show(
-                problemTitle,
-                message: period.unfinishedNote,
-                details: "\(error)",
-                run: run
+                unfinished.deletedNothing ? nothingDeletedTitle : unclearTitle,
+                message: message(unfinished.message, didNotQuit: didNotQuit),
+                details: unfinished.details,
+                run: lettingQuit(run)
             )
         }
+    }
+
+    static func isLogoutOrShutdown(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event, event.eventClass == AEEventClass(kCoreEventClass),
+            event.eventID == AEEventID(kAEQuitApplication)
+        else { return false }
+        let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        return [
+            kAELogOut, kAEReallyLogOut, kAERestart, kAEShowRestartDialog, kAEShutDown,
+            kAEShowShutdownDialog,
+        ]
+        .contains { reason?.typeCodeValue == OSType($0) || reason?.enumCodeValue == OSType($0) }
+    }
+
+    static func stillDeletingAlert(stays: [String] = []) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Recall didn’t quit yet"
+        let text =
+            "Deleting was taking longer than 20 seconds, so Recall stayed open. Choose Stay Open and "
+            + "quit again later. If Recall is still deleting when you choose Quit Anyway, some or all "
+            + "of what you chose may stay. Then open Recall and delete again, even if you can’t find "
+            + "anything. Choose a time that reaches back to before the start of what you chose. It "
+            + "counts back from then, so the same choice misses the start. If the menu has none, "
+            + "use recall delete in Terminal, as Recall’s README says."
+        alert.informativeText = ([text] + stays).joined(separator: "\n\n")
+        alert.addButton(withTitle: "Stay Open")
+        alert.addButton(withTitle: "Quit Anyway").markDestructive()
+        alert.window.preventsApplicationTerminationWhenModal = false
+        return alert
     }
 
     static let problemTitle = "Recall could not delete everything"
+    static let nothingDeletedTitle = "Recall didn’t delete anything"
+    static let unclearTitle = "Recall may not have deleted everything"
 
     static func problemMessage(_ report: DeletionReport) -> String {
         var message = report.plainSummary
@@ -203,8 +341,7 @@ enum DeleteDialogs {
             message += " Some files could not be removed. Copy Details lists them."
         }
         if report.driveCopiesMayRemain {
-            message +=
-                " Recall could not ask Google Drive to remove its copies, so they may still be there."
+            message += " " + DeletionReport.driveNotAskedNote
         }
         return message
     }

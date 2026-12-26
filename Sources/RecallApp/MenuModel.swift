@@ -4,7 +4,7 @@ import RecallKit
 import RecallScreen
 
 enum MenuModel {
-    static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
+    static let deleteChoices = RecentDuration.menuChoices
     static let pauseChoices = [(15, "15 Minutes"), (60, "1 Hour")]
     static let hotKeyPauseMinutes = 60
     static let keptTitle = "Old Recordings Kept: Check the Date…"
