@@ -1,0 +1,49 @@
+name: Pictures of the look today
+
+on:
+  push:
+    branches: [test/themes-earlier]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: themes-earlier
+  cancel-in-progress: false
+
+jobs:
+  pictures:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Choose Xcode 26
+        if: matrix.mac == 'macos-15'
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          test -n "$newest"
+          echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Draw the pictures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash calls/earlier-pictures.sh
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: earlier-pictures-${{ matrix.mac }}
+          path: ${{ runner.temp }}/theme-pictures
+          if-no-files-found: warn
+          retention-days: 7
