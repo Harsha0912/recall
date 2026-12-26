@@ -23,6 +23,9 @@ echo "REPOSITORY ${GITHUB_REPOSITORY:-none} COMMIT $commit GROUP $group"
 echo "START MACOS $(sw_vers -productVersion) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize) / 1073741824))"
 mkdir -p w/models w/app
 xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o w/hands > hands.log 2>&1 || { grep error: hands.log | head; echo STOPPED_HANDS_DO_NOT_COMPILE; exit 25; }
+if [ "$group" = probe ]; then
+    /usr/bin/python3 -B "$here/run.py" "$p/w" before "$group" "$label" || echo "BEFORE broke off"
+fi
 driver=BlackHole2ch-0.7.1.pkg sum=57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf
 if curl -fsS -m 120 -o "$driver" "https://existential.audio/downloads/$driver" && echo "$sum  $driver" | shasum -a 256 -c --quiet; then
     sudo -n installer -pkg "$driver" -target / > driver.log 2>&1 && { sudo -n launchctl kickstart -k system/com.apple.audio.coreaudiod || sudo -n killall coreaudiod; } >> driver.log 2>&1
@@ -31,12 +34,12 @@ if curl -fsS -m 120 -o "$driver" "https://existential.audio/downloads/$driver" &
 else
     echo "DRIVER not fetched"
 fi
-/usr/bin/python3 -B "$here/run.py" "$p/w" check "$group" "$label" || { echo STOPPED_CHECK_FAILED; exit 7; }
 if [ "$group" = probe ]; then
-    /usr/bin/python3 -B "$here/run.py" "$p/w" probe "$group" "$label"
+    /usr/bin/python3 -B "$here/run.py" "$p/w" after "$group" "$label"
     echo "DONE $label $?"
     exit 0
 fi
+/usr/bin/python3 -B "$here/run.py" "$p/w" check "$group" "$label" || { echo STOPPED_CHECK_FAILED; exit 7; }
 /usr/bin/python3 -B "$here/run.py" "$p/w" sound "$group" "$label" || echo "SOUND CHECK broke off"
 git init -q src && cd src || exit 1
 git fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$commit" || { echo STOPPED_NO_SOURCE; exit 21; }

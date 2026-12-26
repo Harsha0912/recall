@@ -679,6 +679,65 @@ def probe():
         time.sleep(4)
 
 
+def stage(name, pages, arguments, voice=None):
+    say("STAGE", LABEL, name)
+    say(out(HANDS, "devices"))
+    video = {**CALL, "page": "video.html", "microphone": False, "pieces": [{"id": "opener", "side": "others", "seconds": seconds("opener")}]}
+    quiet = {**MEETING, "openerFor": 0, "pieces": []}
+    number = len(list((work / "profiles").glob("*"))) if (work / "profiles").exists() else 0
+    for kind in ("Chrome", "Edge", "an ordinary app") if not voice else ("Chrome", "an ordinary app"):
+        child = None
+        try:
+            if kind == "an ordinary app":
+                child = app("Talker")
+                if voice:
+                    tell(child, "mic-on")
+                else:
+                    tell(child, "say", voices / "main-00.wav")
+                plays = True
+            else:
+                profile = work / "profiles" / f"stage-{number}"
+                number += 1
+                address, setup, wanted = (MEET, quiet, "joined") if voice else (VIDEO, video, "say")
+                pages.show(address, setup)
+                child = start(CHROME if kind == "Chrome" else EDGE, *arguments(profile), "--new-window", address, log=logs / f"{profile.name}.txt")
+                until = time.time() + 25
+                while time.time() < until and not pages.seen(wanted):
+                    time.sleep(0.2)
+                plays = bool(pages.seen(wanted))
+            if voice:
+                tell(voice, voices / "dictation.wav")
+            time.sleep(0.7)
+            say("HEARD", LABEL, name, "|", kind, "silent, only my own voice" if voice else "plays", "| ready", plays, "|", out(HANDS, "capture", child.pid, 3).replace("\n", " | "))
+        except Exception as error:
+            say("HEARD", LABEL, name, "|", kind, "broke:", type(error).__name__, str(error)[:200])
+        if child:
+            end(child)
+        time.sleep(2)
+
+
+def driver_probe():
+    hosts = sorted({urllib.parse.urlsplit(address).hostname for address in (MEET, VIDEO)})
+    key, certificate, pin = serve.make_certificate(hosts, work)
+    pages = serve.Pages(work, key, certificate)
+    arguments = lambda profile: serve.browser_arguments(hosts, pin, profile)
+    if STEP == "before":
+        make_voices(json.loads((HERE / "answers.json").read_text()))
+        logs.mkdir()
+        old = next((line.split(" | ")[0][7:] for line in out(HANDS, "devices").splitlines() if "| default input" in line), "")
+        (work / "old-input").write_text(old)
+        return stage("no driver", pages, arguments)
+    stage("driver installed, not used", pages, arguments)
+    say("MICROPHONE", out(HANDS, "use-input", DRIVER))
+    stage("driver is the microphone", pages, arguments)
+    voice = start(bundled("Voice"), "voice", DRIVER, log=logs / "voice.txt", talk=True)
+    stage("driver is the microphone and carries my voice", pages, arguments, voice)
+    end(voice)
+    if old := (work / "old-input").read_text():
+        say("MICROPHONE", out(HANDS, "use-input", old))
+        stage("the old microphone again", pages, arguments)
+
+
 def run():
     answers = json.loads((HERE / "answers.json").read_text())
     scenes = GROUPS[GROUP]
@@ -716,7 +775,7 @@ def run():
 
 
 try:
-    {"check": check, "sound": sound, "probe": probe, "run": run}[STEP]()
+    {"check": check, "sound": sound, "probe": probe, "before": driver_probe, "after": driver_probe, "run": run}[STEP]()
 finally:
     for child in reversed(held):
         end(child)
