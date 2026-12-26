@@ -145,9 +145,10 @@ import Testing
         "hides screens recorded during that time or in the 3 seconds before",
         "what it showed earlier can be hidden too",
         "its later text can stay hidden for good too",
-        "If the page changes, you come back to it or Recall restarts",
-        "words on screen as you choose can be missed",
-        "Recall can save the same text again, and AI apps can find it",
+        "for example when the page changes, you come back to it or Recall restarts",
+        "AI apps may still find words that were on screen as you chose",
+        "words from the end of that time, usually the last few seconds",
+        "Recall can save the same text again", "AI apps can then find it",
         "those stay hidden for good", "midnight",
         "shorten or remove Always",
     ] {

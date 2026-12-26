@@ -79,7 +79,7 @@ struct HiddenAppsSection: View {
             }
         } message: { _ in
             Text(
-                "Always hides old and new screens. The others hide new screens and the last 3 seconds."
+                "Always hides old and new screens. The others hide screens Recall records from now on and in the last 3 seconds. With a set time, AI apps can often still find a page that is already open."
             )
         }
         if let problem {
