@@ -1,0 +1,35 @@
+name: Pictures of pickers
+
+on:
+  push:
+    branches: [test/pickers]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pickers
+  cancel-in-progress: false
+
+jobs:
+  pickers:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15, macos-14]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: bash pickers/pickers.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pickers-${{ matrix.mac }}
+          path: ${{ runner.temp }}/theme-pictures
+          if-no-files-found: warn
+          retention-days: 7
