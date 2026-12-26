@@ -43,6 +43,7 @@ public actor ScreenTextSource: CaptureSource {
         let discards = OSAllocatedUnfairLock(initialState: 0)
         self.discards = discards
         pipeline.maySave = { !isPaused() }
+        pipeline.isAway = isAway
         pipeline.changes = changes
         pipeline.discards = { discards.withLock { $0 } }
         self.pipeline = pipeline

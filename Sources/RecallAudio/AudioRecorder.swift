@@ -46,6 +46,7 @@ public actor AudioRecorder: CaptureSource {
         speechCheck: (any SpeechCheck)? = nil,
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool = { false },
+        refuses: @escaping @Sendable (ContinuousClock.Instant) -> Bool = { _ in false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         isPaused: @escaping @Sendable () -> Bool = { false },
@@ -76,6 +77,7 @@ public actor AudioRecorder: CaptureSource {
             speechCheck: speechCheck,
             reportsStreamCounts: reportsStreamCounts,
             isAway: isAway,
+            refuses: refuses,
             isMicrophoneOff: isMicrophoneOff,
             savedControl: savedControl
         )
@@ -94,6 +96,7 @@ public actor AudioRecorder: CaptureSource {
         replayCut: ReplayCutRules = .standard,
         busyRetry: BusyRetry = .standard,
         isAway: @escaping @Sendable () -> Bool = { false },
+        refuses: @escaping @Sendable (ContinuousClock.Instant) -> Bool = { _ in false },
         isMicrophoneOff: @escaping @Sendable () -> Bool = { false },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -135,6 +138,7 @@ public actor AudioRecorder: CaptureSource {
                 },
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: { isAway() || (isMicrophone && isMicrophoneOff()) },
+                refuses: refuses,
                 now: now
             )
         }

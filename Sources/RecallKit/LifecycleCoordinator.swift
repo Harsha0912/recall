@@ -275,11 +275,11 @@ public final class LifecycleCoordinator {
         case .wake:
             outcome = wakeUp()
         case .lock:
+            enterLocked(lockReason)
             if origin == .system {
                 lockNoticed = true
                 lockCheck.lockNoticeArrived(probe())
             }
-            enterLocked(lockReason)
         case .unlock:
             leave(lockReason, vetoed: origin == .system && probe().showsLocked)
         case .displaySleep:

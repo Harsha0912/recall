@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return access
     }()
-    let awayGate = AwayGate()
+    let awayGate = AwayGate(early: EarlyStop { SessionWatcher.readsLocked() })
     lazy var quietWatch = makeQuietWatch()
     let chosenAppsWatch = ChosenAppsWatch()
     let hotKeys = GlobalHotKeys()
@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lockCheckStore: FileLockCheckStore(dataDirectory: dataDirectory),
         builds: MacOSBuild()
     )
-    let sessionWatcher = SessionWatcher()
+    lazy var sessionWatcher = SessionWatcher(early: awayGate.early)
     var context: CaptureContext?
     var sources: LiveSources? { lifecycleCoordinator.sources }
     var retention = CleanupTimer()

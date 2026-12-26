@@ -11,6 +11,7 @@ public final class CapturePipeline {
     public let ocr: OCRFallback?
     public var readsPixels = true
     var maySave: () -> Bool = { true }
+    var isAway: () -> Bool = { false }
     var discards: () -> Int = { 0 }
     var changes = SwitchChanges.none
     private var stampAtRead: SwitchStamp?
@@ -176,6 +177,12 @@ public final class CapturePipeline {
         } catch {
             try finishHeld()
             throw error
+        }
+        guard !isAway() else {
+            ocr?.leaveWindow()
+            provider.forgetLastRead()
+            try finishHeld()
+            throw CancellationError()
         }
         lastReadAt = next?.capturedAt
         isRecallInFront =
