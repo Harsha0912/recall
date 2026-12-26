@@ -361,7 +361,7 @@ Recall.app holds some recordings in memory before it saves them: the audio chunk
 
 While the older Google Drive setting is on, deleting audio or video queues removal of matching Drive copies. The result says when removal is pending. Retries need that setting on and a Google sign-in. If you turned the setting off and kept the copies, the result says that they may still be on Google Drive and how to delete them. Recall cannot remove copies you have shared elsewhere. The command reports failure if a media file or upgrade backup could not be removed, or if the Drive request could not be queued.
 
-When Back Up Everything is on, a delete is also sent to the backup, so a restore doesn't bring it back. That usually happens within a couple of minutes while the app can reach Google Drive. An earlier backup, such as the one a restored history came from, can keep what you delete. The result says so.
+When Back Up Everything is on, a delete is also sent to the backup, so a restore doesn't bring it back. That usually happens within a couple of minutes while the app is open and can reach Google Drive. If you quit right after a delete, it happens only once Recall is open again. An earlier backup, such as the one a restored history came from, can keep what you delete. The result says so.
 
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 

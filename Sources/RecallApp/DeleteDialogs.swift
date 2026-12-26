@@ -318,12 +318,11 @@ enum DeleteDialogs {
         alert.alertStyle = .warning
         alert.messageText = "Recall didn’t quit yet"
         let text =
-            "Deleting was taking longer than 20 seconds, so Recall stayed open. Choose Stay Open and "
-            + "quit again later. If Recall is still deleting when you choose Quit Anyway, some or all "
-            + "of what you chose may stay. Then open Recall and delete again, even if you can’t find "
-            + "anything. Choose a time that reaches back to before the start of what you chose. It "
-            + "counts back from then, so the same choice misses the start. If the menu has none, "
-            + "use recall delete in Terminal, as Recall’s README says."
+            "Recall was still deleting, so it stayed open. The safe choice is Stay Open: let it finish, "
+            + "then quit again. If you choose Quit Anyway, some or all of what you wanted to delete may "
+            + "still be there. Then open Recall and delete again, even if it already looks gone. Choose "
+            + "a time that reaches back to before the start of what you chose. If the menu doesn’t "
+            + "reach that far, see “Delete recent history” in Recall’s README."
         alert.informativeText = ([text] + stays).joined(separator: "\n\n")
         alert.addButton(withTitle: "Stay Open")
         alert.addButton(withTitle: "Quit Anyway").markDestructive()
