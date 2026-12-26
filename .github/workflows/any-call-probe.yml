@@ -1,4 +1,4 @@
-name: Any call, whose sound
+name: Any call, how Chrome starts
 
 on:
   push:
@@ -14,20 +14,18 @@ concurrency:
 jobs:
   scenes:
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 15
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         include:
-          - group: probe
-            mac: macos-26
-          - group: probe
-            mac: xcode-27
+          - mac: macos-26
+          - mac: xcode-27
     env:
       RECALL_CLOUD_JOB: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: bash calls/job.sh ${{ matrix.group }} baec52ab5a33b99f9e9fe5bf044d4735ba04bc19
+      - run: bash calls/job.sh

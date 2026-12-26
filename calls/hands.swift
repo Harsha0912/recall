@@ -168,11 +168,6 @@ final class App: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
             player = try? AVAudioPlayer(contentsOf: file)
             player?.delegate = self
             print("APP \(now()) say \(file.lastPathComponent) \(player?.play() ?? false)")
-        case "repeat":
-            guard let file else { return }
-            player = try? AVAudioPlayer(contentsOf: file)
-            player?.numberOfLoops = -1
-            print("APP \(now()) repeat \(file.lastPathComponent) \(player?.play() ?? false)")
         case "hush":
             player?.stop()
             print("APP \(now()) hush")
@@ -269,14 +264,13 @@ func compare(_ pid: Int32, _ seconds: Double) async throws {
     for stream in streams { try? await stream.stopCapture() }
     print("CAPTURE only the app: \(alone.text) | whole Mac: \(whole.text)")
     guard let main = mine.first else { return }
-    let helpers = content.applications.filter { $0.processID != pid && !main.bundleIdentifier.isEmpty && $0.bundleIdentifier.hasPrefix(main.bundleIdentifier) }
+    let helpers = content.applications.filter { $0.processID != pid && $0.bundleIdentifier.hasPrefix(main.bundleIdentifier) }
     print("LISTED helpers of \(main.bundleIdentifier) \(helpers.map { "\($0.bundleIdentifier) \($0.applicationName)" })")
     if !helpers.isEmpty { try await record("the app and its listed helpers", SCContentFilter(display: display, including: [main] + helpers, exceptingWindows: []), queue) }
     if let window = content.windows.first(where: { $0.owningApplication?.processID == pid && $0.isOnScreen && $0.frame.width > 200 && $0.frame.height > 100 }) {
         try await record("only its window", SCContentFilter(desktopIndependentWindow: window), queue)
         try await record("the display with only its window", SCContentFilter(display: display, including: [window]), queue)
     } else { print("CAPTURE no window of it is listed") }
-    try await record("whole Mac at the end", SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []), queue)
 }
 
 func record(_ name: String, _ filter: SCContentFilter, _ queue: DispatchQueue) async throws {
