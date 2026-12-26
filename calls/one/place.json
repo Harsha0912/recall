@@ -1,0 +1,1 @@
+{"user":"runner","never":[],"needs":{"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RECALL_CLOUD_JOB":"1"},"recall":"test.example.recall-any-call","switch":["-asksAboutAnyCall","YES"],"direct":true}

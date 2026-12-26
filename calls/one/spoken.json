@@ -1,0 +1,166 @@
+{
+ "opener": {
+  "id": "long-opener",
+  "voice": "Karen",
+  "text": "This is the first part of the recording. A brown horse stands beside the kitchen door. Seven apples lie on the wooden table. The teacher closes the window because the wind is cold. Somebody left a red umbrella near the stairs. The clock in the hall is ten minutes slow. A quiet dog sleeps under the piano. The gardener brings water for the roses. Two sisters read the newspaper on the balcony. The soup needs more salt and a little pepper."
+ },
+ "pieces": [
+  {
+   "id": "long-00",
+   "voice": "Karen",
+   "text": "The baker opened a small window and waved to the children on the bridge."
+  },
+  {
+   "id": "main-00",
+   "voice": "Karen",
+   "text": "Good morning. The lantern paper from the harbor shop arrived, and the copper wire is in the orchard shed."
+  },
+  {
+   "id": "long-01",
+   "voice": "Daniel",
+   "text": "Every winter the river froze, and people carried wood across the ice."
+  },
+  {
+   "id": "main-02",
+   "voice": "Daniel",
+   "text": "The mountain sign needs new paint. The pencil marks from the kitchen are still on it."
+  },
+  {
+   "id": "long-02",
+   "voice": "Karen",
+   "text": "A yellow kite was stuck in the old tree behind the school."
+  },
+  {
+   "id": "main-03",
+   "voice": "Karen",
+   "text": "I will call the tiger garden about the violin evening before Tuesday."
+  },
+  {
+   "id": "long-03",
+   "voice": "Daniel",
+   "text": "We counted eleven boats in the harbor before the rain began."
+  },
+  {
+   "id": "main-05",
+   "voice": "Daniel",
+   "text": "The small one. We decided to paint the island wagon green, not red."
+  },
+  {
+   "id": "long-04",
+   "voice": "Karen",
+   "text": "The doctor kept a green notebook with recipes and bus times."
+  },
+  {
+   "id": "main-07",
+   "voice": "Karen",
+   "text": "Maybe someone could wash the ladder one day. It isn't important."
+  },
+  {
+   "id": "long-05",
+   "voice": "Daniel",
+   "text": "My neighbor paints doors, and his favorite color this year is blue."
+  },
+  {
+   "id": "main-08",
+   "voice": "Daniel",
+   "text": "I will bring the pillow to the river on Friday."
+  },
+  {
+   "id": "long-06",
+   "voice": "Karen",
+   "text": "On Thursday the market sells honey, candles, and fresh bread."
+  },
+  {
+   "id": "main-09",
+   "voice": "Karen",
+   "text": "Theo, could you please send the basket list to the candle shop?"
+  },
+  {
+   "id": "long-07",
+   "voice": "Daniel",
+   "text": "The train was late, so we walked home along the beach."
+  },
+  {
+   "id": "main-10",
+   "voice": "Daniel",
+   "text": "Sure, the list goes out tonight. And forget the pillow, my brother takes it to the river."
+  },
+  {
+   "id": "long-08",
+   "voice": "Karen",
+   "text": "Two goats slept in the garden while the farmer fixed the fence."
+  },
+  {
+   "id": "main-12",
+   "voice": "Karen",
+   "text": "Nobody knows. We agreed that the feather boxes stay in the guitar case until March."
+  },
+  {
+   "id": "long-09",
+   "voice": "Daniel",
+   "text": "The museum has a room with nothing but clocks and mirrors."
+  },
+  {
+   "id": "main-14",
+   "voice": "Daniel",
+   "text": "Last thing from me. The kettle works again, and the lemon magnet is on the door."
+  },
+  {
+   "id": "long-10",
+   "voice": "Karen",
+   "text": "She put the letter under a stone and forgot about it until spring."
+  },
+  {
+   "id": "main-15",
+   "voice": "Karen",
+   "text": "Thank you both. See you at the umbrella market near the castle."
+  },
+  {
+   "id": "long-11",
+   "voice": "Daniel",
+   "text": "After dinner they played cards and laughed about the broken chair."
+  },
+  {
+   "id": "small-talk-00",
+   "voice": "Daniel",
+   "text": "The parrot at the station was loud again this morning."
+  },
+  {
+   "id": "small-talk-02",
+   "voice": "Karen",
+   "text": "My saddle is still wet from the tunnel ride."
+  },
+  {
+   "id": "small-talk-03",
+   "voice": "Daniel",
+   "text": "In the valley they had yogurt with walnut for breakfast."
+  },
+  {
+   "id": "small-talk-05",
+   "voice": "Karen",
+   "text": "Anyway, have a nice evening with the zebra puzzle."
+  }
+ ],
+ "yours": [
+  {
+   "id": "you-1",
+   "text": "My neighbor painted the garage door yellow last weekend.",
+   "seconds": 9
+  },
+  {
+   "id": "you-2",
+   "text": "We need twelve chairs and a long table for Saturday.",
+   "seconds": 9
+  },
+  {
+   "id": "you-3",
+   "text": "The train to the airport leaves at a quarter past eight.",
+   "seconds": 9
+  },
+  {
+   "id": "you-4",
+   "text": "Please bring the blue folder and two sharp pencils.",
+   "seconds": 9
+  }
+ ]
+}

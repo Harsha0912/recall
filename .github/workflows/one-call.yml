@@ -1,0 +1,28 @@
+name: One browser call
+
+on:
+  push:
+    branches: [test/one-call]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-call
+  cancel-in-progress: false
+
+jobs:
+  call:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh 09447c9c8685ba0d576bf3321640c9eff5494366

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Made-up meeting</title>
+<style>body{font:18px system-ui;margin:40px}button{font:inherit;padding:10px 18px;margin-right:12px}</style>
+<h1>Made-up meeting</h1>
+<p id="state">Joining</p>
+<p id="read" style="font-size:34px;font-weight:600;min-height:90px"></p>
+<p><b>When Recall asks, click Record It.</b> Then don't touch anything.</p>
+<p>Recall asks within about 20 seconds and waits 25 seconds. The call ends by itself after about 3 minutes, and this window closes.</p>
+<p>If macOS asks something, don't click. Tell the agent.</p>
+<div id="controls" hidden>
+<button id="mute" aria-label="Mute">Mute</button>
+<button id="leave">Leave</button>
+</div>
+<audio id="others" autoplay></audio>
+<script src="/made-up/call.js"></script>
+</html>
