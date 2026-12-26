@@ -77,7 +77,8 @@ func anAIAppGetsTheSearchServicesMomentsAndLabels(
                         QueryParameters(values, now: history.now),
                         answerLines: asAnAIApp,
                         phrase: false,
-                        groupsRepeatedSpeech: asAnAIApp
+                        groupsRepeatedSpeech: asAnAIApp,
+                        excerptLength: asAnAIApp ? PageExcerpt.standard : nil
                     )
                     let plain = try await service.search(request)
                     let label = failureText("seed \(seed)", "\(rule), \(values)")
