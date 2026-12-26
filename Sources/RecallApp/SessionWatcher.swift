@@ -1,5 +1,4 @@
 import AppKit
-import CoreGraphics
 import IOKit.ps
 import IOKit.pwr_mgt
 import RecallKit
@@ -76,15 +75,7 @@ final class SessionWatcher: SystemStateSource {
         return session["CGSSessionScreenIsLocked"] as? Bool == true
     }
 
-    nonisolated static func currentProbe() -> SessionProbe {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return SessionProbe(
-            screenLocked: session?["CGSSessionScreenIsLocked"] as? Bool,
-            onConsole: session?[kCGSessionOnConsoleKey as String] as? Bool,
-            displayAsleep: CGMainDisplayID() == kCGNullDirectDisplay
-                || CGDisplayIsAsleep(CGMainDisplayID()) != 0
-        )
-    }
+    nonisolated static func currentProbe() -> SessionProbe { .current() }
 
     private func watch(
         _ center: NotificationCenter,

@@ -433,7 +433,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 
 `recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses. The "Switches" line says "recording" only while Recall.app reports it. While recording is paused it says "paused". Otherwise it says "not paused", and the line under it says why and what to do. A missing permission gets a line there too. `recall resume` prints the same.
 
-You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
+You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this. It saves nothing while Recall is paused, the screen is locked, the display is asleep or another user is active. In a connection from another computer (SSH), macOS may not tell it about the lock. With `--interval` it goes on afterwards. Apps and websites you leave out meanwhile count from the next picture on.
 
 ### Meaning search
 
@@ -492,7 +492,7 @@ recall audio record --seconds 10 --stream mic        # mic, system or both
 recall audio export 3 --out clip.m4a                 # the id comes from the record output
 ```
 
-`record` prints one line per saved clip. It keeps only chunks with sound in them; add `--keep-silence` to test a microphone in a quiet room. The exported file is not encrypted, so delete it when you are done. Both commands take `--data-dir`. To keep a throwaway test's keys apart from your real ones, set `RECALL_KEYCHAIN_SERVICE` (see [Testing safely](#testing-safely)). Run them from the `recall` inside Recall.app or from a terminal that has the Microphone permission.
+`record` prints one line per saved clip. It keeps only chunks with sound in them; add `--keep-silence` to test a microphone in a quiet room. It stops early when you pause Recall, the screen locks or another user switches in, if macOS tells it, and it doesn't start while one of these is true. A microphone recording also stops when **Record Microphone** is off. Pausing throws away the sound it was still holding. Clips it had already saved stay. An app you leave out while it runs is left out at the next check, as in the app. The exported file is not encrypted, so delete it when you are done. Both commands take `--data-dir`. To keep a throwaway test's keys apart from your real ones, set `RECALL_KEYCHAIN_SERVICE` (see [Testing safely](#testing-safely)). Run them from the `recall` inside Recall.app or from a terminal that has the Microphone permission.
 
 To run the real speech model locally: `RECALL_LIVE_ASR=1 swift test --filter "LiveTranscription|LiveDiarizerMemory"`.
 

@@ -201,7 +201,7 @@ public actor LiveSources {
         }
     }
 
-    static func soundRules(
+    package static func soundRules(
         _ list: LiveExclusions,
         windows: any WindowEventWatch,
         read: @escaping @Sendable (ExclusionList) async -> AudioSilence

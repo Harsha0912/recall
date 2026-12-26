@@ -244,7 +244,7 @@ public enum ConfigFile {
         }
     }
 
-    private static func requireNothingLost(
+    static func requireNothingLost(
         from file: URL,
         inUse list: ExclusionList?
     ) throws {
