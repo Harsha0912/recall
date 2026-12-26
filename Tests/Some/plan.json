@@ -1,12 +1,12 @@
 {
-  "label": "quiet search helper full",
-  "commit": "8f5b10fc4ab6af1d65170d84f7d10f0cb08e84f2",
-  "groups": [
-    "main",
-    "serial",
-    "legacy",
-    "app"
-  ],
+  "label": "window read three runs",
+  "commit": "a8b2213091b23ed5282384454d42387433084a89",
+  "groups": [],
   "names": [],
-  "times": 1
+  "times": 1,
+  "script": "window-three.py",
+  "arguments": [
+    "4b5bbfc620b4d5e43431d4ffc162dd927582aa40",
+    "eb9435bce437a075d0b3f315c979dd3f4e275ee3"
+  ]
 }
