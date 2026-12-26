@@ -1,11 +1,11 @@
 {
-  "label": "window read scale",
-  "commit": "8ec2239de99c95285aff54c19aafe355dd3bf24d",
+  "label": "window read build only",
+  "commit": "a8b2213091b23ed5282384454d42387433084a89",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "window-scale.py",
+  "script": "window-build.py",
   "arguments": [
-    "4b5bbfc620b4d5e43431d4ffc162dd927582aa40"
+    "eb9435bce437a075d0b3f315c979dd3f4e275ee3"
   ]
 }
