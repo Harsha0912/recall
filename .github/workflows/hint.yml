@@ -1,0 +1,35 @@
+name: Pictures of a hint
+
+on:
+  push:
+    branches: [test/hint]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hint
+  cancel-in-progress: false
+
+jobs:
+  hint:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: bash hint/hint.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: hint-${{ matrix.mac }}
+          path: ${{ runner.temp }}/theme-pictures
+          if-no-files-found: warn
+          retention-days: 7
