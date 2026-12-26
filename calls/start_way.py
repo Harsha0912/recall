@@ -19,7 +19,7 @@ def out(*command, limit=20):
 
 
 def judge(text):
-    """heard, silent, between or not measured, by the rule in STEPS.md."""
+    """heard, silent, between or not measured. The limits were set before the first run."""
     found = re.search(r"only the app: peak ([0-9.]+) .*?whole Mac: peak ([0-9.]+) ", text)
     if not found or "app in macOS's list []" in text:
         return "not measured"
