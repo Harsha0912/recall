@@ -1,4 +1,5 @@
 import AppKit
+import RecallKit
 import Testing
 
 @testable import RecallApp
@@ -35,6 +36,12 @@ struct SettingsSearchTests {
         state.screenImagesOffered = true
         state.isDatabaseOpen = true
         state.googleDrive = GoogleDriveStatus(isOn: true, needsSignIn: true)
+        var backup = FullBackupStatus()
+        backup.isOn = true
+        backup.facts.hasOldMacsBackup = true
+        backup.completeThrough = Date(timeIntervalSince1970: 0)
+        backup.recordings = RecordingsCount()
+        state.fullBackup = backup
         state.appUpdate = AppUpdateMenuState(
             availability: .ready(feed: URL(filePath: "/feed")),
             consent: .notify,
@@ -80,7 +87,7 @@ struct SettingsSearchTests {
     }
 
     @Test(arguments: [
-        ("Grok", SettingsItem.remoteMCP), ("cloud", .remoteMCP), ("ChatGPT", .remoteMCP),
+        ("Grok", SettingsItem.remoteMCP), ("cloud", .remoteMCP),
         ("mic", .recordMicrophone), ("microphone access", .microphone),
         ("incognito", .privateWindows), ("battery", .steadySampling),
         ("zoom", .meetingNotes), ("webex", .meetingNotes), ("hotkey", .quickSearch),
@@ -89,9 +96,17 @@ struct SettingsSearchTests {
         ("API", .localServer), ("start at login", .login), ("screenshots", .screenVideo),
         ("turn off video", .screenVideo), ("check for updates", .checkUpdates),
         ("update now", .updateNow), ("revoke", .remoteMCP), ("remote access", .remoteMCP),
+        ("new mac", .connectDrive), ("recovery code", .connectDrive), ("back up now", .backUpNow),
+        ("restore", .restoreHistory), ("privacy policy", .privacyPolicy),
     ])
     func everydayWordsFindTheSetting(_ words: String, _ item: SettingsItem) {
         #expect(SettingsItem.matching(words, in: SettingsItem.all).first == item)
+    }
+
+    @Test func markingFindsTheTimeMarkerAndTheOwnWindowsChoice() {
+        let found = SettingsItem.matching("marking", in: SettingsItem.all)
+        #expect(found.contains(.timeMarker))
+        #expect(found.contains(.ownWindows))
     }
 
     @Test func grokFindsOnlyRemoteMCPAndNonsenseFindsNothing() {
@@ -106,6 +121,17 @@ struct SettingsSearchTests {
         #expect(model.section == .first && model.mark == nil)
         model.query = "   "
         #expect(model.matches.isEmpty && !model.isSearching)
+    }
+
+    @Test(arguments: ["ChatGPT", "OpenAI", "Gemini", "Claude"])
+    func appsThatCannotConnectOnlineDoNotLeadToCloudAIApps(_ name: String) {
+        #expect(!SettingsItem.matching(name, in: SettingsItem.all).contains(.remoteMCP))
+    }
+
+    @Test func openAIAndClaudeStillFindTheAppsOnThisMac() {
+        for name in ["OpenAI", "Claude"] {
+            #expect(SettingsItem.matching(name, in: SettingsItem.all).first == .connectApps)
+        }
     }
 
     @Test func settingsThatAreNotShownAreNotFound() {

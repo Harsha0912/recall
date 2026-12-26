@@ -20,6 +20,10 @@ public enum RestoreError: Error, Equatable, Sendable, CustomStringConvertible {
 }
 
 extension DriveFile {
+    func isOlder(than other: DriveFile) -> Bool {
+        (createdTime ?? "", id) < (other.createdTime ?? "", other.id)
+    }
+
     static func onlyCopy(of file: String, in listed: [DriveFile]) throws -> DriveFile {
         let copies = listed.filter { $0.name == file }
         guard let copy = copies.first else { throw RestoreError.notOnDrive(file) }
@@ -33,19 +37,32 @@ extension DriveFile {
 }
 
 public struct MediaRestorer: Sendable {
-    let drive: DriveClient
+    let connect: @Sendable () async throws -> DriveClient
     let mediaFolder: MediaFolder
+    let find: @Sendable (DriveClient, String) async throws -> DriveFile
+
+    init(
+        connect: @escaping @Sendable () async throws -> DriveClient,
+        mediaFolder: MediaFolder,
+        find: @escaping @Sendable (DriveClient, String) async throws -> DriveFile
+    ) {
+        self.connect = connect
+        self.mediaFolder = mediaFolder
+        self.find = find
+    }
 
     public init(drive: DriveClient, mediaFolder: MediaFolder) {
-        self.drive = drive
-        self.mediaFolder = mediaFolder
+        self.init(connect: { drive }, mediaFolder: mediaFolder) { drive, file in
+            try DriveFile.onlyCopy(of: file, in: try await drive.list())
+        }
     }
 
     public func restore(_ file: String) async throws -> Bool {
         guard file.hasSuffix(".enc") else { throw RestoreError.notEncrypted(file) }
         let url = try mediaFolder.url(for: file)
         if FileManager.default.fileExists(atPath: url.path) { return false }
-        let copy = try DriveFile.onlyCopy(of: file, in: try await drive.list())
+        let drive = try await connect()
+        let copy = try await find(drive, file)
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true,

@@ -75,3 +75,52 @@ private func timelineQueries(in folder: URL, screens: [TimeInterval]) throws -> 
     #expect(page.hasMore)
     #expect(page.nextUntil == Date(timeIntervalSince1970: 31))
 }
+
+@Test(arguments: [0, 0.5], [2, 5_000])
+func timelinePagesReachEveryEntryThatStartedBeforeSince(
+    fraction: TimeInterval,
+    letters: Int
+) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let queries = try timelineQueries(in: folder, screens: [1_030])
+    let since = Date(timeIntervalSince1970: 1_000 + fraction)
+    for (start, name) in [(990.0, "oldest"), (995, "older")] {
+        try queries.database.moments.insert(
+            Moment(
+                timestamp: Date(timeIntervalSince1970: start),
+                appName: "Editor",
+                bundleID: "com.example.editor",
+                windowTitle: name,
+                text: String(repeating: "b", count: letters),
+                source: .accessibility,
+                updatedAt: Date(timeIntervalSince1970: 1_010)
+            )
+        )
+    }
+    try queries.database.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: Date(timeIntervalSince1970: 998),
+            endedAt: Date(timeIntervalSince1970: 1_003),
+            text: "Hi"
+        )
+    )
+    var until = Date(timeIntervalSince1970: 1_100)
+    var starts: [TimeInterval] = []
+    var pages = 0
+    while pages < 5 {
+        pages += 1
+        let page = try queries.timeline(
+            QueryParameters([
+                "since": since.ISO8601Format(.init(includingFractionalSeconds: true)),
+                "until": until.ISO8601Format(), "limit": "1",
+            ])
+        )
+        starts += page.entries.map(\.startedAt.timeIntervalSince1970)
+        guard let next = page.nextUntil else { break }
+        until = next
+    }
+    #expect(starts == [1_030, 998, 995, 990])
+    #expect(pages == 2)
+}

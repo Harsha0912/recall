@@ -36,6 +36,8 @@ public struct AudioSilence: Equatable, Sendable {
     public var details: [String]
     public var whilePlaying: [PlaybackSilence]
     public var findings: [String: [String]]
+    public var unreadOnly: Set<String>
+    public var everySoundUnreadOnly: Bool
 
     public init(
         bundleIDs: Set<String>,
@@ -43,7 +45,9 @@ public struct AudioSilence: Equatable, Sendable {
         reason: String? = nil,
         details: [String] = [],
         whilePlaying: [PlaybackSilence] = [],
-        findings: [String: [String]] = [:]
+        findings: [String: [String]] = [:],
+        unreadOnly: Set<String> = [],
+        everySoundUnreadOnly: Bool = false
     ) {
         self.bundleIDs = bundleIDs
         self.everything = everything
@@ -51,6 +55,8 @@ public struct AudioSilence: Equatable, Sendable {
         self.details = details
         self.whilePlaying = whilePlaying
         self.findings = findings
+        self.unreadOnly = unreadOnly
+        self.everySoundUnreadOnly = everySoundUnreadOnly
     }
 }
 

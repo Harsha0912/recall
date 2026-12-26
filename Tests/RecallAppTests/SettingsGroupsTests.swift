@@ -101,6 +101,39 @@ import Testing
     }
 }
 
+@Test func theFullBackupHasItsOwnGroupAndTheOldArchiveIsOnlyShownWhileOn() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    let section = SettingsSection.storage
+    let before = section.groups(section.entries(for: state))
+    state.googleDrive = GoogleDriveStatus(isOn: false, note: "Not finished.")
+    #expect(section.groups(section.entries(for: state)) == before)
+    state.fullBackup = FullBackupStatus()
+    let groups = section.groups(section.entries(for: state))
+    #expect(groups.count == 2)
+    #expect(groups.first == before.first)
+    #expect(groups.first?.footer?.contains(SettingsSection.backupRemovalNote) == false)
+    #expect(groups.last?.title == "Back Up Everything" && groups.last?.footer == nil)
+    #expect(groups.last?.rows.first?.action == .connectGoogleDrive)
+
+    var status = FullBackupStatus()
+    status.isOn = true
+    state.fullBackup = status
+    state.googleDrive = GoogleDriveStatus(isOn: true)
+    let on = section.groups(section.entries(for: state))
+    #expect(on.first?.rows.contains { $0.action == .toggleGoogleDrive } == true)
+    #expect(on.first?.footer?.contains(SettingsSection.backupRemovalNote) == true)
+    status.facts.deletes = .damaged
+    state.fullBackup = status
+    let damaged = section.groups(section.entries(for: state))
+    #expect(damaged.first?.footer?.contains(SettingsSection.backupRemovalNote) == false)
+    guard case .toggle(let item, let note)? = on.last?.rows.first else {
+        Issue.record("A backup that is on must be a switch")
+        return
+    }
+    #expect(item.action == .toggleFullBackup && item.isChecked && note != nil)
+}
+
 @Test func hidingSaysWhichScreensItCoversBeforeYouChoose() {
     #expect(AppHideDuration.groups.flatMap(\.choices) == AppHideDuration.allCases)
     #expect(AppHideDuration.groups.map(\.title) == ["New screens only", "Old and new screens"])

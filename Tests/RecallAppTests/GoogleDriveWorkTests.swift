@@ -16,29 +16,18 @@ import Testing
     #expect(!GoogleDriveWork(isBackUpRunning: true).canStartRetentionOrBackUp)
 }
 
-@Test func aBadDriveCopyShowsANoteUntilEveryCopyIsRight() {
-    let note = AppDelegate.badCopyNote
-    let bad = ArchiveReport(badCopies: ["a.enc"])
-    let waiting = ArchiveReport(unchecked: ["a.enc"])
-    let clean = ArchiveReport(alreadyThere: ["a.enc"])
-
-    #expect(AppDelegate.backUpNote(after: bad, showing: nil) == note)
-    #expect(AppDelegate.backUpNote(after: waiting, showing: note) == note)
-    #expect(AppDelegate.backUpNote(after: clean, showing: note) == nil)
-    #expect(AppDelegate.backUpNote(after: clean, showing: "Drive is full.") == "Drive is full.")
-    #expect(AppDelegate.backUpNote(after: clean, showing: nil) == nil)
-}
-
-@Test func aCleanRetentionRunKeepsTheBadCopyNoteAndClearsOthers() {
-    let note = AppDelegate.badCopyNote
-    let clean = ArchiveReport()
-    let failed = ArchiveReport(errors: ["a.enc: failed"])
-
-    #expect(AppDelegate.retentionNote(after: clean, showing: note) == note)
-    #expect(AppDelegate.retentionNote(after: clean, showing: "Drive is full.") == nil)
-    #expect(AppDelegate.retentionNote(after: clean, showing: nil) == nil)
-    #expect(
-        AppDelegate.retentionNote(after: failed, showing: note)
-            == "Some old recordings could not be checked on Google Drive, so they stay on this Mac."
-    )
+@MainActor @Test func turningTheOldArchiveOffSaysWhatGoes() {
+    for canReachDrive in [true, false] {
+        let text = AppDelegate.turnOffText(canReachDrive: canReachDrive)
+        #expect(text.contains("also recordings that never reached Google Drive"))
+        #expect(text.contains("can’t play recordings that are only on Google Drive"))
+        #expect(text.contains("can’t turn it on again"))
+        #expect(text.contains("copies of recordings that are still on this Mac"))
+        #expect(text.contains("Turn Off, Delete Copies removes") == canReachDrive)
+        #expect(text.contains("can’t reach Google Drive to delete them") != canReachDrive)
+        #expect(text.contains("Delete hidden app data"))
+        #expect(text.contains("old database copies"))
+    }
+    #expect(AppDelegate.leftCopiesText.contains("may still have copies"))
+    #expect(AppDelegate.foundNoCopiesText.contains("it deleted nothing"))
 }

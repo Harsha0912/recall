@@ -72,7 +72,7 @@ private func folder(withConfig json: String?) throws -> URL {
     ("{not json", "not valid JSON"),
     ("[\"bank.com\"]", "JSON object"),
     ("{\"excludedHost\": [\"bank.com\"]}", "Unknown keys: excludedHost"),
-    ("{\"excludedHosts\": \"bank.com\"}", "lists of strings"),
+    ("{\"excludedHosts\": \"bank.com\"}", "excludedHosts must be a list"),
     ("{\"captureIntervalSeconds\": 0.1}", "at least 0.5"),
 ])
 func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
@@ -134,7 +134,7 @@ func noBrokenConfigFileMessageSaysToDeleteIt(problem: String) throws {
 }
 
 @Test func configShowCoversEveryArea() throws {
-    var config = RecallConfig()
+    var config = RecallConfig(dataDirectory: URL(fileURLWithPath: "/made-up-recall-folder"))
     config.server = ServerSettings(enabled: true, port: 4040)
     config.audio = AudioSettings(multilingual: true)
     config.hotKeys = HotKeySettings(callMode: "")
@@ -163,7 +163,7 @@ func noBrokenConfigFileMessageSaysToDeleteIt(problem: String) throws {
 }
 
 @Test func theSummaryExplainsTheScreenSharingFilter() {
-    var config = RecallConfig()
+    var config = RecallConfig(dataDirectory: URL(fileURLWithPath: "/made-up-recall-folder"))
     let empty = ConfigSummary.lines(config: config, hardware: .light)
     #expect(empty.contains("Screen filter, apps:  none"))
     #expect(empty.contains("Screen filter, sites: none"))

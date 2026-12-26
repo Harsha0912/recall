@@ -92,6 +92,19 @@ final class FakeSurvey: @unchecked Sendable {
     }
 
     private var beforeAnswer: (@Sendable () -> Void)?
+    private var answers = 0
+    private var nextAnswers: [AudioSilence] = []
+    private var onAnswer: (@Sendable (Int) -> Void)?
+
+    var answerCount: Int { lock.withLock { answers } }
+
+    func answerNext(_ silences: [AudioSilence]) {
+        lock.withLock { nextAnswers = silences }
+    }
+
+    func onEachAnswer(_ action: @escaping @Sendable (Int) -> Void) {
+        lock.withLock { onAnswer = action }
+    }
 
     func onNextAnswer(_ action: @escaping @Sendable () -> Void) {
         lock.withLock { beforeAnswer = action }
@@ -110,7 +123,12 @@ final class FakeSurvey: @unchecked Sendable {
             return beforeAnswer
         }
         action?()
-        return current()
+        let (count, watcher) = lock.withLock {
+            answers += 1
+            return (answers, onAnswer)
+        }
+        watcher?(count)
+        return lock.withLock { nextAnswers.isEmpty ? silence : nextAnswers.removeFirst() }
     }
 }
 
@@ -349,7 +367,11 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         }
     }
 
-    func push(_ samples: [Float], startingAt start: Date) {
+    func push(
+        _ samples: [Float],
+        startingAt start: Date,
+        captured: CaptureTime = .asHeard
+    ) {
         guard let onSamples = lock.withLock({ filter == nil ? nil : self.onSamples }) else {
             return
         }
@@ -357,13 +379,13 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         for offset in stride(from: 0, to: samples.count, by: piece) {
             let end = min(offset + piece, samples.count)
             let date = start.addingTimeInterval(Double(offset) / TestAudio.rate)
-            onSamples(
-                AudioSamples(
-                    samples: Array(samples[offset..<end]),
-                    startedAt: date,
-                    heardAt: instant(date)
-                )
+            var part = AudioSamples(
+                samples: Array(samples[offset..<end]),
+                startedAt: date,
+                heardAt: instant(date)
             )
+            part.captured = captured
+            onSamples(part)
         }
     }
 

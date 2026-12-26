@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 updateWorkIdle() && !controller.state.backupRemovalPending
                     && !meetingNotes.blocksUpdates
             }
-            writer.databaseSchema = { [unowned self] in try? context?.database.schemaVersion() }
+            writer.databaseSchema = { [unowned self] in context == nil ? nil : databaseSchema }
         }
         return writer
     }()
@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return access
     }()
     let awayGate = AwayGate()
+    lazy var quietWatch = makeQuietWatch()
+    let chosenAppsWatch = ChosenAppsWatch()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
@@ -69,15 +71,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var isStarting = false
     private var startsAgain = false
     private var isQuitting = false
-    var isRetentionRunning = false
+    var isRetentionRunning = false {
+        didSet {
+            backupRemovalCheck.historyChanged()
+            noteCleaningUp()
+        }
+    }
     var isFreePageScrubDue = true
+    var isScrubbingFreePages = false {
+        didSet { noteCleaningUp() }
+    }
     var googleDrive: (client: GoogleClient, session: DriveSession)?
     var googleSignIn: Task<Void, Never>?
     var googleBackUp = RetentionSchedule(interval: AppDelegate.googleBackUpInterval)
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
+    var fullBackupTries = AppDelegate.fullBackupSchedule
+    var isFullBackupRunning = false
+    var deletionTries = AppDelegate.deletionSchedule
+    var isSendingDeletions = false
+    var recordingsOnDrive: RecordingsCount?
+    var recordingsRound = 0
+    var recordingsMoved = false
+    var recordingsRoundAt: Date?
+    var couldNotCheckRecordings = false
+    var isBackingUp = false
+    var runningBackupChecks = AppDelegate.runningBackupSchedule
+    var isRemovingOlderBackup = false
+    var backupRemovals = 0
+    var backupRefresh = 0
+    var googleAccount: DriveAccount?
+    var googleAccountTries = AppDelegate.recordingsSchedule
+    var googleSignInPage: URL?
+    var googleSignInNote: String?
+    var signsInAgain = false
+    var recordingsTries = AppDelegate.recordingsSchedule
+    var isCopyingRecordings = false
+    var unfinishedDeletes = 0 {
+        didSet { backupRemovalCheck.historyChanged() }
+    }
+    var recordingsRoundEndedAt: Date?
+    let welcomeResume = WelcomeResume()
+    var restoreChoice: RestoreChoice {
+        get { welcomeResume.choice }
+        set { welcomeResume.choice = newValue }
+    }
+    let fullBackupWindow = FullBackupWindow()
+    let secretClipboard = SecretClipboard()
     var todayReadAt: Date?
+    var isReadingToday = false
     var backupCheckDue = Date.distantPast
+    let backupRemovalCheck = BackupRemovalCheck()
+    var databaseSchema: Int?
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     lazy var localUpdates = LocalUpdateMonitor.enrolled(in: dataDirectory)
     lazy var appUpdater = AppUpdater.live()
@@ -97,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         -> Bool
     {
         if OnboardingWindow.shared(for: dataDirectory).bringForwardIfVisible() { return false }
-        openSearchPage()
+        handle(controller.state.reopenAction)
         return false
     }
 
@@ -119,11 +164,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
         statusWriter.write(controller.state)
+        setUpGoogleDrive()
+        restoreChoice = RestoreChoice(isWaiting: holdForRestoreChoice())
+        if restoreChoice.isWaiting { HistoryBackup.clearLeftovers(in: dataDirectory) }
         showOnboardingIfNeeded(previous: statusWriter.previousRun)
         attachLifecycle()
+        remoteAccess.endLeftover()
         startHousekeeping()
-        setUpGoogleDrive()
-        start()
+        if !restoreChoice.isWaiting { start() }
         wireAppUpdater()
         followAppUpdater()
         watchForOtherCopy()
@@ -135,7 +183,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
-        window.showIfNeeded(controller: controller, previous: previous)
+        window.isSetupUnfinished = { [weak self] in
+            self?.controller.state.isSetupUnfinished == true
+        }
+        welcomeResume.start = { [weak window] in window?.startAfterResuming() }
+        window.restore =
+            restoreChoice.isWaiting ? { [weak self] in self?.showRestore() } : nil
+        window.onClosed = { [weak self] in
+            if self?.restoreChoice.welcomeClosed() == true { self?.start() }
+        }
+        let opened = window.showIfNeeded(controller: controller, previous: previous)
+        if !opened { _ = restoreChoice.welcomeClosed() }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -148,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meetings.shutdown()
         meetingPrompt.dismiss()
         meetingNotes.forget()
+        secretClipboard.clear()
         contextRange.shutdown()
         housekeeping?.invalidate()
         updateRequestPoll?.invalidate()
@@ -175,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func start(automatic: Bool = false) {
+        guard !restoreChoice.holdsStart else { return }
         guard !isStarting else {
             startsAgain = startsAgain || !automatic
             return
@@ -187,6 +247,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cleanupDates.launched()
         Task {
             defer { finishStart() }
+            await Task.detached {
+                HistoryBackup.clearLeftovers(in: directory)
+            }.value
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 if !automatic { registerHotKeys(config.hotKeys) }
@@ -202,20 +265,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
                 try ConfigFile.useSavedExclusions(in: &context)
+                if ConfigFile.exists(in: directory) {
+                    try ConfigFile.useSavedLimits(in: &context)
+                }
                 let live = try makeSources(context: context)
+                databaseSchema = try? context.database.schemaVersion()
                 self.context = context
                 todayReadAt = nil
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
                 let pending = (try? context.database.hasPendingBackupRemoval()) != false
+                let hasEverSaved = try? context.database.hasEverSaved()
                 controller.update {
                     $0.isDatabaseOpen = true
                     $0.openFailure = nil
                     $0.initialPauseUnconfirmed = false
                     $0.backupRemovalPending = pending
+                    $0.hasEverSaved = hasEverSaved
+                    $0.learnEarlierHistory(nil)
                 }
                 startupRecovery = nil
+                signOutAfterAnUnfinishedSetup()
                 findEarlierRecordings()
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
@@ -252,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 logger.error("open failed: \(String(describing: error), privacy: .public)")
             }
+            Task { await refreshFullBackup() }
         }
     }
 
@@ -339,18 +411,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard pendingFallbackRefresh !== sources else { return }
             pendingFallbackRefresh = sources
         }
-        Task {
-            let lines = await sources.statusLines()
+        quietWatch.ask({ await sources.statusLines() }) { [weak self] lines in
+            guard let self else { return }
             if fallback, pendingFallbackRefresh === sources { pendingFallbackRefresh = nil }
             guard self.sources === sources else { return }
             if let lastSourceRefresh, lastSourceRefresh > now { return }
             lastSourceRefresh = now
             lifecycleCoordinator.sourceLinesRead(lines, from: sources)
             let isHeld = context?.exclusions.isChanging == true
-            if lines != controller.state.sourceLines || isHeld != controller.state.screenIsHeld {
+            let isPartial = chosenAppsWatch.current()
+            if lines != controller.state.sourceLines || isHeld != controller.state.screenIsHeld
+                || isPartial != controller.state.readsOnlyChosenApps
+            {
                 controller.update {
                     $0.sourceLines = lines
                     $0.screenIsHeld = isHeld
+                    $0.readsOnlyChosenApps = isPartial
                 }
             }
         }
@@ -367,7 +443,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
+        welcomeResume.stateChanged(state)
         ownWindowScene.follow(state.control)
+        quietWatch.expect(state.expectedWork)
         updateRemoteAccess(state)
         meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }
@@ -398,7 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
         handledUpdateStop = observation.initial.updateStop?.requestedAt
-        controller.controlChanged(observation.initial)
+        controller.follow(observation)
     }
 
     private func followRequest(_ state: RecordingState) {

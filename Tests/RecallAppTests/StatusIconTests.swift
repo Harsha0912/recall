@@ -24,7 +24,8 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
     #expect(icons[1].glyph == .recording)
     #expect(icons[2].glyph == .paused)
     #expect(
-        icons[5].tooltip == "Recall stopped: something went wrong. Check Settings → Status."
+        icons[5].tooltip
+            == "Recall couldn’t save the screen’s text: something went wrong. Check Settings → Status."
     )
 }
 
@@ -257,4 +258,16 @@ func limitedSystemAudioWarnsWithoutExposingSourceDetails(line: String) {
     state.control.isAway = true
     panel.update(state, search: nil)
     #expect(panel.systemAudioWarning == nil)
+}
+
+@Test func oneFailedReadIsNotCalledAStop() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .failed("Synthetic failure")
+    #expect(!StatusIconModel(state: state).tooltip.contains("Recall stopped"))
+    state.openFailure = "Synthetic failure"
+    #expect(StatusIconModel(state: state).tooltip.hasPrefix("Recall stopped: "))
+    state.openFailure = nil
+    state.quitCleanupPending = true
+    #expect(StatusIconModel(state: state).tooltip.hasPrefix("Recall stopped: "))
 }

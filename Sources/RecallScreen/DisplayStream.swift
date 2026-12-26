@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreMedia
 import Foundation
+import RecallCore
 import ScreenCaptureKit
 import OSLog
 
@@ -53,24 +54,33 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     func start() async throws {
         try await stream.startCapture()
         guard lock.withLock({ onFrame != nil }) else {
-            try? await stream.stopCapture()
+            await endCapture()
             throw CancellationError()
         }
         if steady { startSteady() }
     }
 
     func stop() async {
-        let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "visual")
         do {
             try stream.removeStreamOutput(self, type: .screen)
         } catch {
-            logger.error("Could not detach the display output")
+            Self.log(error, "Could not detach the display output")
         }
+        await endCapture()
+    }
+
+    private func endCapture() async {
         do {
             try await stream.stopCapture()
         } catch {
-            logger.error("Could not confirm the display stream stopped")
+            Self.log(error, "Could not confirm the display stream stopped")
         }
+    }
+
+    private static func log(_ error: any Error, _ problem: StaticString) {
+        Logger(subsystem: "io.github.harsha0912.recall", category: "visual").error(
+            "\(problem, privacy: .public): \(errorNumber(error), privacy: .public)"
+        )
     }
 
     func rest(_ resting: Bool) async {

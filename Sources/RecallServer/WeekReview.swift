@@ -85,7 +85,8 @@ enum WeekReview {
         let rest = ranked.dropFirst(projectLimit)
         if !rest.isEmpty {
             let seconds = rest.reduce(0.0) { $0 + $1.value }
-            lines.append("- \(rest.count) more projects: \(DayRecap.onScreen(seconds))")
+            let projects = rest.count == 1 ? "project" : "projects"
+            lines.append("- \(rest.count) more \(projects): \(DayRecap.onScreen(seconds))")
         }
         if rollup.unassigned > 0 {
             lines.append("- \(noProject): \(DayRecap.onScreen(rollup.unassigned))")

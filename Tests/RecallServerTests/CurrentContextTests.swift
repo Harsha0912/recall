@@ -176,6 +176,37 @@ private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeI
     #expect(note == "Nothing was recorded in the last 30 minutes.")
 }
 
+@Test func currentContextLeavesOutASingleEntryWithoutAPlural() {
+    let visits = (1...3).map { index in
+        WindowVisit(
+            app: "Editor",
+            windowTitle: "Page \(index) " + String(repeating: "of many words ", count: 12),
+            url: nil,
+            firstSeen: at(10, index),
+            lastSeen: at(10, index)
+        )
+    }
+    let onScreen = Dictionary(
+        uniqueKeysWithValues: visits.map {
+            (DayRecap.WindowKey(app: $0.app, title: $0.windowTitle, url: $0.url), 60.0)
+        }
+    )
+    let last = (200...700).compactMap { bytes in
+        RecallQueries.currentContext(
+            minutes: 30,
+            visits: visits,
+            onScreen: onScreen,
+            searches: [],
+            byteLimit: bytes,
+            timeZone: utc
+        ).split(separator: "\n").last.map(String.init)
+    }
+    let ending = "get_recent_activity and get_web_searches list"
+    #expect(last.contains("1 more entry left out; \(ending) it."))
+    #expect(last.contains("2 more entries left out; \(ending) them."))
+    #expect(!last.contains { $0.hasPrefix("1 more entries") })
+}
+
 @Test func currentContextListsThePullRequestsAndTicketsOpenRecently() {
     let note = RecallQueries.currentContext(
         minutes: 30,
@@ -630,8 +661,14 @@ private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
         lastCaptureAt: at(9, 40),
         writtenAt: at(9, 40)
     )
-    func warning(stale: Bool = false, now: Date = at(10, 0)) -> String? {
-        RecallQueries.captureWarning(status, isStale: stale, now: now, timeZone: utc)
+    func warning(stale: Bool = false, open: Bool = false, now: Date = at(10, 0)) -> String? {
+        RecallQueries.captureWarning(
+            status,
+            isStale: stale,
+            isOpen: open,
+            now: now,
+            timeZone: utc
+        )
     }
 
     #expect(warning() == nil)
@@ -644,6 +681,10 @@ private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
             == "Note: Recall.app is not running, so nothing after Fri Nov 28 09:40 "
             + "was recorded."
     )
+    #expect(warning(stale: true, open: true)?.contains("open but not answering") == true)
+    status.message = "Recall hasn’t looked at the screen since 9:41"
+    #expect(warning() == "Note: Recall hasn’t looked at the screen since 9:41.")
+    status.message = nil
     status.state = .paused
     status.pausedUntil = at(10, 15)
     #expect(

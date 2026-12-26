@@ -2,11 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
 
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -151,6 +151,7 @@ jobs:
         run: /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
 
       - name: Save the build folder
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: .build

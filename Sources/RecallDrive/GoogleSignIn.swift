@@ -74,7 +74,7 @@ public struct GoogleSignIn: Sendable {
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "access_type", value: "offline"),
-            URLQueryItem(name: "prompt", value: "consent"),
+            URLQueryItem(name: "prompt", value: "select_account consent"),
         ]
         guard let url = parts.url else { throw SignInError.badAddress }
         return url

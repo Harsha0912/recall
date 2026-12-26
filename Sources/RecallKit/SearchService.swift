@@ -103,7 +103,11 @@ public struct SearchService: Sendable {
         let items = lists.fused(
             limit: request.limit,
             groupingSpeech: request.groupsRepeatedSpeech,
-            query: request.query
+            query: request.query,
+            newerFirst: request.newerFirst,
+            lastWordUnfinished: Self.looksForLongerWords(request),
+            realMatchesFirst: request.realMatchesFirst,
+            now: request.askedAt ?? Date()
         )
         if note == nil, lists.onlyWeakMatches(items) {
             note = Self.weakMatchNote
@@ -115,38 +119,129 @@ public struct SearchService: Sendable {
         let candidates = Self.candidates(for: request)
         let keywords =
             request.matchLastWordPrefix && !request.phrase ? request.query + "*" : request.query
+        let words = request.phrase ? "" : request.query
         if request.searchesScreen {
-            let hits = try database.moments.search(
-                keywords,
-                limit: candidates,
-                app: request.app,
-                since: request.since,
-                until: request.until,
-                mentioning: request.titleOrURLContains,
-                phrase: request.phrase
-            )
+            let hits = try screenHits(keywords, candidates, for: request)
             lists.add(
-                hits.map { (.screen($0.moment), $0.snippet) },
+                hits.best.map { (.screen($0.moment), $0.snippet) },
                 foundBy: .keyword,
-                query: request.phrase ? "" : request.query
+                query: words
             )
+            lists.addUnranked(hits.newest.map { (.screen($0.moment), $0.snippet) })
+            let sources = (hits.best + hits.newest).map { SearchItem.Source.screen($0.moment) }
+            if missesWholeWords(sources, best: hits.best.count, for: request) {
+                let whole = try database.moments.search(
+                    request.query,
+                    limit: request.limit,
+                    app: request.app,
+                    since: request.since,
+                    until: request.until,
+                    mentioning: request.titleOrURLContains
+                )
+                lists.addUnranked(whole.map { (.screen($0.moment), $0.snippet) })
+            }
         }
         try Task.checkCancellation()
         if request.searchesAudio {
-            let hits = try database.transcripts.search(
-                keywords,
-                limit: candidates,
-                since: request.since,
-                until: request.until,
-                speaker: request.speaker,
-                phrase: request.phrase
-            )
+            let hits = try speechHits(keywords, candidates, for: request)
             lists.add(
-                hits.map { (.audio($0.record), $0.snippet) },
+                hits.best.map { (.audio($0.record), $0.snippet) },
                 foundBy: .keyword,
-                query: request.phrase ? "" : request.query
+                query: words
+            )
+            lists.addUnranked(hits.newest.map { (.audio($0.record), $0.snippet) })
+            let sources = (hits.best + hits.newest).map { SearchItem.Source.audio($0.record) }
+            if missesWholeWords(sources, best: hits.best.count, for: request) {
+                let whole = try database.transcripts.search(
+                    request.query,
+                    limit: request.limit,
+                    since: request.since,
+                    until: request.until,
+                    speaker: request.speaker
+                )
+                lists.addUnranked(whole.map { (.audio($0.record), $0.snippet) })
+            }
+        }
+    }
+
+    private func missesWholeWords(
+        _ found: [SearchItem.Source],
+        best: Int,
+        for request: SearchRequest
+    ) -> Bool {
+        guard request.realMatchesFirst, best == Self.candidates(for: request),
+            Self.looksForLongerWords(request), SearchQuery.looksUpLastWord(of: request.query),
+            let word = NewerFirst.lastWord(of: request.query)
+        else { return false }
+        var whole = 0
+        for source in found where NewerFirst.has(word, in: source) {
+            whole += 1
+            if whole == request.limit { return false }
+        }
+        return true
+    }
+
+    private static func looksForLongerWords(_ request: SearchRequest) -> Bool {
+        request.matchLastWordPrefix && !request.phrase
+            && SearchQuery.looksUpLastWord(of: request.query + "*")
+    }
+
+    private func screenHits(
+        _ keywords: String,
+        _ candidates: Int,
+        for request: SearchRequest
+    ) throws -> BestAndNewest<SearchHit> {
+        guard request.newerFirst > 0 else {
+            return BestAndNewest(
+                best: try database.moments.search(
+                    keywords,
+                    limit: candidates,
+                    app: request.app,
+                    since: request.since,
+                    until: request.until,
+                    mentioning: request.titleOrURLContains,
+                    phrase: request.phrase
+                )
             )
         }
+        return try database.moments.bestAndNewest(
+            keywords,
+            best: candidates,
+            newest: request.limit,
+            app: request.app,
+            since: request.since,
+            until: request.until,
+            mentioning: request.titleOrURLContains,
+            phrase: request.phrase
+        )
+    }
+
+    private func speechHits(
+        _ keywords: String,
+        _ candidates: Int,
+        for request: SearchRequest
+    ) throws -> BestAndNewest<TranscriptHit> {
+        guard request.newerFirst > 0 else {
+            return BestAndNewest(
+                best: try database.transcripts.search(
+                    keywords,
+                    limit: candidates,
+                    since: request.since,
+                    until: request.until,
+                    speaker: request.speaker,
+                    phrase: request.phrase
+                )
+            )
+        }
+        return try database.transcripts.bestAndNewest(
+            keywords,
+            best: candidates,
+            newest: request.limit,
+            since: request.since,
+            until: request.until,
+            speaker: request.speaker,
+            phrase: request.phrase
+        )
     }
 
     static func candidates(for request: SearchRequest) -> Int {

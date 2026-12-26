@@ -45,7 +45,7 @@ final class MomentDetailModel {
     private(set) var screen: TimelineScreen?
     private(set) var screenFrame: TimelineFrame?
     private(set) var localPicture: LocalPicture?
-    @ObservationIgnored private(set) var isSaved: @MainActor () -> Bool = { false }
+    @ObservationIgnored private(set) var isSaved: @MainActor () throws -> Bool = { false }
     private var localDisplays: Set<UInt32> = []
     private var localScreen = LocalPlayScreen()
     private var localAsked: (token: UUID, time: Date)?
@@ -134,7 +134,7 @@ final class MomentDetailModel {
             captured = layout
             snapshot = loaded
             isSaved = {
-                TimelineEvidence.isSaved(item.source, database: context.database)
+                try TimelineEvidence.checkSaved(item.source, database: context.database)
             }
             loading = false
             switch item.source {
@@ -175,14 +175,18 @@ final class MomentDetailModel {
             }
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
-            showGone()
+            close(saying: OpeningProblem.moment.message(after: error))
         }
     }
 
     private func showGone() {
+        close(saying: "This moment is no longer available.")
+    }
+
+    private func close(saying text: String) {
         stop()
         loading = false
-        message = "This moment is no longer available."
+        message = text
     }
 
     func watch(item: SearchItem, context: CaptureContext, every interval: Duration = .seconds(2))
@@ -318,7 +322,7 @@ final class MomentDetailModel {
         } catch {
             guard !Task.isCancelled, token == imageID, canAccess() else { return }
             frameLoading = false
-            previewMessage = "This frame is no longer available."
+            previewMessage = OpeningProblem.frame.message(after: error)
         }
     }
 
@@ -349,7 +353,7 @@ final class MomentDetailModel {
             position = 0
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
-            audioMessage = "Audio is no longer available. Your transcript is still here."
+            audioMessage = OpeningProblem.audio(after: error)
         }
     }
 
@@ -408,7 +412,7 @@ final class MomentDetailModel {
             image = nil
             frameLoading = false
             waitingForFrames = false
-            previewMessage = "The screen for this speech is no longer available."
+            previewMessage = OpeningProblem.speechScreen
         }
     }
 
@@ -468,7 +472,7 @@ final class MomentDetailModel {
                     return
                 }
                 self.frameLoading = false
-                self.previewMessage = "This frame is no longer available."
+                self.previewMessage = OpeningProblem.frame.message(after: error)
             }
         }
     }
@@ -519,7 +523,7 @@ final class MomentDetailModel {
                 }
                 self.localAsked = (UUID(), time)
                 self.frameLoading = false
-                self.previewMessage = "This screen is no longer available."
+                self.previewMessage = OpeningProblem.localScreen
             }
         }
     }

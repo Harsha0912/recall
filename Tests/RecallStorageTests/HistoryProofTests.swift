@@ -56,6 +56,62 @@ struct HistoryProofTests {
         #expect(try shared.holdsHistory(before: cutoff))
     }
 
+    @Test(arguments: ["screen", "transcript", "audio", "video", "pin"])
+    func aLibraryRemembersThatItOnceSavedSomething(kind: String) throws {
+        let temp = try TempDatabase()
+        let database = try temp.openDatabase()
+        #expect(try !database.hasEverSaved())
+        let now = Date()
+        switch kind {
+        case "screen":
+            try database.moments.insert(
+                makeMoment("generated screen", at: now.timeIntervalSince1970)
+            )
+        case "transcript":
+            _ = try database.transcripts.insert(transcript(at: now))
+        case "video":
+            _ = try database.video.insertSegment(
+                VideoSegment(
+                    displayID: 1,
+                    file: "generated.mov.enc",
+                    startedAt: now,
+                    endedAt: now.addingTimeInterval(5),
+                    bytes: 10,
+                    width: 10,
+                    height: 10
+                )
+            )
+        case "pin":
+            _ = try database.pins.insert(Pin(time: now, app: "Notes", title: "Generated"))
+        default:
+            _ = try database.audioSegments.insert(
+                AudioSegment(
+                    stream: .mic,
+                    file: "generated.m4a",
+                    startedAt: now,
+                    endedAt: now.addingTimeInterval(5),
+                    bytes: 10
+                )
+            )
+        }
+        #expect(try database.hasEverSaved())
+        guard ["screen", "transcript"].contains(kind) else { return }
+        _ = try database.deleteRecords(from: .distantPast, to: .distantFuture)
+        #expect(try database.moments.count() == 0)
+        #expect(try database.transcripts.count() == 0)
+        #expect(try temp.openDatabase().hasEverSaved())
+    }
+
+    @Test func aLibraryWhoseTextAllAgedOutOnceSavedSomething() throws {
+        let temp = try TempDatabase()
+        let database = try temp.openDatabase()
+        let old = Date().addingTimeInterval(-100 * 86_400)
+        try database.moments.insert(makeMoment("generated old", at: old.timeIntervalSince1970))
+        _ = try database.deleteTextWithCopies(before: Date(), copiesBefore: Date())
+        #expect(try database.moments.count() == 0)
+        #expect(try temp.openDatabase().hasEverSaved())
+    }
+
     @Test func aFreshLibraryThatRecordsAfterTheCutoffDoesNotCount() throws {
         let database = try TempDatabase().openDatabase()
         let cutoff = Date()

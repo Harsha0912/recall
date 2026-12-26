@@ -267,25 +267,7 @@ struct AudioSegmentSaver: Sendable {
         var kept: [AudioSegment.Identity: AudioSegment] = [:]
         var rows: [AudioSegment] = []
         do {
-            (kept, rows) = try database.inTransaction { [older] in
-                var kept: [AudioSegment.Identity: AudioSegment] = [:]
-                var rows: [AudioSegment] = []
-                for identity in targets {
-                    let hasWords = try database.transcripts.hasTranscript(
-                        audioSegmentID: identity.id,
-                        from: .distantPast,
-                        to: .distantFuture
-                    )
-                    let row = try database.audioSegments.delete(
-                        id: identity.id,
-                        matchingFile: identity.file
-                    )
-                    if let row { rows.append(row) }
-                    guard row != nil, !hasWords, let part = older[identity] else { continue }
-                    kept[identity] = try database.audioSegments.insert(part)
-                }
-                return (kept, rows)
-            }
+            (rows, kept) = try database.deleteDroppedSound(targets, keeping: older)
         } catch {
             failures.append(error)
             rows = segments.compactMap { try? database.audioSegments.segment(id: $0.id) }

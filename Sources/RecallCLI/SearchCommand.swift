@@ -56,7 +56,7 @@ struct SearchCommand: AsyncParsableCommand {
             limit: limit
         )
         guard let database = try RecallDatabase.openForClaude(in: data.directory) else {
-            print(json ? "[]" : "No recordings yet.")
+            print(json ? "[]" : MissingHistory.line(in: data.directory))
             return
         }
         let setup = try MeaningSetup.load(dataDirectory: data.directory)

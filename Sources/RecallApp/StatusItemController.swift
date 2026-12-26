@@ -233,6 +233,7 @@ final class StatusMenuRenderer: NSObject {
             case .openSettings, .chooseUpdates: line.image = image("gearshape")
             case .settings, .explainOtherCopy:
                 line.image = image("exclamationmark.triangle")
+            case .finishSetup: line.image = image("checklist")
             case .retry: line.image = image("arrow.clockwise")
             case .quit: line.image = image("power")
             default: break

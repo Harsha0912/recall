@@ -180,6 +180,9 @@ public final class RecallDatabase: @unchecked Sendable {
         if found == 0 {
             try Schema.markFreePagesScrubbed(database)
         }
+        if try Schema.hasTable("backup_line", in: database) {
+            database.hasDamagedBackupTables = BackupLine.isDamaged(at: databaseURL, key: key)
+        }
         let after = HistoryFileID(path: databaseURL.path)
         return (database, before == after ? after : nil)
     }

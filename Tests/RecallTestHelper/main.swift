@@ -3,6 +3,7 @@ import RecallCore
 import RecallStorage
 
 let arguments = CommandLine.arguments
+startItselfIfAsked(arguments)
 guard arguments.count == 5 else {
     print("usage: RecallTestHelper <command> <data folder> <keys folder> <go file>")
     exit(2)
@@ -62,6 +63,15 @@ do {
         try deleteRecent(in: dataDirectory, keyStore: keyStore, environment: environment)
     case "clean-up":
         try cleanUp(in: dataDirectory, keyStore: keyStore, environment: environment)
+    case "back-up", "turn-off":
+        try backUpOrTurnOff(
+            arguments[1],
+            in: dataDirectory,
+            keyStore: keyStore,
+            environment: environment
+        )
+    case "restore":
+        try restoreHistory(in: dataDirectory, keyStore: keyStore, environment: environment)
     default:
         print("error: unknown command \(arguments[1])")
         exit(2)

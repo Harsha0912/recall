@@ -11,6 +11,11 @@ struct AXElementNode: AccessibilityNode {
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
     var placeholder: String? { string(kAXPlaceholderValueAttribute) }
+    var isInGecko: Bool {
+        var processID: pid_t = 0
+        guard AXUIElementGetPid(element, &processID) == .success else { return true }
+        return GeckoBrowser.owns(processID: processID)
+    }
     var valueRead: AttributeRead { readString(kAXValueAttribute) }
     var titleRead: AttributeRead { readString(kAXTitleAttribute) }
     var labelRead: AttributeRead { readString(kAXDescriptionAttribute) }

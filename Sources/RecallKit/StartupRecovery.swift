@@ -67,6 +67,6 @@ public struct StartupRecovery: Sendable {
     }
 
     private static func copies(in directory: URL) -> Set<String>? {
-        (try? DatabaseUpgrade.listBackups(in: directory)).map { Set($0.map(\.name)) }
+        (try? DatabaseUpgrade.copies(in: directory)).map { Set($0.map(\.name)) }
     }
 }

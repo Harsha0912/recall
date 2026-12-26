@@ -1,6 +1,8 @@
 import Darwin
 import Foundation
+import RecallKit
 import Security
+import os
 
 enum FunnelProblem: Error {
     case unavailable, offline, permission, occupied, changed, differentHost
@@ -137,6 +139,7 @@ struct FunnelDriver: Sendable {
     var check: Duration = .seconds(45)
     var startup: Duration = .milliseconds(400)
     var shutdown: Duration = .milliseconds(150)
+    var endLeftover: @Sendable () async -> Void = {}
 }
 
 @MainActor
@@ -148,13 +151,13 @@ final class RemoteFunnel {
     private var expectedHost: String?
     private(set) var host: String?
 
-    init(expectedHost: String? = nil, driver: FunnelDriver = .live) {
+    init(expectedHost: String? = nil, driver: FunnelDriver) {
         self.expectedHost = expectedHost
         self.driver = driver
     }
 
     static func proposedHost() async throws -> String {
-        try await FunnelAddress.checkedHost(FunnelDriver.live.status())
+        try await FunnelAddress.checkedHost(FunnelDriver.currentStatus())
     }
 
     func start(port: UInt16, changed: @escaping @MainActor (String) -> Void) {
@@ -167,6 +170,7 @@ final class RemoteFunnel {
                         throw FunnelProblem.differentHost
                     }
                     expectedHost = address.host
+                    await driver.endLeftover()
                     guard try await driver.routes().free else { throw FunnelProblem.occupied }
                     try Task.checkCancellation()
                     let process = try driver.launch(port)
@@ -234,6 +238,7 @@ final class RemoteFunnel {
         for _ in 0..<35 {
             guard ContinuousClock.now < deadline else { return false }
             if !lifetime.running {
+                await driver.endLeftover()
                 guard let map = try? await driver.routes(), let published else { return false }
                 if !map.forwards(to: published) {
                     self.published = nil
@@ -252,14 +257,16 @@ private final class FunnelWorker: FunnelLifetime {
     private let pipe = Pipe()
     var running: Bool { process.isRunning }
 
-    init(port: UInt16) throws {
+    init(port: UInt16, record: URL) throws {
         guard let binary = Bundle.main.executableURL else { throw FunnelProblem.unavailable }
         process.executableURL = binary
         process.arguments = [FunnelDriver.flag, String(getpid()), String(port)]
         process.standardInput = pipe
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        process.environment = FunnelDriver.environment
+        process.environment = FunnelDriver.environment.merging(
+            [FunnelDriver.recordKey: record.path]
+        ) { $1 }
         try process.run()
     }
 
@@ -269,6 +276,7 @@ private final class FunnelWorker: FunnelLifetime {
 
 extension FunnelDriver {
     fileprivate static let flag = "--remote-mcp-link"
+    fileprivate static let recordKey = "RECALL_REMOTE_LINK_RECORD"
     private static let cli = URL(
         fileURLWithPath: "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
     )
@@ -276,14 +284,39 @@ extension FunnelDriver {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TAILSCALE_BE_CLI": "1", "HOME": NSHomeDirectory(),
     ]
 
-    static let live = FunnelDriver(
-        status: { try await inspect(["status", "--peers=false", "--json"]) },
-        routes: {
-            let data = try await inspect(["serve", "status", "--json"])
-            return try JSONDecoder().decode(FunnelMap.self, from: data)
-        },
-        launch: { try FunnelWorker(port: $0) }
-    )
+    static func live(in directory: URL) -> FunnelDriver {
+        let record = RemoteLinkLeftover.file(in: directory)
+        return FunnelDriver(
+            status: { try await currentStatus() },
+            routes: {
+                let data = try await inspect(["serve", "status", "--json"])
+                return try JSONDecoder().decode(FunnelMap.self, from: data)
+            },
+            launch: { try FunnelWorker(port: $0, record: record) },
+            endLeftover: { await endLeftover(in: directory) }
+        )
+    }
+
+    static func currentStatus() async throws -> Data {
+        try await inspect(["status", "--peers=false", "--json"])
+    }
+
+    private static func leftover(_ record: URL) -> RemoteLinkLeftover {
+        RemoteLinkLeftover(file: record, program: cli.path)
+    }
+
+    static func endLeftover(in directory: URL) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let outcome = leftover(RemoteLinkLeftover.file(in: directory)).end()
+                if outcome != .nothing {
+                    Logger(subsystem: "io.github.harsha0912.recall", category: "remote")
+                        .log("link left behind: \(String(describing: outcome), privacy: .public)")
+                }
+                continuation.resume()
+            }
+        }
+    }
 
     private static func tool(_ arguments: [String]) throws -> Process {
         var code: SecStaticCode?
@@ -357,6 +390,7 @@ extension FunnelDriver {
         var info = stat()
         guard args.count == 4, parent > 1, args[2] == String(parent),
             let port = UInt16(args[3]), port >= 1024,
+            let record = ProcessInfo.processInfo.environment[recordKey], record.hasPrefix("/"),
             fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
             sameExecutable(as: parent)
         else { exit(EXIT_FAILURE) }
@@ -364,12 +398,18 @@ extension FunnelDriver {
         do {
             let process = try tool(["funnel", "--https=8443", "http://127.0.0.1:\(port)"])
             guard getppid() == parent, poll(&input, 1, 0) == 0 else { exit(EXIT_FAILURE) }
+            let own = leftover(URL(fileURLWithPath: record))
             try process.run()
+            do { try own.note(process.processIdentifier) } catch {
+                terminate(process)
+                exit(EXIT_FAILURE)
+            }
             while process.isRunning && getppid() == parent {
                 let n = poll(&input, 1, 250)
                 if n > 0 || (n < 0 && errno != EINTR) { break }
             }
             terminate(process)
+            if !process.isRunning { own.forget(process.processIdentifier) }
             exit(EXIT_SUCCESS)
         } catch { exit(EXIT_FAILURE) }
     }

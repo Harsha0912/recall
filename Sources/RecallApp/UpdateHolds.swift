@@ -88,6 +88,18 @@ enum UpdateWait: Equatable, Sendable {
         return idle >= quietInput && !interacting ? nil : .userActive
     }
 
+    static let longestGap: TimeInterval = 2 * 60
+
+    static func needsAGap(
+        appUpdate: Bool,
+        waitingFor: UpdateWait?,
+        localUpdate: Bool,
+        sinceLastRound: TimeInterval?
+    ) -> Bool {
+        guard let sinceLastRound, (0..<longestGap).contains(sinceLastRound) else { return false }
+        return localUpdate || appUpdate && [nil, .busy, .checkingClients].contains(waitingFor)
+    }
+
     static func keepingPause(_ control: RecordingControl) -> UpdateWait? {
         control.holdsUnsavedPause ? .unsavedPause : nil
     }

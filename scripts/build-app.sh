@@ -114,7 +114,7 @@ cat >"$CONTENTS/Info.plist" <<PLIST
     <true/>
     <!-- The text macOS shows when Recall first asks for the microphone. -->
     <key>NSMicrophoneUsageDescription</key>
-    <string>Recall records your microphone so you can search what was said. The audio and its transcript stay encrypted on this Mac.</string>
+    <string>Recall records what the microphone hears so you can search what was said. It’s saved encrypted on this Mac. AI apps you connect and backups you turn on can take copies elsewhere.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>When you choose Calendar suggestions, Recall checks events during a meeting for its title and invited names. You can enter them yourself instead.</string>
     <key>NSHumanReadableCopyright</key>

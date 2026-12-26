@@ -57,7 +57,8 @@ final class AppStatusWriter {
     }
 
     func refreshStartupIfDue(_ state: MenuState, now: Date = Date()) {
-        guard state.isSetupPending, heartbeatDue(at: now) else { return }
+        guard state.isSetupPending || state.shownQuietStop != nil, heartbeatDue(at: now)
+        else { return }
         write(state, now: now)
     }
 

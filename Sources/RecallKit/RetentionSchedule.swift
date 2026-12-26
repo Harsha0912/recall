@@ -39,6 +39,10 @@ public struct RetentionSchedule: Equatable, Sendable {
     }
 
     public mutating func finished(_ report: RetentionReport, startedAt date: Date) {
+        guard !report.isHeld else {
+            (mark, limitNote, deletion) = (nil, nil, nil)
+            return
+        }
         deletion = report.budget?.deletionNote(calendar: .current, locale: .current) ?? deletion
         guard let budget = report.budget, budget.after > 0 else { return }
         limitNote = deletion.flatMap(report.withAdvice)

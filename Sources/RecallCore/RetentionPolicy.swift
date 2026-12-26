@@ -44,7 +44,9 @@ public struct RetentionPolicy: Equatable, Sendable {
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> RetentionPolicy {
         let defaults = TierDefaults.forTier(config.transcriptionTier.resolved(for: hardware))
         return RetentionPolicy(
-            videoDays: config.visualRecord.retentionDays ?? defaults.videoRetentionDays,
+            videoDays: config.visualRecord.retentionDays
+                ?? (config.isRestored
+                    ? TierDefaults.longestVideoDays : defaults.videoRetentionDays),
             audioDays: config.audio.retentionDays ?? defaults.audioRetentionDays,
             textDays: config.storage.textRetentionDays ?? defaultTextDays,
             budgetBytes: Int64(

@@ -68,6 +68,9 @@ extension AppDelegate {
         noteMenuBarItem()
         updateAppHides()
         stopIfDatabaseIsGone()
+        if controller.state.hasEverSaved == false, let database = context?.database {
+            Task { await controller.noticeFirstSave(in: database) }
+        }
         lifecycleCoordinator.reconcile()
         updateRemoteAccess(controller.state)
         if lifecycleCoordinator.running, !awayGate.stopsAudio,
@@ -85,10 +88,17 @@ extension AppDelegate {
         }
         if context == nil {
             controller.retryStartupIfDue(startupRecovery) { start(automatic: true) }
+        }
+        if context == nil || controller.state.shownQuietStop != nil {
             statusWriter.refreshStartupIfDue(controller.state)
         }
+        followGoogleDriveSwitch()
         runRetentionIfDue()
-        backUpToGoogleDriveIfDue()
+        forgetOnGoogleDriveIfDue()
+        runFullBackupIfDue()
+        checkRunningBackupIfDue()
+        sendDeletionsIfDue()
+        copyRecordingsIfDue()
         scrubFreePagesIfDue()
         finishPendingPurge()
         readTodayIfDue()
@@ -130,10 +140,12 @@ extension AppDelegate {
     }
 
     private func readTodayIfDue(now: Date = Date()) {
-        guard let moments = context?.database.moments else { return }
+        guard !isReadingToday, let moments = context?.database.moments else { return }
         if let last = todayReadAt, now.timeIntervalSince(last) < 60 { return }
         todayReadAt = now
+        isReadingToday = true
         Task {
+            defer { isReadingToday = false }
             let read = Task.detached(priority: .utility) {
                 try TodaySummary.read(from: moments)
             }
@@ -177,9 +189,10 @@ extension AppDelegate {
     private func scrubFreePagesIfDue() {
         guard isFreePageScrubDue, let database = context?.database else { return }
         isFreePageScrubDue = false
+        isScrubbingFreePages = true
         let hold = appUpdater.hold(.recording)
         let log = logger
-        Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) { [weak self] in
             do {
                 var result = try database.scrubFreePagesOnceIfDue()
                 for _ in 0..<10 where result == .waitingForReaders {
@@ -192,7 +205,12 @@ extension AppDelegate {
                 log.error("free page scrub failed: \(reason, privacy: .public)")
             }
             await hold.release()
+            await self?.freePageScrubEnded()
         }
+    }
+
+    private func freePageScrubEnded() {
+        isScrubbingFreePages = false
     }
 
     private func stopIfDatabaseIsGone() {
@@ -210,6 +228,7 @@ extension AppDelegate {
         remoteAccess.unconfigure()
         stopScreenImages()
         context = nil
+        quietWatch.use(limits: .init(), pictures: nil)
         todayReadAt = nil
         controller.update { $0.markDatabaseLost() }
     }

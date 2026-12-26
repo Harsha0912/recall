@@ -2,20 +2,27 @@ import Foundation
 import RecallCore
 import RecallKit
 
+struct PausedAgain: Error {}
+
 enum OnboardingChoice {
     static func start(
         skipped: [Permission],
         isRelease: Bool = false,
+        onlyIfResumed: Bool = false,
         in dataDirectory: URL
     ) throws {
         let before = OnboardingRecord.load(from: dataDirectory)
         try OnboardingRecord(skipped: skipped, isRelease: isRelease ? true : nil)
             .save(in: dataDirectory)
         do {
+            var isPausedAgain = false
             try RecordingControl(dataDirectory: dataDirectory).update {
+                isPausedAgain = onlyIfResumed && $0.paused
+                guard !isPausedAgain else { return }
                 if before == nil, $0.isIncomplete { $0.useNewInstallDefaults() }
                 $0.paused = false
             }
+            if isPausedAgain { throw PausedAgain() }
         } catch {
             if let before {
                 try? before.save(in: dataDirectory)

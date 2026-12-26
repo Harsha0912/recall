@@ -41,7 +41,7 @@ An enrolled app adds these fields to `app-status.json`:
 | --- | --- |
 | `launchID` | From `RECALL_UPDATE_LAUNCH_ID`, or generated at launch |
 | `updateReady` | The same checks the update menu uses |
-| `databaseSchema` | `PRAGMA user_version` of the database the app has open |
+| `databaseSchema` | `PRAGMA user_version` of the database the app has open, read once when it opens |
 | `lastSavedAt` | The last capture actually saved or updated, not an excluded, unchanged or held result |
 
 The host reports a recorder as running only when every one of these agrees:
@@ -104,7 +104,7 @@ state, not the last heartbeat:
   `forward` only for the source revision, `rollback` only for another one;
 - no call, pause, timed pause, away state or screen capture off, read again
   from `control.json`, with an unreadable file counting as paused;
-- no retention, Google Drive backup or sign-in is running;
+- no retention, Delete Recent, Google Drive backup or sign-in is running;
 - for a forward stop, where its own revision is the enrolled source, it is
   `recording` and passes the update menu's readiness checks. A rollback stop
   skips this, so a candidate whose database failed can still be stopped.

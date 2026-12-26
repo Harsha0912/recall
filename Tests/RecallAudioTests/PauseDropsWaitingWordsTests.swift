@@ -52,7 +52,8 @@ struct PauseDropsWaitingWordsTests {
         let context = try makeTestContext()
         defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
         let database = context.database
-        let began = Date() - 40
+        let (now, steady) = (Date(), ContinuousClock.now)
+        let began = now - 40
         let finished = try insertAudioSegment(database, stream: .mic, startedAt: began - 30)
         try database.transcripts.insert(
             TranscriptRecord(
@@ -98,7 +99,8 @@ struct PauseDropsWaitingWordsTests {
             options: AudioRecorderOptions(streams: [.mic]),
             timing: .fast,
             workFolder: context.dataDirectory.appendingPathComponent("work"),
-            watchesSleep: false
+            watchesSleep: false,
+            recentClips: RecentClips(wallClock: { now }, steadyClock: { steady })
         )
         try await recorder.start()
         mic.push(TestAudio.syllables(seconds: 30.5), startingAt: began)

@@ -89,6 +89,8 @@ extension AppDelegate {
     func updateWorkIdle() -> Bool {
         context != nil && !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
             && googleSignIn == nil && !isFreePageScrubDue && NSApp.modalWindow == nil
+            && !isFullBackupRunning
+            && !isCopyingRecordings && !isScrubbingFreePages && unfinishedDeletes == 0
     }
 
     func followUpdateStop(_ state: RecordingState) {
@@ -126,22 +128,35 @@ extension AppDelegate {
             ready: recording && updateWorkIdle() && !current.backupRemovalPending,
             control: controller.control.currentOrPaused(),
             writesIdle: !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
-                && googleSignIn == nil,
+                && googleSignIn == nil && unfinishedDeletes == 0,
             now: now
         )
     }
 
+    private func readBackupRemovalIfDue() {
+        guard let database = context?.database else { return }
+        backupRemovalCheck.readIfDue(from: database) { [weak self] isPending in
+            guard let self, context?.database === database else { return }
+            showBackupRemoval(isPending)
+        }
+    }
+
+    private func showBackupRemoval(_ isPending: Bool) {
+        guard controller.state.backupRemovalPending != isPending else { return }
+        controller.update { $0.backupRemovalPending = isPending }
+    }
+
     func checkForUpdate(manual: UUID? = nil) {
+        guard let updateSession else {
+            readBackupRemovalIfDue()
+            return
+        }
         if let database = context?.database,
             manual != nil || controller.state.updates != nil || backupCheckDue <= Date()
         {
-            backupCheckDue = Date().addingTimeInterval(30)
-            let pending = (try? database.hasPendingBackupRemoval()) != false
-            if controller.state.backupRemovalPending != pending {
-                controller.update { $0.backupRemovalPending = pending }
-            }
+            backupCheckDue = Date().addingTimeInterval(BackupRemovalCheck.interval)
+            showBackupRemoval((try? database.hasPendingBackupRemoval()) != false)
         }
-        guard let updateSession else { return }
         let state = controller.state
         func idle() -> Bool { ScreenTextSource.secondsSinceLastInput() >= Self.awayAfter }
         func ready() -> Bool {

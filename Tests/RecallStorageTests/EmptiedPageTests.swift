@@ -116,6 +116,29 @@ private func count(_ sql: String, in database: RecallDatabase) throws -> Int {
     )
 }
 
+@Test(arguments: [true, false])
+func anEmptiedPageIsNotAmongTheBestOrNewestMatches(inOnePass: Bool) throws {
+    let database = try TempDatabase().openDatabase()
+    let other = try read("com.example.Other", at: -500, in: database)
+    try read("com.example.Vault", at: 0, until: 1_100, in: database)
+    try film([0.5, 300], in: database)
+    func found() throws -> [UUID] {
+        let matches = try database.moments.bestAndNewest(
+            "app",
+            best: 1,
+            newest: 10,
+            inOnePass: inOnePass
+        )
+        return (matches.best + matches.newest).map(\.moment.id)
+    }
+    #expect(try found().count == 2)
+
+    try database.deleteRecords(from: base + 1_000, to: .distantFuture)
+
+    #expect(try database.moments.count() == 2)
+    #expect(try found() == [other])
+}
+
 @Test func aPageWithoutPicturesLeavesNoEntry() throws {
     let database = try TempDatabase().openDatabase()
     try read("com.example.Vault", at: 0, until: 1_100, in: database)

@@ -4,9 +4,11 @@ import SwiftUI
 struct OnboardingView: View {
     let model: OnboardingModel
     let claudeCommand: String?
+    var onRestore: (() -> Void)?
     let runConnect: @Sendable (ClaudeEntry?) async -> ClaudeConnection
     let onSkip: () -> Void
     let onFinish: () -> Void
+    var screenQuestion = OnboardingAccess.screenQuestion()
 
     @State private var connection: ClaudeConnection?
     @State private var connecting = false
@@ -49,6 +51,10 @@ struct OnboardingView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var canRecordScreen: Bool {
+        model.steps.contains { $0.permission == .screenRecording && $0.isDone }
+    }
+
     private var warning: Color {
         colorScheme == .dark ? .orange : Color(red: 0.7, green: 0.32, blue: 0)
     }
@@ -74,6 +80,8 @@ struct OnboardingView: View {
                             + "You can use local search without an AI app."
                     )
                     .foregroundStyle(.secondary)
+
+                    if let onRestore, model.offersRestore { restoreOffer(onRestore) }
 
                     ForEach(model.steps) { step in
                         OnboardingStepRow(step: step, note: step.note) {
@@ -128,6 +136,12 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if let screenQuestion, canRecordScreen {
+                Text(screenQuestion)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if model.keepsRecording {
                 HStack {
                     Spacer()
@@ -144,6 +158,24 @@ struct OnboardingView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private func restoreOffer(_ onRestore: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Moving from another Mac?").font(.headline)
+                Text(
+                    "Use your Google Drive backup and its recovery code to get your history back. Do "
+                        + "it before you start recording, skip or close this window: after that, "
+                        + "Recall starts a new history and can’t restore here. Need to find your code "
+                        + "first? Leave this window open, or choose Quit in the Recall menu. The offer "
+                        + "is still here when you reopen Recall."
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Restore from Google Drive…", action: onRestore)
+        }
+    }
+
     private var choices: some View {
         HStack {
             Text(
@@ -158,6 +190,7 @@ struct OnboardingView: View {
             Button("Start recording", action: onFinish)
                 .buttonStyle(.borderedProminent)
                 .tint(RecallPalette.button)
+                .disabled(model.hasJustChanged)
         }
     }
 
@@ -243,13 +276,14 @@ struct OnboardingView: View {
 }
 
 struct OnboardingDoneView: View {
-    let shortcut: String?
+    let shortcut: @MainActor () -> String?
     let latestSeen: @MainActor () async -> String?
     let access: @MainActor () -> OnboardingAccess
     let onAction: (MenuAction) -> Void
     let onDone: () -> Void
     var screenQuestion = OnboardingAccess.screenQuestion()
     @State private var seen: String?
+    @State private var currentShortcut: String?
     @State private var current: OnboardingAccess?
 
     private var allowed: OnboardingAccess { current ?? access() }
@@ -269,10 +303,14 @@ struct OnboardingDoneView: View {
                         + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
-            if !allowed.missing.isEmpty {
+            if !allowed.missing.isEmpty || allowed.isPartial {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Access needed").font(.headline)
+                        if allowed.isPartial {
+                            Text(OverrideWords.some).font(.headline)
+                            Text(OverrideWords.partial)
+                        }
+                        if !allowed.missing.isEmpty { Text("Access needed").font(.headline) }
                         ForEach(allowed.missing, id: \.self) { permission in
                             Text(OnboardingAccess.line(for: permission))
                         }
@@ -280,6 +318,11 @@ struct OnboardingDoneView: View {
                             Text(OnboardingAccess.reopenNote)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if let screenQuestion {
+                                Text(screenQuestion)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -287,9 +330,6 @@ struct OnboardingDoneView: View {
                     Button("Review Permissions…") { onAction(.settings(.permissions)) }
                         .keyboardShortcut(allowed.none ? .defaultAction : nil)
                 }
-            }
-            if let screenQuestion, !allowed.missing.contains(.screenRecording) {
-                Text(screenQuestion).fixedSize(horizontal: false, vertical: true)
             }
             if !allowed.missing.contains(.accessibility) {
                 Label(
@@ -305,7 +345,7 @@ struct OnboardingDoneView: View {
                     + "If you connect an AI app, compare its answer with a local result."
             )
             .fixedSize(horizontal: false, vertical: true)
-            if let shortcut {
+            if let shortcut = currentShortcut ?? shortcut() {
                 Text("Press \(shortcut) in any app to search.")
             }
             Text("Pause or delete recent history any time from the Recall menu.")
@@ -325,6 +365,7 @@ struct OnboardingDoneView: View {
         .task {
             while !Task.isCancelled {
                 current = access()
+                currentShortcut = shortcut()
                 seen = await latestSeen()
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -335,10 +376,12 @@ struct OnboardingDoneView: View {
 struct OnboardingAccess: Equatable {
     var missing: [Permission]
     var none: Bool
+    var isPartial = false
 
     init(report: PermissionReport, permissions: [Permission] = Permission.requestable) {
         missing = permissions.filter { report.state(of: $0) != .granted }
         none = !permissions.isEmpty && missing.count == permissions.count
+        isPartial = permissions.contains(where: report.isPartial)
     }
 
     static let reopenNote =
@@ -349,14 +392,15 @@ struct OnboardingAccess: Equatable {
     ) -> String? {
         guard version.majorVersion >= 15 else { return nil }
         return "macOS may ask if Recall can “bypass the system private window picker”. "
-            + "The question comes from macOS. Choose Allow to record your screen and system audio."
+            + "The question comes from macOS. Choose Allow, or Recall can’t record your screen."
     }
 
     static func line(for permission: Permission) -> String {
         switch permission {
         case .accessibility: "Accessibility, for searchable screen text"
-        case .screenRecording: "Screen & System Audio Recording, for video and calls"
-        case .microphone: "Microphone, for your voice"
+        case .screenRecording:
+            "Screen & System Audio Recording, for screen video and optional call sound"
+        case .microphone: "Microphone, for speech it hears"
         }
     }
 }
@@ -369,10 +413,11 @@ struct OnboardingStepRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(step.isDone ? .green : .secondary)
+            Image(systemName: step.isComplete ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(step.isComplete ? .green : .secondary)
                 .font(.title2)
-                .accessibilityLabel(step.isDone ? "Allowed" : "Not allowed yet")
+                .accessibilityLabel(step.isPartial ? OverrideWords.some : "Not granted")
+                .accessibilityHidden(step.isComplete)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
@@ -382,7 +427,10 @@ struct OnboardingStepRow: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            if isNext {
+            if step.isComplete {
+                Text(step.buttonTitle)
+                    .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            } else if isNext {
                 allow.buttonStyle(.borderedProminent).tint(RecallPalette.button)
             } else {
                 allow
@@ -392,7 +440,6 @@ struct OnboardingStepRow: View {
 
     private var allow: some View {
         Button(step.buttonTitle, action: onAllow)
-            .disabled(step.isDone)
             .accessibilityLabel("\(step.title): \(step.buttonTitle)")
     }
 }

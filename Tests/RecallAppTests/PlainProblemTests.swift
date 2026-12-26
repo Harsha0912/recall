@@ -57,7 +57,7 @@ struct PlainProblemTests {
     @Test func aFullDiskSaysWhatHelps() {
         #expect(
             StatusIconModel(state: running(Self.full)).tooltip
-                == "Recall stopped: your disk is full. Free up space on this disk to keep recording."
+                == "Recall couldn’t save the screen’s text: your disk is full. Free up space on this disk to keep recording."
         )
         #expect(
             StatusIconModel(state: opening(Self.full)).tooltip
@@ -77,7 +77,10 @@ struct PlainProblemTests {
     func likelyErrorsReadPlainly(error: any Error, words: String) {
         for state in [running(error), opening(error)] {
             let tooltip = StatusIconModel(state: state).tooltip
-            #expect(tooltip.hasPrefix("Recall stopped: ") && tooltip.contains(words))
+            let start =
+                state.openFailure == nil
+                ? "Recall couldn’t save the screen’s text: " : "Recall stopped: "
+            #expect(tooltip.hasPrefix(start) && tooltip.contains(words))
             for technical in ["SQLite", "Domain=", "/tmp/", "error "] {
                 #expect(!tooltip.contains(technical))
             }
@@ -122,7 +125,7 @@ struct PlainProblemTests {
         let state = running(StorageError.sqlite(code: 1, message: "no such table: x"))
         #expect(
             StatusIconModel(state: state).tooltip
-                == "Recall stopped: something went wrong. Check Settings → Status."
+                == "Recall couldn’t save the screen’s text: something went wrong. Check Settings → Status."
         )
         #expect(state.stateLine == "Error: SQLite error 1: no such table: x")
     }

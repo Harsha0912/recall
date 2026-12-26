@@ -115,6 +115,8 @@ struct ServerCommand: ParsableCommand {
 }
 
 enum ServerSetup {
+    static let modelQuietLimit: Duration = .seconds(5 * 60)
+
     static func port(_ flag: Int?, config: RecallConfig) throws -> Int {
         let chosen = flag ?? config.server.resolvedPort
         guard ServerSettings.portRange.contains(chosen) else {
@@ -152,9 +154,9 @@ enum ServerSetup {
     static func queries(dataDirectory: URL) throws -> RecallQueries {
         let opened = try recordedQueries(dataDirectory: dataDirectory, hidingFromClaude: false)
         guard let queries = opened else {
+            let missing = MissingHistory(in: dataDirectory)
             throw ValidationError(
-                "No recordings yet in \(dataDirectory.path). "
-                    + "Start Recall.app, or run `recall capture --once`, first."
+                "\(missing.line) Folder: \(dataDirectory.path). \(missing.advice)"
             )
         }
         return queries
@@ -180,7 +182,11 @@ enum ServerSetup {
         }
         return RecallQueries(
             database: database,
-            searcher: ServiceSearch.installed(database: database, dataDirectory: dataDirectory),
+            searcher: ServiceSearch.installed(
+                database: database,
+                dataDirectory: dataDirectory,
+                quietLimit: modelQuietLimit
+            ),
             control: RecordingControl(dataDirectory: dataDirectory),
             dataDirectory: dataDirectory,
             mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: keyStore)

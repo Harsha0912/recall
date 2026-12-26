@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import os
 
 package struct VisualConnection: Hashable, Sendable {
@@ -129,9 +130,7 @@ package final class VisualGate: Sendable {
         onEvent: @escaping @Sendable (VisualEvent) -> Void = { _ in },
         clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         wallClock: @escaping @Sendable () -> Date = { Date() },
-        pause: @escaping @Sendable (Duration) async throws -> Void = {
-            try await Task.sleep(for: $0)
-        },
+        pause: @escaping @Sendable (Duration) async throws -> Void = Waits.duration,
         userID: UInt32 = getuid()
     ) {
         self.trust = trust

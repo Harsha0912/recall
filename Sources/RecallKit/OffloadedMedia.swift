@@ -22,7 +22,11 @@ public actor OffloadedMedia {
         running[file] = task
         let result = await task.result
         if running[file] == task { running[file] = nil }
-        try result.get()
+        do {
+            try result.get()
+        } catch CocoaError.fileNoSuchFile where (try? stillListed()) != false {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
         guard try stillListed() else {
             try? mediaFolder.delete(file)
             throw CocoaError(.fileNoSuchFile)

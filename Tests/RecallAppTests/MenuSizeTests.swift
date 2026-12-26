@@ -67,7 +67,12 @@ import Testing
     state.control.paused = true
     state.pausedUntil = Date(timeIntervalSince1970: 1_800_000_000)
     let paused = size()
-    for measured in [permission, failure, paused] {
+    state.pausedUntil = nil
+    state.hasEverSaved = false
+    state.learnEarlierHistory(false)
+    #expect(state.isSetupUnfinished)
+    let unfinished = size()
+    for measured in [permission, failure, paused, unfinished] {
         #expect(measured.width == normal.width)
         #expect(measured.height > 0 && measured.height < 800 - 32)
     }

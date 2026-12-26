@@ -186,7 +186,10 @@ final class OwnWindowScene {
             case .info(let text): lines.append(text)
             case .button(let button):
                 lines.append(button.isChecked ? "\(button.title): on" : button.title)
-            case .separator, .submenu: break
+            case .submenu(let title, let entries):
+                lines.append(title)
+                if settings.isMoreOpen { lines += SettingsMore.lines(in: entries) }
+            case .separator: break
             }
         }
         if section == .hiddenApps {

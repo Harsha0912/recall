@@ -26,6 +26,11 @@ package enum SearchQuery {
             .prefix(mostWords).sorted().map { different[$0] }
     }
 
+    package static func looksUpLastWord(of userText: String) -> Bool {
+        let terms = userText.split(whereSeparator: \.isWhitespace).compactMap(term)
+        return terms.last.map(tellingWords(terms).contains) ?? false
+    }
+
     private static func term(from word: Substring) -> String? {
         let isPrefix = word.unicodeScalars.last == "*"
         guard let quoted = quoted(word) else { return nil }

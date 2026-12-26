@@ -25,11 +25,18 @@ extension AppController {
         guard state.canRetryStartup, recovery?.isDue(now: now) == true else { return }
         start()
     }
+
+    func openRestoredHistory(_ start: () -> Void) {
+        update { $0.historyRestored() }
+        start()
+    }
 }
 
 extension AppDelegate {
     func handle(_ action: MenuAction) {
         switch action {
+        case .control(let change) where welcomeResume.holdsBack(change):
+            fullBackupWindow.bringForward()
         case .control(let change):
             perform(change)
         case .deleteLast(let minutes):
@@ -74,6 +81,12 @@ extension AppDelegate {
             showSettings(.general)
         case .explainOtherCopy:
             explainOtherCopy()
+        case .finishSetup:
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
+            }
+            controller.update { $0.hasReopenedSetup = true }
+            OnboardingWindow.shared(for: dataDirectory).showSetup()
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
@@ -108,6 +121,24 @@ extension AppDelegate {
             toggleGoogleDrive()
         case .signInToGoogleDrive:
             signInToGoogleDriveAgain()
+        case .copyGoogleDriveDetails:
+            if let text = controller.state.googleDrive?.copyText { ProblemAlert.copy(text) }
+        case .connectGoogleDrive:
+            connectGoogleDrive()
+        case .openPrivacyPolicy:
+            if let page = PrivacyPolicy.page { NSWorkspace.shared.open(page) }
+        case .toggleFullBackup:
+            toggleFullBackup()
+        case .retryTurningOff:
+            turnOffFullBackup()
+        case .leaveBackupCopy:
+            askToLeaveTheCopy()
+        case .removeOldMacsBackup:
+            askToRemoveOldMacsBackup()
+        case .backUpNow:
+            backUpNow()
+        case .restoreFromDrive:
+            showRestore()
         case .connectClaude:
             showClaudeSetup()
         case .checkLocalUpdate:
@@ -123,6 +154,7 @@ extension AppDelegate {
         case .cancelAppUpdate:
             appUpdater.cancelUpdateNow()
         case .retry:
+            guard !restoreChoice.isRestoring else { return fullBackupWindow.bringForward() }
             controller.retryStartup { start() }
         case .quit:
             reopenMeetingNotes(atOnce: true)
@@ -300,8 +332,13 @@ extension AppDelegate {
             mediaFiles: context.mediaFiles
         )
         let hold = appUpdater.hold(.recording)
+        unfinishedDeletes += 1
         Task {
-            defer { hold.release() }
+            var isFinished = false
+            defer {
+                hold.release()
+                if !isFinished { unfinishedDeletes -= 1 }
+            }
             guard isCurrent() else { return }
             searchPanel.dismiss()
             await sources?.discardBuffered()
@@ -321,7 +358,10 @@ extension AppDelegate {
                     controller.update {
                         $0.backupRemovalPending = !report.records.backupErrors.isEmpty
                     }
-                    findEarlierRecordings()
+                    isFinished = true
+                    unfinishedDeletes -= 1
+                    if report.records.backupRemovalPending { sendDeletionsSoon() }
+                    findEarlierRecordings(afterRemovingSome: report.earlierDeleted > 0)
                     await localServer?.clearFrameCache()
                     guard isCurrent() else { return }
                     searchPanel.dismiss()
@@ -329,6 +369,7 @@ extension AppDelegate {
                     return await DeleteDialogs.showResult(report, askedFrom: place)
                 case .failure(let error):
                     logger.error("delete failed: \(String(describing: error), privacy: .private)")
+                    sendDeletionsSoon()
                     guard isCurrent() else {
                         if isRetry { await DeleteDialogs.showUnfinishedRetry(period, error) }
                         return
@@ -355,9 +396,16 @@ extension AppDelegate {
         }
     }
 
-    func findEarlierRecordings() {
+    func findEarlierRecordings(afterRemovingSome: Bool = false) {
         guard let context else { return }
+        if afterRemovingSome { controller.update { $0.learnEarlierHistory(true) } }
         Task {
+            await controller.lookForEarlierHistory(
+                in: context.database,
+                dataDirectory: context.dataDirectory,
+                otherFolder: { RecallConfig.otherDefaultDirectory(for: context.dataDirectory) },
+                isCurrent: { self.context?.database === context.database }
+            )
             let note = await Task.detached(priority: .utility) {
                 EarlierRecordingsNote.find(
                     in: context.database,
@@ -368,6 +416,7 @@ extension AppDelegate {
                 controller.state.earlierRecordings != note
             else { return }
             controller.update { $0.earlierRecordings = note }
+            await refreshFullBackup()
         }
     }
 
@@ -379,12 +428,7 @@ extension AppDelegate {
     ) async -> Result<DeletionReport?, any Error> {
         controller.update { $0.deletionsRunning += 1 }
         defer { controller.update { $0.deletionsRunning -= 1 } }
-        return await Task.detached {
-            Result {
-                guard watch.isStillThere() else { return nil }
-                return try isRetry ? deleter.retry(period) : deleter.delete(period)
-            }
-        }.value
+        return await deleter.onOwnThread(period, isRetry: isRetry) { watch.isStillThere() }
     }
 
     func retentionJob(
@@ -418,8 +462,6 @@ extension AppDelegate {
         isRetentionRunning = true
         let removals = CleanupRemovals()
         let job = retentionJob(context, onRemoval: removals.note)
-        let media = MediaFolder(dataDirectory: context.dataDirectory)
-        let drive = googleDrive?.session
         let dates = cleanupDates
         Task {
             defer { isRetentionRunning = false }
@@ -440,7 +482,7 @@ extension AppDelegate {
                 let report = try await removals.closing(
                     { searchPanel.closeAfterCleanup() },
                     after: {
-                        try await runRetention(job, now: now, drive: drive, media: media)
+                        try await runRetention(job, now: now)
                     }
                 )
                 await localServer?.clearFrameCache()
@@ -449,7 +491,7 @@ extension AppDelegate {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
                 statusWriter.retention = report.summary
-                findEarlierRecordings()
+                findEarlierRecordings(afterRemovingSome: report.earlierExpired > 0)
                 retention.finished(report, startedAt: now)
                 let note = retention.cleanups.limitNote
                 if note != controller.state.storageLimitNote {

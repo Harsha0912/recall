@@ -12,7 +12,7 @@ This is the first step of "pins / remember this". It adds a `pins` table and a `
 ## What it costs
 
 - A pin the user wants to keep still goes away when its text retention ends. A keep-forever option can come later as its own decision, with its own way to delete it.
-- Retention reports do not count deleted pins, so the "text records" number covers moments and transcripts only.
+- The "text records" number in retention reports covers moments and transcripts only. Since December 24, 2026, the reports count deleted pins beside it. A dry run counts the pins past the text limit, and only says that pins go with the oldest text when the storage limit would delete some.
 
 ## Where to look
 

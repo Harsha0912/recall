@@ -1,6 +1,8 @@
 import AVFoundation
 import CoreGraphics
+import RecallCore
 import ScreenCaptureKit
+import os
 
 final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.system-audio")
@@ -245,7 +247,17 @@ extension ScreenCaptureAudioSource: AudioStreamDriver {
     }
 
     func stopCapture(_ stream: SCStream) async throws {
-        try await stream.stopCapture()
+        do {
+            try await stream.stopCapture()
+        } catch {
+            AudioLog.logger.error(
+                """
+                Could not confirm the system audio stream stopped: \
+                \(errorNumber(error), privacy: .public)
+                """
+            )
+            throw error
+        }
     }
 }
 

@@ -7,6 +7,8 @@ import Testing
 let backupDay = Date(timeIntervalSince1970: 1_800_000_000)
 let backupSettings = Data(#"{"excludedHosts": ["private.example"]}"#.utf8)
 
+let plentyOfSpace: @Sendable (URL) -> Int64? = { _ in 1 << 40 }
+
 enum BackupStop: Error { case now }
 
 final class SharedKeys: KeyStore, @unchecked Sendable {
@@ -128,6 +130,10 @@ final class OldMac: @unchecked Sendable {
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
+    func forgetEveryBackup() throws {
+        try database.database.execute("DELETE FROM backup_started")
+    }
+
     func addMoment(_ index: Int) throws {
         try database.moments.insert(
             Moment(
@@ -144,7 +150,7 @@ final class OldMac: @unchecked Sendable {
     func backup(to other: (any BackupStore)? = nil, partBytes: Int = 100_000) throws
         -> HistoryBackup
     {
-        HistoryBackup(
+        var backup = HistoryBackup(
             database: database,
             dataDirectory: folder,
             keys: try RecoveryKeys(from: keys),
@@ -152,16 +158,36 @@ final class OldMac: @unchecked Sendable {
             store: other ?? store,
             partBytes: partBytes
         )
+        backup.freeBytes = plentyOfSpace
+        return backup
     }
 
-    func backup(from database: RecallDatabase, in folder: URL) throws -> HistoryBackup {
-        HistoryBackup(
+    func backup(
+        from database: RecallDatabase,
+        in folder: URL,
+        to other: (any BackupStore)? = nil
+    ) throws -> HistoryBackup {
+        var backup = HistoryBackup(
             database: database,
             dataDirectory: folder,
             keys: try RecoveryKeys(from: keys),
             lockedKeys: locked,
-            store: store,
+            store: other ?? store,
             partBytes: 100_000
+        )
+        backup.freeBytes = plentyOfSpace
+        return backup
+    }
+
+    func keepSafetyCopy(key: Data, placed: () throws -> Void) throws {
+        let staging = try BackupStaging(in: folder)
+        defer { staging.finish() }
+        try database.keepSafetyCopy(
+            key: key,
+            now: backupDay,
+            preparedAt: staging.url("safety-copy"),
+            freeBytes: plentyOfSpace,
+            reached: { if $0 == .copyPlaced { try placed() } }
         )
     }
 
@@ -230,4 +256,55 @@ func expectSame(_ new: RecallDatabase, as old: RecallDatabase) throws {
             == old.video.segments(from: all.0, to: all.1)
     )
     #expect(try new.pins.newest() == old.pins.newest())
+    for table in [
+        "moments", "moment_blocks", "text_blocks", "pins", "transcript_segments",
+        "audio_segments", "video_segments", "frames", "away",
+    ] {
+        let (left, right) = (try rows(of: table, in: new), try rows(of: table, in: old))
+        #expect(left == right, "\(table)")
+    }
+}
+
+private func rows(of table: String, in database: RecallDatabase) throws -> [String] {
+    let info = try database.database.prepare("SELECT name FROM pragma_table_info('\(table)')")
+    var columns: [String] = []
+    while try info.step() { columns.append("quote(\(info.string(at: 0) ?? ""))") }
+    #expect(!columns.isEmpty, "\(table)")
+    let all = try database.database.prepare(
+        "SELECT \(columns.joined(separator: " || ',' || ")) FROM \(table) ORDER BY 1"
+    )
+    var rows: [String] = []
+    while try all.step() { rows.append(all.string(at: 0) ?? "") }
+    return rows
+}
+
+actor HookedStore: BackupStore {
+    let inner: FolderBackupStore
+    private let trigger: String
+    private var hook: (@Sendable () throws -> Void)?
+
+    init(
+        inner: FolderBackupStore,
+        onceAfter trigger: String,
+        _ hook: @escaping @Sendable () throws -> Void
+    ) {
+        self.inner = inner
+        self.trigger = trigger
+        self.hook = hook
+    }
+
+    func list() async throws -> [BackupFile] { try await inner.list() }
+
+    func put(_ file: URL, as name: String) async throws {
+        try await inner.put(file, as: name)
+        guard name.contains(trigger), let hook else { return }
+        self.hook = nil
+        try hook()
+    }
+
+    func get(_ name: String, to destination: URL) async throws {
+        try await inner.get(name, to: destination)
+    }
+
+    func delete(_ name: String) async throws { try await inner.delete(name) }
 }

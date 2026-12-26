@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 @MainActor
 final class AppController {
@@ -9,6 +10,7 @@ final class AppController {
 
     var onChange: (MenuState) -> Void = { _ in }
     var onSave: () -> Void = {}
+    private weak var watcher: RecordingObservation?
 
     init(control: RecordingControl) {
         self.control = control
@@ -73,6 +75,31 @@ final class AppController {
         return true
     }
 
+    func noticeFirstSave(in database: RecallDatabase) async {
+        guard state.hasEverSaved == false else { return }
+        let saved = await Task.detached { try? database.hasEverSaved() }.value
+        guard saved == true, state.hasEverSaved == false else { return }
+        update { $0.hasEverSaved = true }
+    }
+
+    func lookForEarlierHistory(
+        in database: RecallDatabase,
+        dataDirectory: URL,
+        otherFolder: @escaping @Sendable () -> URL?,
+        isCurrent: () -> Bool = { true }
+    ) async {
+        guard state.hasEverSaved == false, state.hasEarlierHistory != true else { return }
+        let found = await Task.detached {
+            try? OlderHistorySearch.finds(
+                besides: database,
+                in: dataDirectory,
+                otherFolder: otherFolder()
+            )
+        }.value
+        guard isCurrent(), state.hasEarlierHistory != found else { return }
+        update { $0.learnEarlierHistory(found) }
+    }
+
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
         guard try control.read().timedPauseIsOver(at: now) else { return }
         try save { saved in
@@ -82,7 +109,13 @@ final class AppController {
         }
     }
 
+    func follow(_ watcher: RecordingObservation) {
+        self.watcher = watcher
+        controlChanged(watcher.initial)
+    }
+
     func controlChanged(_ newState: RecordingState) {
+        watcher?.recheckIfDifferent(from: newState)
         state.control = newState
         state.pausedUntil = newState.pausedUntil
         onChange(state)
@@ -94,6 +127,7 @@ final class AppController {
             switch outcome {
             case .saved(let moment), .updated(let moment):
                 state.lastScreenText = moment.updatedAt ?? moment.timestamp
+                state.hasEverSaved = true
             default: break
             }
             state.lastTick = .recording

@@ -311,7 +311,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         alert.addButton(withTitle: "Copy Notes")
         alert.addButton(withTitle: "Cancel")
         let discard = alert.addButton(withTitle: "Discard Edits")
-        discard.hasDestructiveAction = true
+        discard.markDestructive()
         discard.keyEquivalent = "\u{7F}"
         discard.keyEquivalentModifierMask = .command
         alert.window.preventsApplicationTerminationWhenModal = false

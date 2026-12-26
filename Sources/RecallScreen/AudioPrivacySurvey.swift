@@ -95,6 +95,12 @@ public enum AudioDoubt: Hashable, Sendable, Comparable {
 }
 
 public enum AudioPrivacySurvey {
+    static var addresses: BrowserWindowAddresses {
+        var addresses = BrowserWindowAddresses()
+        addresses.urlReader.readsGecko = true
+        return addresses
+    }
+
     public static func current(
         exclusions: ExclusionList,
         memory: WindowRecords? = nil,
@@ -109,7 +115,7 @@ public enum AudioPrivacySurvey {
                 findings: ["": [AudioDoubt.noWindowList.kind]]
             )
         }
-        let apps = content.screenApps(detection: detection)
+        let apps = content.screenApps(detection: detection, forSound: true)
         let windows = content.screenWindows()
         let browsers = Set(
             apps.filter(\.isBrowser).map(\.processID)
@@ -124,7 +130,7 @@ public enum AudioPrivacySurvey {
             records: memory ?? WindowRecords(),
             deadline: ContinuousClock.now + WindowTitleReads.budget
         )
-        let fresh = BrowserWindowAddresses().reads(windows: windows, browserPIDs: browsers)
+        let fresh = addresses.reads(windows: windows, browserPIDs: browsers)
         let browserWindows = windows.filter { browsers.contains($0.processID) }
         let reads = memory?.recall(fresh, windows: browserWindows) ?? fresh
         return privacy(

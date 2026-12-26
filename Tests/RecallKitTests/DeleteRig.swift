@@ -34,6 +34,8 @@ final class DeleteRig {
     }
 
     let folder = temporaryFolder()
+    private let elsewhere = temporaryFolder("recall-restore")
+    private let code = RecoveryCode()
     let keys = InMemoryKeyStore()
     let screen = ScriptedScreen()
     private(set) var database: RecallDatabase
@@ -161,5 +163,73 @@ final class DeleteRig {
         try database.moments.moments(from: .distantPast, to: .distantFuture).map(\.text)
     }
 
-    func cleanUp() { try? FileManager.default.removeItem(at: folder) }
+    private var store: FolderBackupStore {
+        FolderBackupStore(folder: elsewhere.appendingPathComponent("disk", isDirectory: true))
+    }
+
+    private func backup() throws -> HistoryBackup {
+        _ = try keys.loadOrCreateKey(named: .media)
+        let recovery = try RecoveryKeys(from: keys)
+        return HistoryBackup(
+            database: database,
+            dataDirectory: folder,
+            keys: recovery,
+            lockedKeys: try recovery.locked(with: code),
+            store: store
+        )
+    }
+
+    func backUp(at offset: TimeInterval) async throws {
+        let receipt = try await backup().run(now: Self.now + offset)
+        #expect(receipt.leftovers.isEmpty)
+    }
+
+    func restored() async throws -> (result: RestoredHistory, database: RecallDatabase) {
+        try await backup().sendDeletions()
+        let new = elsewhere.appendingPathComponent("new", isDirectory: true)
+        let newKeys = NewMacKeys()
+        let restore = HistoryRestore(store: store, dataDirectory: new, keyStore: newKeys)
+        let result = try await restore.run(code: code)
+        let restored = try RecallDatabase.openExisting(in: new, keyStore: newKeys)
+        return (result, try #require(restored))
+    }
+
+    func expectSameHistory(in new: RecallDatabase) throws {
+        for table in [
+            "moments", "moment_blocks", "text_blocks", "pins", "video_segments", "frames",
+        ] {
+            let (left, right) = (try rows(of: table, in: new), try rows(of: table, in: database))
+            #expect(left == right, "\(table)")
+        }
+    }
+
+    private func rows(of table: String, in database: RecallDatabase) throws -> [String] {
+        let info = try database.database.prepare("SELECT name FROM pragma_table_info('\(table)')")
+        var columns: [String] = []
+        while try info.step() { columns.append("quote(\(info.string(at: 0) ?? ""))") }
+        #expect(!columns.isEmpty, "\(table)")
+        let all = try database.database.prepare(
+            "SELECT \(columns.joined(separator: " || ',' || ")) FROM \(table) ORDER BY 1"
+        )
+        var rows: [String] = []
+        while try all.step() { rows.append(all.string(at: 0) ?? "") }
+        return rows
+    }
+
+    func cleanUp() {
+        for url in [folder, elsewhere] { try? FileManager.default.removeItem(at: url) }
+    }
+}
+
+private final class NewMacKeys: KeyStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private let store = InMemoryKeyStore()
+
+    func readKey(named name: KeyName) throws -> Data? {
+        try lock.withLock { try store.readKey(named: name) }
+    }
+
+    func addKey(_ key: Data, named name: KeyName) throws -> Bool {
+        try lock.withLock { try store.addKey(key, named: name) }
+    }
 }

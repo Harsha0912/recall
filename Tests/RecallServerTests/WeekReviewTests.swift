@@ -137,6 +137,15 @@ private let week = (0..<7).map { day in
     )
 }
 
+@Test func theWeekFoldsASingleProjectWithoutAPlural() {
+    let moments = (0..<9).map { index in
+        moment("Xcode", "p\(index)", from: at(day: 0, index, 0), minutes: 1)
+    }
+    let lines = WeekReview.projectLines(WeekRollup.make(moments: moments) { $0.windowTitle })
+    #expect(lines.contains { $0.hasPrefix("- 1 more project: ") })
+    #expect(!lines.contains { $0.contains("projects") })
+}
+
 @Test func aProjectNamedTwiceIsListedOnce() {
     let projects = WeekReview.projects(folders: "/Users/sam/Code/Alpha,/Users/sam/old/alpha")
 

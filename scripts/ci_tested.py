@@ -25,7 +25,7 @@ def tested_run(get, repo, commit, tree):
     for pull in get(f"repos/{repo}/commits/{commit}/pulls"):
         if not pull["merged_at"] or pull["merge_commit_sha"] != commit:
             continue
-        if pull["base"]["ref"] != "main" or pull["base"]["repo"]["full_name"] != repo:
+        if pull["base"]["repo"]["full_name"] != repo:
             continue
         head = pull["head"]["sha"]
         runs = get(f"repos/{repo}/actions/runs?event=pull_request&head_sha={head}&per_page=100")

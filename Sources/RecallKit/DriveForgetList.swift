@@ -20,11 +20,28 @@ public enum DriveForgetList {
         }
     }
 
-    package static func turnOffIfEmpty(in directory: URL) throws -> Bool {
+    package static func turnOffIfEmpty(in directory: URL, at now: Date = Date()) throws -> Bool {
         try ProcessLock.driveForget.held(in: directory) {
             guard try loadPending(in: directory).isEmpty else { return false }
+            try DriveCopiesLeft.mark(in: directory, at: now)
             try GoogleDriveSwitch.set(false, in: directory)
             return true
+        }
+    }
+
+    package static func turnOffLeavingCopies(in directory: URL) throws {
+        try ProcessLock.driveForget.held(in: directory) {
+            try DriveCopiesLeft.mark(in: directory)
+            try GoogleDriveSwitch.set(false, in: directory)
+        }
+    }
+
+    package static func turnOffAfterDeletingCopies(in directory: URL) throws {
+        try ProcessLock.driveForget.held(in: directory) {
+            try GoogleDriveSwitch.set(false, in: directory)
+            for name in [fileName, DriveCopiesLeft.fileName] {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
         }
     }
 

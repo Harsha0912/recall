@@ -68,7 +68,7 @@ enum ControlLine {
 
     private static func isRecording(_ app: App) -> Bool {
         guard case .running(let status) = app else { return false }
-        return status.state == .recording && status.accessibilityTrusted
+        return status.state == .recording && status.accessibilityTrusted && status.message == nil
     }
 
     private static func notes(on app: App, recordsVideo: Bool, recordsMicrophone: Bool) -> [String]
@@ -112,7 +112,12 @@ enum ControlLine {
 
     private static func progress(of status: AppStatus) -> String? {
         switch status.state {
-        case .recording, .needsPermission:
+        case .recording:
+            status.message.map { _ in
+                "Recall.app may be missing some of what it should record. "
+                    + "Open the Recall menu to see why."
+            }
+        case .needsPermission:
             nil
         case .starting, .paused:
             if let reason = status.message {

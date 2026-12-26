@@ -190,7 +190,7 @@ struct MomentTimeline: View {
                     ContentUnavailableView {
                         Label("Frame not shown", systemImage: "exclamationmark.triangle")
                     } description: {
-                        Text(player.frameMessage ?? "This frame is no longer available.")
+                        Text(player.frameMessage ?? "Recall couldn’t load this frame.")
                     } actions: {
                         Button("Try Again") { player.retryFrame() }
                             .accessibilityIdentifier("recall.search.timeline.frame.retry")
@@ -253,13 +253,25 @@ struct MomentTimeline: View {
                 case .screenOff:
                     ContentUnavailableView {
                         Label(
-                            "Screen recording is off",
+                            "Screen video is off",
                             systemImage: "display.trianglebadge.exclamationmark"
                         )
                     } description: {
-                        Text("Recall is not saving the screen now.")
+                        Text("Recall is not saving pictures of the screen now.")
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.off")
+                case .screenFailed:
+                    ContentUnavailableView {
+                        Label(
+                            "Problem saving the screen",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                    } description: {
+                        Text(
+                            "New screens may not be saved right now. Settings → Status says why."
+                        )
+                    }
+                    .accessibilityIdentifier("recall.search.timeline.frame.problem")
                 case .withheld:
                     ContentUnavailableView {
                         Label("Screen not shown", systemImage: "eye.slash")
@@ -412,7 +424,8 @@ struct MomentTimeline: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if player.silent.contains(line.source) {
                 Label(
-                    "Audio is no longer available. Your transcript is still here.",
+                    player.unreached.contains(line.source)
+                        ? OpeningProblem.unreachedAudio(.openTimelineAgain) : OpeningProblem.audio,
                     systemImage: "speaker.slash"
                 )
                 .font(.caption)
@@ -588,8 +601,10 @@ struct MomentTimeline: View {
                 case .paused:
                     Text("recording paused").font(.caption)
                 case .screenOff:
-                    Text("screen recording off").font(.caption)
-                case .recording, nil:
+                    Text("screen video off").font(.caption)
+                case .screenFailed where player.frameAge(at: now) == nil:
+                    Text("problem saving the screen").font(.caption)
+                case .recording, .screenFailed, nil:
                     if let age = player.frameAge(at: now), age >= RecentReplay.savingLag {
                         Text("screen \(TimelineClock.elapsed(age)) old")
                             .font(.caption.monospacedDigit())

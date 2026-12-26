@@ -2,9 +2,9 @@ import Foundation
 
 final class WorkerProcess: @unchecked Sendable {
     private let process = Process()
-    private let input = Pipe()
+    let input = WorkerInput()
     private let output = Pipe()
-    private let queue = DispatchQueue(label: "recall.embedding-worker")
+    let queue = DispatchQueue(label: "recall.embedding-worker")
     private let alarms = DispatchQueue(label: "recall.embedding-worker-alarm")
     private let exited = DispatchSemaphore(value: 0)
     private let timeoutLock = NSLock()
@@ -15,10 +15,10 @@ final class WorkerProcess: @unchecked Sendable {
         process.executableURL = launch.executable
         process.arguments = launch.arguments
         process.environment = launch.environment
-        process.standardInput = input
+        process.standardInput = input.pipe
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        _ = fcntl(input.pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.terminationHandler = { [exited] _ in exited.signal() }
         try process.run()
     }
@@ -40,10 +40,10 @@ final class WorkerProcess: @unchecked Sendable {
     }
 
     func stop() {
-        try? input.fileHandleForWriting.close()
         if process.isRunning {
             kill(process.processIdentifier, SIGKILL)
         }
+        queue.async { [input] in input.close() }
     }
 
     private func blockingExchange(_ line: String, timeout: Duration) throws -> String {
@@ -51,7 +51,7 @@ final class WorkerProcess: @unchecked Sendable {
         alarms.asyncAfter(deadline: .now() + timeout.timeInterval, execute: alarm)
         defer { alarm.cancel() }
         do {
-            try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+            try input.write(Data((line + "\n").utf8))
         } catch {
             if process.isRunning, exited.wait(timeout: .now() + .milliseconds(50)) == .timedOut {
                 killForTimeout()
@@ -105,6 +105,22 @@ final class WorkerProcess: @unchecked Sendable {
             return .exited(status: status)
         }
         return killed && status == SIGKILL ? timeoutError : .crashed(signal: status)
+    }
+}
+
+final class WorkerInput: @unchecked Sendable {
+    let pipe = Pipe()
+    private(set) var isClosed = false
+
+    func write(_ data: Data) throws {
+        guard !isClosed else { throw POSIXError(.EPIPE) }
+        try pipe.fileHandleForWriting.write(contentsOf: data)
+    }
+
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        try? pipe.fileHandleForWriting.close()
     }
 }
 

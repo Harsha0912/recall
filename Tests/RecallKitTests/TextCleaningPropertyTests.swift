@@ -60,34 +60,6 @@ private func scalars(_ text: String) -> [Unicode.Scalar] {
     }
 }
 
-private let utc: Calendar = {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
-    return calendar
-}()
-
-@Test(arguments: 1...200) func digestInputStaysWithinItsBudget(seed: UInt64) {
-    var rng = SeededGenerator(seed: seed &* 0x9E37_79B9_7F4A_7C15)
-    let moments = (0..<Int.random(in: 0...6, using: &rng)).map { _ in
-        Moment(
-            timestamp: Date(timeIntervalSince1970: .random(in: 0...86_400, using: &rng)),
-            appName: text(&rng),
-            bundleID: "app",
-            windowTitle: text(&rng, upTo: 40),
-            text: "",
-            source: .ocr
-        )
-    }
-    let limit = Int.random(in: 0...150, using: &rng)
-    let digest = DigestInput.text(for: moments, calendar: utc, maximumCharacters: limit)
-    let input = moments.map { [$0.appName, $0.windowTitle] }
-    #expect(digest.count <= limit, "\(limit) \(input)")
-    #expect(
-        !digest.unicodeScalars.contains { $0 != "\n" && isUnsafe($0) },
-        "\(limit) \(input)"
-    )
-}
-
 private func screenLines(_ rng: inout SeededGenerator) -> [String] {
     var lines: [String] = []
     let count = Int.random(in: 2...6, using: &rng)

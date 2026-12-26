@@ -8,6 +8,16 @@ public enum StorageNotes {
         database: RecallDatabase? = nil
     ) -> [String] {
         var lines: [String] = []
+        let isHeld = GoogleDriveSwitch.isOn(in: dataDirectory)
+        if isHeld {
+            lines.append(
+                "Google Drive:  the old archive has ended, but it's still on here. Recall deletes "
+                    + "nothing by age or space until you turn it off in Settings → Storage."
+            )
+        }
+        if let note = DriveCopiesLeft.note(in: dataDirectory) {
+            lines.append("Google Drive:  \(note)")
+        }
         if purgePending {
             lines.append(
                 "Scrub pending: deleted text is out of search, and Recall is still scrubbing it "
@@ -54,10 +64,12 @@ public enum StorageNotes {
                 EarlierHistory(database: $0, folder: MediaFolder(dataDirectory: dataDirectory))
             }
             let limit =
-                history?.keepsBackup(from: newest.date, now: Date()) == true
-                ? "Recall keeps them for \(EarlierHistory.backupDays) days after this history "
-                    + "began, because they may hold the only text from before it. "
-                : "The retention run removes each after \(DatabaseUpgrade.backupDays) days. "
+                isHeld
+                ? "Recall keeps them until you turn that off. "
+                : history?.keepsBackup(from: newest.date, now: Date()) == true
+                    ? "Recall keeps them for \(EarlierHistory.backupDays) days after this history "
+                        + "began, because they may hold the only text from before it. "
+                    : "The retention run removes each after \(DatabaseUpgrade.backupDays) days. "
             lines.append(
                 "Backup:        \(bytes) of database copies from before an upgrade, the newest "
                     + "from \(newest.date.formatted(date: .abbreviated, time: .shortened)) local time. "

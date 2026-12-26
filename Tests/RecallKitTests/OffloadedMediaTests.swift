@@ -93,3 +93,23 @@ private struct OffloadFixture {
     #expect(await fixture.restores.files == [fixture.file])
     #expect(try fixture.exists())
 }
+
+@Test func aFetchThatFindsNoFileIsNotTakenForADeletion() async throws {
+    let fixture = OffloadFixture()
+    defer { fixture.clean() }
+    let offloaded = OffloadedMedia(mediaFolder: fixture.media) { _ in
+        throw CocoaError(.fileNoSuchFile)
+    }
+    let missing = await #expect(throws: CocoaError.self) {
+        try await offloaded.ensure(fixture.file) { true }
+    }
+    #expect(missing?.code == .fileReadNoSuchFile)
+    let gone = await #expect(throws: CocoaError.self) {
+        try await offloaded.ensure(fixture.file) { false }
+    }
+    #expect(gone?.code == .fileNoSuchFile)
+    let deleted = await #expect(throws: CocoaError.self) {
+        try await fixture.offloaded().ensure(fixture.file) { false }
+    }
+    #expect(deleted?.code == .fileNoSuchFile)
+}

@@ -22,7 +22,7 @@ Two tiers set the defaults. `auto` picks light under 16 GB of memory and heavy o
 
 ## Privacy boundaries
 
-Your history stays on the Mac by default. Recall encrypts the database and media. Settings and status files are stored separately. Exports, a connected AI app or an optional Drive archive can take data off the Mac. Recording and local search require no Recall account.
+Your history stays on the Mac by default. Recall encrypts the database and media. Settings and status files are stored separately. Exports, a connected AI app, or an optional Google Drive backup can take data off the Mac. Recording and local search require no Recall account.
 
 | Boundary | Default |
 | --- | --- |
@@ -59,7 +59,7 @@ Limits you should know before you rely on it:
 - **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Teams, Webex and Zoom can add their app's sound after confirmation. Zoom and Google Meet ask every time. Zoom uses only the microphone transcript until the call is confirmed. Google Meet uses only the microphone if private windows are left out, which is the default. If they are recorded, it records every tab in that browser during the call, private windows too, and another call in that browser can keep it going. Ask for consent. Unclear signals can stop notes early.
 - After a call, **Review Last Meeting…** shows one page of notes with timestamped quotes under headings, checkboxes for to-dos and room for your own text. **Fill From Calendar…** is optional. Invited names do not identify speakers. Recall asks before closing with edits you have not copied. When the Mac locks, sleeps, starts the screensaver or turns its screen off, the page closes and those edits come back after you unlock. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
 - To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
-- **Limited**: while a window's title changes all the time, such as a spinner in a terminal or a countdown on a page, most pictures of that screen are skipped, and of your other screens too if that window is in front. Some of its text can be missing. In a browser, this can also stop system sound, calls included.
+- **Limited**: while a browser window's title changes all the time, such as a countdown on a page, most pictures of that screen are skipped, and of your other screens too if that window is in front. In other apps this happens when the words in a title keep changing. Common spinner signs and changing numbers there usually cost no pictures. In every app, some of the window's text can be missing, even when only a spinner moves. In a browser, this can also stop system sound, calls included.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.
 
 Task: check what Recall is doing.
@@ -96,7 +96,7 @@ recall delete --last 5m
 
 The preview exits with an error and deletes nothing. Only add `--yes` if the entire interval can be removed. If the app cannot confirm the deletion, read [Delete recent history](../README.md#delete-recent-history) before relying on the result.
 
-Old data is removed automatically: audio after 30 days, video after 7 (light) or 14 (heavy) days, screen text, transcripts and pins after 90 days. **Pin This Window** marks a moment, but it doesn't keep it longer. `recall retention run --dry-run` shows what would go, but doesn't list pins.
+Old data is removed automatically: audio after 30 days, video after 7 (light) or 14 (heavy) days, screen text, transcripts and pins after 90 days. **Pin This Window** marks a moment, but it doesn't keep it longer. `recall retention run --dry-run` shows what would go.
 
 ## Find an earlier moment
 
@@ -187,7 +187,8 @@ After a fix, repeat the test. Wait for the new transcript and ask “**Recall co
 
 - The default budget is 50 GB (heavy) or 20 GB (light), and less on a Mac short of free space. Over budget, the oldest video goes first, then audio. The last 24 hours are never deleted for the budget. Text goes only with `storage.deleteOldTextWhenFull`. Recording never stops because of the budget.
 - `recall status` shows each store's size, growth and days left.
-- **Opt-in, Limited**: the Google Drive archive keeps old, still-encrypted video and audio in a hidden Drive folder. A source build needs your own Google OAuth client. The archive uploads no text, database or search index.
+- **Ended**: the older Google Drive archive of old video and audio can't be turned on any more. If an earlier build left it on, Recall sends nothing there and deletes no recordings, text or database copies by age or space until you turn it off in Settings.
+- **Opt-in, Limited**: Back Up Everything is experimental. It sends an encrypted copy of the database, some settings, video and audio to a hidden folder in your Google Drive, so you can restore on a new Mac with that Google account and a recovery code. It is off until you connect Google Drive and save the code. A source build needs your own Google OAuth client. It only copies: this backup removes nothing from this Mac, and what is deleted here is deleted from this backup too. After a restore, keep your old Mac until you've checked the new one and Settings says the new Mac has its own complete backup. Let the old Mac finish sending, then turn off Open at Login and quit Recall there. If you delete something while Recall can't reach Google Drive and lose the Mac before it can again, a restore can bring it back.
 
 ## Export
 
@@ -207,13 +208,13 @@ For a feedback preview, use UTC timestamps such as `2026-01-02T15:04:05Z` and in
 
 ### Upgrading from source
 
-There is no live update feed. Build an update from a new extracted archive or an updated checkout with `scripts/install.sh --update`. Read the [upgrade instructions](../README.md#upgrade) before changing versions. A connection can stay open when both builds carry matching database layout stamps. Builds without stamps can require closing the connection first.
+Copies you build yourself have no update feed. Build an update from a new extracted archive or an updated checkout with `scripts/install.sh --update`. Read the [upgrade instructions](../README.md#upgrade) before changing versions. A connection can stay open when both builds carry matching database layout stamps. Builds without stamps can require closing the connection first.
 
 ### Background updates
 
-Only builds configured with a signed feed have background updates. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > Startup & Updates**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. Screen image sessions need to reconnect after restart. There is no public channel for this source candidate.
+The signed download has background updates. Copies you build yourself don’t. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > Startup & Updates**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. Screen image sessions need to reconnect after restart.
 
-On a Developer ID signed copy with that feed, **Update Now** in the menu checks, downloads and installs the newest release in one step. Recall waits for the same safe moment, shows **Restarting** for 10 seconds, then restarts. **Cancel Update** stops it until then. **Check for Updates…** still opens the standard update window with release notes. An agent can run `recall update-now` when you ask it to. That request also waits until you take a short break from the keyboard and mouse. Other builds show the next step instead. See [the decision](decisions/2026-12-21-update-in-one-click.md).
+In the signed download, **Update Now** in the menu checks, downloads and installs the newest release in one step. Recall waits for the same safe moment, shows **Restarting** for 10 seconds, then restarts. **Cancel Update** stops it until then. **Check for Updates…** still opens the standard update window with release notes. An agent can run `recall update-now` when you ask it to. That request also waits until you take a short break from the keyboard and mouse. Other builds show the next step instead. See [the decision](decisions/2026-12-21-update-in-one-click.md).
 
 - A database layout change makes an encrypted backup first, `recall.db-backup-YYYYMMDD-HHMMSS`, kept for 7 days. The menu shows progress; recording starts when it finishes.
 - Build with the same Apple Development certificate each time. An ad hoc build changes its signature, so macOS may ask for permissions and the Keychain password again. The installer refuses to replace a certificate-signed app with an ad hoc one unless you pass `--allow-signature-downgrade`.
@@ -234,7 +235,7 @@ Left behind: downloaded models, your assistant's MCP entry, and the macOS permis
 ## Not supported
 
 - Intel Macs, Windows and Linux.
-- Upgrading an existing installation with the [RC4 preview DMG](distribution.md#install-from-the-download). The preview is for fresh installs only.
+- Updating RC4 from inside the app. [Replace it by hand once](distribution.md#upgrade-an-existing-copy).
 - Exporting the whole history in one step.
 - Masking secrets in video.
 - Telling which browser tab made a sound. macOS reports sound per app.
