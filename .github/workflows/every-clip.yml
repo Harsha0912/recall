@@ -1,0 +1,34 @@
+name: Every clip of a call
+
+on:
+  push:
+    branches: [test/every-clip]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: every-clip
+  cancel-in-progress: false
+
+jobs:
+  call:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: published
+            mac: xcode-27
+          - group: words
+            mac: xcode-27
+          - group: words
+            mac: macos-26
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh ${{ matrix.group }} 09447c9c8685ba0d576bf3321640c9eff5494366
