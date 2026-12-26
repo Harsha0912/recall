@@ -1,14 +1,10 @@
 {
-  "label": "map tests to code rest 2",
-  "commit": "a8b2213091b23ed5282384454d42387433084a89",
-  "groups": [],
+  "label": "small pieces legacy and app",
+  "commit": "da222e653f835a2dbf5b5ada3bef00bfda2f9c2b",
+  "groups": [
+    "legacy",
+    "app"
+  ],
   "names": [],
-  "times": 1,
-  "script": "which-tests-run-which-code.py",
-  "arguments": [
-    "rest",
-    "2",
-    "2",
-    "2400"
-  ]
+  "times": 1
 }
