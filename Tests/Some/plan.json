@@ -1,12 +1,9 @@
 {
-  "label": "window read three runs",
-  "commit": "a8b2213091b23ed5282384454d42387433084a89",
-  "groups": [],
+  "label": "any call app tests",
+  "commit": "59af19353c4bcf70ab6c9c66c59e766add3e8178",
+  "groups": [
+    "app"
+  ],
   "names": [],
-  "times": 1,
-  "script": "window-three.py",
-  "arguments": [
-    "4b5bbfc620b4d5e43431d4ffc162dd927582aa40",
-    "eb9435bce437a075d0b3f315c979dd3f4e275ee3"
-  ]
+  "times": 1
 }
