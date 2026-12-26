@@ -129,7 +129,7 @@ public enum HistoryBackupError: Error, Equatable, Sendable, CustomStringConverti
             "config.json has a mistake, so a backup could not be restored. Fix it first."
         case .settingsMissing:
             "Recall's settings file, config.json, is missing, so Recall makes no new backup. "
-                + "Put the file back."
+                + "Look in the Recall menu before you put it back."
         case .diskCannotClone: "Backup needs Recall's data folder to be on an APFS disk."
         case .severalHistories(_, 0): "There is more than one Recall history here. Choose one."
         case .severalHistories:

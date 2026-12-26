@@ -77,7 +77,7 @@ package struct UpdateWayBackGuard {
         "Recall isn’t working after an update, so nothing is being recorded. Your history is still on this Mac. Open Recall to check it. If it doesn’t open, download Recall again and replace the copy in the same folder."
 
     static let settingsMissing =
-        "Recall isn’t working after an update, and its settings file is missing, so nothing is being recorded. Your history is still on this Mac. Put config.json back in Recall’s data folder. Then Recall may go back to the version from before the update."
+        "Recall isn’t working after an update, and its settings file is missing, so nothing is being recorded. Your history is still on this Mac. Put config.json back in Recall’s data folder. An older copy may miss your latest choices, so check it first. Then Recall may go back to the version from before the update."
 
     static let staysClosed =
         "Recall stopped while a pause wasn’t saved. It stays closed, so nothing is being recorded. Your history is still on this Mac. If your disk is full, free up some space first. Then open Recall. It may start recording, so pause it again if you want it paused."

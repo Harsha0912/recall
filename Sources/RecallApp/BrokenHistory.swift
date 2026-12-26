@@ -23,7 +23,8 @@ struct SavingStop: Equatable, Sendable {
 
     static let settingsFirst =
         "Recall’s settings file is missing too. Put the old config.json back in Recall’s data "
-        + "folder first, and don’t make a new one. Without it, Recall won’t record."
+        + "folder first, and don’t make a new one. Without it, Recall won’t record. "
+        + "Before you put it back, choose “Settings File Missing…” in the Recall menu."
 
     static let reason =
         "It can’t save, because part of your history on this disk can’t be read. The last few "

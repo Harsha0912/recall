@@ -38,8 +38,8 @@ struct PlainProblem: Equatable {
         if error.hasPrefix(ConfigFileError.lost) {
             return PlainProblem(
                 what: "its settings file, config.json, is missing.",
-                help: "Put it back in Recall’s data folder, then quit Recall and open it again. "
-                    + "Or choose Settings Missing… in the Recall menu."
+                help: "Choose Settings Missing… in the Recall menu before you put it back. It says "
+                    + "what to check first."
             )
         }
         if error.hasPrefix("Cannot use "), has("config.json") {

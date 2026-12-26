@@ -94,7 +94,8 @@ enum ProblemAlert {
 
     nonisolated private static let tryAgain =
         "Try again. If it keeps happening, look at the Recall menu. "
-        + "Unless it says “Pause Not Saved”, quit Recall and open it again."
+        + "Unless it says “Pause Not Saved”, “Settings Missing…” or “Settings File Missing…”, quit "
+        + "Recall and open it again."
 
     nonisolated private static let outOfSpace =
         "This Mac is out of storage space. Free some up, then try again."

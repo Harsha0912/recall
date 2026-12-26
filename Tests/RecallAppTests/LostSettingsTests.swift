@@ -24,6 +24,17 @@ import Testing
     #expect(state.menuStatus == "Not Recording • Settings Missing")
     #expect(state.menuWarning?.title == "Settings Missing…")
     #expect(state.historyUnavailable == LostSettings.message)
+    for text in [LostSettings.message, NeverRecordedSection.missing] {
+        #expect(text.contains("An older copy may miss your latest choices"))
+        #expect(text.contains("AI apps follow it at once"))
+        #expect(text.contains("choose Always for it"))
+    }
+    #expect(NeverRecordedSection.missing.contains("any apps and websites you excluded"))
+    #expect(LostSettings.advice.contains("Look in the Recall menu before you put it back"))
+    #expect(SavingStop.settingsFirst.contains("choose “Settings File Missing…”"))
+    #expect(
+        LostSettings.confirmMessage.hasSuffix("except in browsers you added to that file yourself.")
+    )
     #expect(state.plainError(state.openFailure ?? "").contains("is missing"))
     state.openFailure = nil
     state.settingsWentMissing = true

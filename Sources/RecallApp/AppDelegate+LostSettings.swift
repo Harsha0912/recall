@@ -9,7 +9,16 @@ enum LostSettings {
         "Recall isn’t recording, because it no longer knows which apps and websites to leave out. "
         + "AI apps get no answers either.\n\n"
         + "Put config.json back in Recall’s data folder, for example from a Time Machine backup. "
+        + "An older copy may miss your latest choices, and AI apps follow it at once, so quit them "
+        + "first. Before you quit Recall, check Never Recorded and Hidden from AI in Settings, and "
+        + "anything you changed in that file by hand, such as time or space limits. "
+        + "If you hid an app for a set time after that copy was made, choose Always for it. "
         + "Then quit Recall and open it again."
+
+    nonisolated static let reopening =
+        "Before you reopen Recall, choose “Settings File Missing…” in its menu."
+    nonisolated static let reopeningLater =
+        "When Recall is done deleting, choose “Settings File Missing…” before you reopen it."
 
     nonisolated static let confirmTitle = "Start without your old settings?"
     nonisolated static let confirmMessage =
@@ -17,10 +26,11 @@ enum LostSettings {
         + "video off in that file. What you hid from AI apps will no longer be hidden. History "
         + "beyond Recall’s usual time and space limits will be deleted right away. If you back up "
         + "to Google Drive, the next backup replaces the one with your old settings.\n\n"
-        + "Password apps, banks and similar websites on Recall’s own list are still left out."
+        + "Password apps, banks and similar websites on Recall’s own list are still left out, "
+        + "except in browsers you added to that file yourself."
 
     nonisolated static let advice =
-        "config.json is missing from Recall’s data folder. Put it back, then try again."
+        "config.json is missing from Recall’s data folder. Look in the Recall menu before you put it back, then try again."
 
     enum Answer { case notNow, showFolder, startWithout }
 

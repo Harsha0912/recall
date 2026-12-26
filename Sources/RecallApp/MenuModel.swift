@@ -398,11 +398,13 @@ extension MenuState {
         "Recall is deleting or cleaning up. Reopen it only after that."
 
     var reopenAdvice: String {
-        isHistoryBusy ? Self.reopenLater : "If this stays, reopen Recall."
+        if isHistoryBusy {
+            return settingsWentMissing ? LostSettings.reopeningLater : Self.reopenLater
+        }
+        return settingsWentMissing ? LostSettings.reopening : "If this stays, reopen Recall."
     }
 
     var videoNote: [String] {
-        let wait = Self.reopenLater
         let ifThisStays = reopenAdvice
         if isScreenStuck { return ["Your screen isn’t being recorded right now.", ifThisStays] }
         guard phase == .recording, control.recordsScreenPixels,
@@ -411,7 +413,7 @@ extension MenuState {
         let state = line.dropFirst("Visual record: ".count)
         let advice =
             state.contains("\(EncoderTrouble.tooManyStuck)")
-            ? [isHistoryBusy ? wait : "Reopen Recall to fix it."]
+            ? [isHistoryBusy || settingsWentMissing ? reopenAdvice : "Reopen Recall to fix it."]
             : ["Recall is trying again by itself.", ifThisStays]
         let troubles = [EncoderTrouble.notAnswering, .notReady].map { "\($0)" }
         if troubles.contains(where: { state.hasPrefix("stopped (" + $0) }) {

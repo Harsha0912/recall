@@ -14,7 +14,7 @@ struct NeverRecordedSection: View {
         "Changes count from now on. What’s already saved stays, and connected AI apps can still read it. To keep an app’s saved screens from them, choose Always for it in Hidden from AI. Your microphone can still hear sound from these apps through the speakers. Recall can miss a website if it can’t read the browser’s address."
 
     static let missing =
-        "The settings file, config.json, is missing from the data folder. Your settings still count until you quit Recall, but you can’t change them and AI apps get no answers. Put the file back. Without it, Recall doesn’t record the next time you open it."
+        "The settings file, config.json, is missing from the data folder. Your settings still count until you quit Recall, but you can’t change them and AI apps get no answers. Put the file back before you quit Recall. An older copy may miss your latest choices, and AI apps follow it at once. So first close your AI apps and any apps and websites you excluded. Then check Never Recorded, Hidden from AI and any limits you set by hand. If you hid an app for a set time after that copy was made, choose Always for it. Without the file, Recall doesn’t record the next time you open it."
 
     static func unreadable(isMissing: Bool, isRunning: Bool, state: MenuState) -> String {
         guard isMissing else { return "Check config.json in the data folder." }
