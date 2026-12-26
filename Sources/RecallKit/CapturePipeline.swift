@@ -208,7 +208,7 @@ public final class CapturePipeline {
             try finishHeld()
             return .nothingOnScreen
         }
-        let fingerprint = ChangeDetector.fingerprint(of: snapshot)
+        let fingerprint = self.fingerprint(of: snapshot)
         guard mayKeepRead else {
             ocr?.leaveWindow()
             provider.forgetLastRead()
@@ -338,6 +338,15 @@ public final class CapturePipeline {
             stillShown: shown.map(\.id)
         )
         return shown
+    }
+
+    private func fingerprint(of snapshot: ScreenSnapshot) -> String {
+        if let last = lastSaved, let known = changeDetector.lastFingerprint,
+            ChangeDetector.isIdentical(last.snapshot, snapshot)
+        {
+            return known
+        }
+        return ChangeDetector.fingerprint(of: snapshot)
     }
 
     private func withinGap(_ snapshot: ScreenSnapshot, since base: Moment) -> Bool {
