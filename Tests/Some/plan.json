@@ -1,14 +1,9 @@
 {
-  "label": "map tests to code rest 1",
-  "commit": "a8b2213091b23ed5282384454d42387433084a89",
+  "label": "open search proof",
+  "commit": "701ea319b4a28c1e1ca4b80fff013c176a9de1c0",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "which-tests-run-which-code.py",
-  "arguments": [
-    "rest",
-    "1",
-    "2",
-    "2400"
-  ]
+  "script": "open-window-proof.py",
+  "arguments": []
 }
