@@ -133,7 +133,7 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
 
     rig.failToPause()
 
-    try await waitFor(within: 5) { !rig.changes.isEmpty }
+    try await waitFor { !rig.changes.isEmpty }
     #expect(rig.changes.last?.paused == true)
 }
 

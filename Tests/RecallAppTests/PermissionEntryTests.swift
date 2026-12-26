@@ -158,6 +158,8 @@ private func guide(
     guide.bundle = URL(filePath: "/Applications/Recall.app")
     guide.isTemporary = { _ in temporary }
     guide.isGranted = { _ in granted }
+    guide.isPartial = { _ in false }
+    guide.way = { _ in .list }
     guide.openSettings = { _ in calls.add("settings") }
     guide.clearOldEntry = { permission, _ in
         calls.add("clear \(permission.rawValue)")

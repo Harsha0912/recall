@@ -68,11 +68,12 @@ struct SearchMatches: Equatable, Sendable {
             let pieces = words(in: request.query[...]).map(folded)
             return pieces.isEmpty ? [] : [Term(pieces: pieces, isPrefix: false)]
         }
-        let typed = request.query.split(whereSeparator: \.isWhitespace)
+        let all = request.query.split(whereSeparator: \.isWhitespace)
+        let typed = SearchQuery.tellingWords(all)
         return typed.enumerated().compactMap { index, word in
             let pieces = words(in: word).map(folded)
             guard !pieces.isEmpty else { return nil }
-            let completes = request.completesLastWord && index == typed.count - 1
+            let completes = request.completesLastWord && index == all.count - 1
             return Term(pieces: pieces, isPrefix: completes || word.last == "*")
         }
     }

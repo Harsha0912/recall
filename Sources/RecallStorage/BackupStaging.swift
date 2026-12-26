@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-final class BackupStaging {
-    static let folderName = "backup-staging"
+package final class BackupStaging: @unchecked Sendable {
+    package static let folderName = "backup-staging"
     private static let lockName = "recall-backup.lock"
 
     let folder: URL
@@ -31,6 +31,12 @@ final class BackupStaging {
             withIntermediateDirectories: false,
             attributes: owned
         )
+    }
+
+    static func clearLeftovers(in dataDirectory: URL) {
+        let folder = dataDirectory.appendingPathComponent(folderName, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        try? BackupStaging(in: dataDirectory).finish()
     }
 
     deinit { finish() }

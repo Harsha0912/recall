@@ -50,6 +50,7 @@ cp "$BIN/RecallApp" "$CONTENTS/MacOS/RecallApp"
 cp "$BIN/recall" "$CONTENTS/MacOS/recall"
 cp -R "$BIN/SQLCipher.framework" "$CONTENTS/Frameworks/"
 embed_sparkle "$BIN" "$CONTENTS" "$CONTENTS/MacOS/RecallApp"
+embed_swift_libraries "$CONTENTS" "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"
 
 mkdir -p "$CONTENTS/Resources"
 for bundle in "$BIN"/*.bundle; do
@@ -83,6 +84,7 @@ rm -rf "$(dirname "$ICONSET")"
 for binary in "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"; do
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$binary"
 done
+forget_builder_folders "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"
 
 cat >"$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,7 +114,7 @@ cat >"$CONTENTS/Info.plist" <<PLIST
     <true/>
     <!-- The text macOS shows when Recall first asks for the microphone. -->
     <key>NSMicrophoneUsageDescription</key>
-    <string>Recall records your microphone so you can search what was said. The audio and its transcript stay encrypted on this Mac.</string>
+    <string>Recall records what the microphone hears so you can search what was said. It’s saved encrypted on this Mac. AI apps you connect and backups you turn on can take copies elsewhere.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>When you choose Calendar suggestions, Recall checks events during a meeting for its title and invited names. You can enter them yourself instead.</string>
     <key>NSHumanReadableCopyright</key>
@@ -175,10 +177,12 @@ sign() {
 xattr -cr "$APP"
 sign_sparkle "$IDENTITY" "$CONTENTS/Frameworks/Sparkle.framework"
 sign "$CONTENTS/Frameworks/SQLCipher.framework"
+sign_swift_libraries "$IDENTITY" "$CONTENTS/Frameworks"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$CONTENTS/MacOS/recall"
 sign --identifier "$BUNDLE_ID" --entitlements "$ENTITLEMENTS" "$APP"
 
 echo "==> Verifying"
+check_libraries "$CONTENTS" "$CONTENTS/MacOS/RecallApp" "$CONTENTS/MacOS/recall"
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign -d --entitlements - "$APP" 2>/dev/null | grep -q "device.audio-input" ||
     { echo "error: the app is missing the microphone entitlement"; exit 1; }

@@ -6,6 +6,7 @@ public struct CaptureContext: Sendable {
     public var hardware: HardwareTier
     public var database: RecallDatabase
     public var mediaFiles: LazyMediaFiles
+    public let exclusions: LiveExclusions
 
     public init(
         config: RecallConfig,
@@ -17,6 +18,7 @@ public struct CaptureContext: Sendable {
         self.hardware = hardware
         self.database = database
         self.mediaFiles = mediaFiles
+        exclusions = LiveExclusions(config.exclusions)
     }
 
     public var dataDirectory: URL { config.dataDirectory }

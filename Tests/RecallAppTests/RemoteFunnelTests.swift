@@ -78,6 +78,8 @@ private final class LinkDouble: FunnelLifetime {
         var drift = false
         var replaced = false
         var rename = false
+        var left = false
+        var cleared = 0
     }
 
     let record = OSAllocatedUnfairLock(initialState: State())
@@ -111,7 +113,7 @@ private final class LinkDouble: FunnelLifetime {
                         serving.replacingOccurrences(of: "owner", with: "replacement")
                     )
                 }
-                return try routes(value.running ? serving : existing)
+                return try routes(value.running || value.left ? serving : existing)
             },
             launch: { [self] port in
                 guard port == 55001 else { throw FunnelProblem.changed }
@@ -124,7 +126,14 @@ private final class LinkDouble: FunnelLifetime {
             retry: .milliseconds(20),
             check: .milliseconds(10),
             startup: .milliseconds(2),
-            shutdown: .milliseconds(2)
+            shutdown: .milliseconds(2),
+            endLeftover: { [record] in
+                record.withLock {
+                    guard !$0.running, $0.left else { return }
+                    $0.left = false
+                    $0.cleared += 1
+                }
+            }
         )
     }
 }
@@ -249,6 +258,52 @@ func staleMappingKeepsALocalReservationUntilItClears() async {
     #expect(await !link.stop())
     #expect(link.host == nil && !fixture.running)
     fixture.record.withLock { $0.conflict = false }
+    #expect(await link.stop())
+}
+
+@MainActor @Test
+func aRouteLeftBehindByAKilledLinkIsEndedAndTheLinkComesBack() async {
+    let fixture = LinkDouble()
+    let link = RemoteFunnel(driver: fixture.driver())
+    link.start(port: 55001) { _ in }
+    #expect(await eventuallyFunnel { link.host != nil })
+    fixture.record.withLock {
+        $0.running = false
+        $0.left = true
+    }
+    #expect(
+        await eventuallyFunnel { fixture.record.withLock { $0.opened } == 2 && link.host != nil }
+    )
+    #expect(fixture.record.withLock { $0.cleared } == 1)
+    #expect(await link.stop())
+}
+
+@MainActor @Test
+func stoppingEndsARouteLeftBehindByAKilledLink() async {
+    let fixture = LinkDouble()
+    var driver = fixture.driver()
+    driver.check = .seconds(600)
+    let link = RemoteFunnel(driver: driver)
+    link.start(port: 55001) { _ in }
+    #expect(await eventuallyFunnel { link.host != nil })
+    fixture.record.withLock {
+        $0.running = false
+        $0.left = true
+    }
+    #expect(await link.stop())
+    #expect(fixture.record.withLock { $0.cleared == 1 && $0.opened == 1 })
+}
+
+@MainActor @Test
+func aRouteLeftBehindBeforeTheStartIsEndedFirst() async {
+    let fixture = LinkDouble()
+    fixture.record.withLock { $0.left = true }
+    let link = RemoteFunnel(driver: fixture.driver())
+    var messages: [String] = []
+    link.start(port: 55001) { messages.append($0) }
+    #expect(await eventuallyFunnel { link.host != nil })
+    #expect(!messages.contains(FunnelProblem.occupied.message))
+    #expect(fixture.record.withLock { $0.cleared } == 1)
     #expect(await link.stop())
 }
 

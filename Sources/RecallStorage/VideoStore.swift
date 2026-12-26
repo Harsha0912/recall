@@ -77,6 +77,20 @@ public final class VideoStore: @unchecked Sendable {
         }
     }
 
+    package func filesWithoutFrames() throws -> Set<String> {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT file FROM video_segments WHERE NOT EXISTS "
+                    + "(SELECT 1 FROM frames WHERE video_segment_id = video_segments.id)"
+            )
+            var files: Set<String> = []
+            while try statement.step() {
+                if let file = statement.string(at: 0) { files.insert(file) }
+            }
+            return files
+        }
+    }
+
     @discardableResult
     public func deleteSegments(from start: Date, to end: Date) throws -> [VideoSegment] {
         try database.locked {

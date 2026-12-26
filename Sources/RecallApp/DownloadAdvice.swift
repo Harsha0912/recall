@@ -161,20 +161,24 @@ enum DownloadAdvice: Equatable {
         )
     }
 
-    private static func plain(_ bundle: URL) -> URL {
+    static func plain(_ bundle: URL) -> URL {
         URL(filePath: bundle.resolvingSymlinksInPath().path, directoryHint: .notDirectory)
+    }
+
+    static var applicationsFolders: [URL] {
+        let home = URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+        return [
+            URL(filePath: "/Applications", directoryHint: .isDirectory),
+            home.appending(path: "Applications", directoryHint: .isDirectory),
+        ]
     }
 
     @MainActor
     static func current() -> Self {
-        let home = URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
-        return look(
+        look(
             download: Bundle.main.bundleURL,
             isRelease: SignedUpdateIdentity.isRelease,
-            folders: [
-                URL(filePath: "/Applications", directoryHint: .isDirectory),
-                home.appending(path: "Applications", directoryHint: .isDirectory),
-            ],
+            folders: applicationsFolders,
             running: NSRunningApplication.runningApplications(
                 withBundleIdentifier: RecallCopy.identifier
             )

@@ -9,7 +9,8 @@ import Testing
 
 @MainActor
 private func eventually(
-    within seconds: Double = 600,
+    within seconds: Double = 180,
+    sourceLocation: SourceLocation = #_sourceLocation,
     _ condition: @MainActor () async throws -> Bool
 ) async throws {
     let deadline = Date().addingTimeInterval(seconds)
@@ -17,6 +18,9 @@ private func eventually(
         if try await condition() { return }
         try await Task.sleep(for: .milliseconds(20))
     }
+    if try await condition() { return }
+    Issue.record("Still waiting after \(seconds) seconds", sourceLocation: sourceLocation)
+    throw WaitRanOut()
 }
 
 private actor FlakySource: CaptureSource {
@@ -609,6 +613,9 @@ private struct SilentHandler: AudioChunkHandler {
     #expect(
         SourceTrouble(lines: ["Audio: mic recording, system needs Screen Recording permission"])
             == .systemAudio
+    )
+    #expect(
+        SourceTrouble(lines: ["Audio: mic not connected, system off, 0 clips saved"]) == .microphone
     )
     #expect(SourceTrouble(lines: ["Audio: system waiting to retry (x)"]) == .systemAudio)
     #expect(SourceTrouble(lines: ["Audio: failed to start: x"]) == [.microphone, .systemAudio])

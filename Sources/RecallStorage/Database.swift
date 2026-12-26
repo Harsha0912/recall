@@ -12,6 +12,7 @@ final class Database {
 
     private var afterCommit: [() -> Void] = []
 
+    var hasDamagedBackupTables = false
     var momentSpan = MomentSpan()
     var knownApps: [Bool: KnownApps] = [:]
 
@@ -102,16 +103,35 @@ final class Database {
     }
 
     func whileWanted<Result>(_ body: () throws -> Result) throws -> Result {
+        try whileWanted({ try Task.checkCancellation() }, body)
+    }
+
+    func whileWanted<Result>(
+        _ check: @escaping () throws -> Void,
+        _ body: () throws -> Result
+    ) throws -> Result {
         try locked {
-            try Task.checkCancellation()
-            sqlite3_progress_handler(handle, 1_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+            try check()
+            let watch = StopWatch(check)
+            sqlite3_progress_handler(
+                handle,
+                1_000,
+                { context in
+                    guard let context else { return 0 }
+                    let watch = Unmanaged<StopWatch>.fromOpaque(context).takeUnretainedValue()
+                    return watch.stops() ? 1 : 0
+                },
+                Unmanaged.passUnretained(watch).toOpaque()
+            )
             defer { sqlite3_progress_handler(handle, 0, nil, nil) }
-            do {
-                return try body()
-            } catch StorageError.sqlite(let code, _)
-                where code & 0xff == SQLITE_INTERRUPT && Task.isCancelled
-            {
-                throw CancellationError()
+            return try withExtendedLifetime(watch) {
+                do {
+                    return try body()
+                } catch StorageError.sqlite(let code, let message)
+                    where code & 0xff == SQLITE_INTERRUPT
+                {
+                    throw watch.reason ?? StorageError.sqlite(code: code, message: message)
+                }
             }
         }
     }
@@ -184,6 +204,23 @@ final class Database {
             try execute("SELECT count(*) FROM sqlite_master")
         } catch StorageError.sqlite(let code, _) where code == SQLITE_NOTADB {
             throw StorageError.wrongKey
+        }
+    }
+}
+
+private final class StopWatch {
+    private let check: () throws -> Void
+    private(set) var reason: (any Error)?
+
+    init(_ check: @escaping () throws -> Void) { self.check = check }
+
+    func stops() -> Bool {
+        do {
+            try check()
+            return false
+        } catch {
+            reason = error
+            return true
         }
     }
 }

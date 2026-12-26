@@ -32,7 +32,10 @@ struct ScreenImagesSetupHintTests {
         #expect(hint.contains("can’t be shared"))
         #expect(
             hint
-                == "Connected apps can request recorded screens or a close-up. Use Manage to grant "
+                == "Images don’t work yet: AI apps only get text from Recall. Allow only what "
+                + "you want to share. Recall keeps your choice, and it takes effect with a later "
+                + "update. "
+                + "Connected apps can request recorded screens or a close-up. Use Manage to grant "
                 + "full image access without prompts. Otherwise you review each request. For new "
                 + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
                 + "in Recording. Screens recorded without them can’t be shared."

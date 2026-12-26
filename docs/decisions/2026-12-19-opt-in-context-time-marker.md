@@ -6,7 +6,7 @@ The setting defaults off for each launch, unless [a mark was still open](2026-12
 
 ## When marking is available
 
-Enable the prototype under Settings → Advanced. While Recall is recording and the session is unlocked and awake, the menu offers Mark Context Start. The menu bar then reads Marking. End with the same gesture or choose Stop and Copy Time Range. Cancel Context Marker discards the bounds. A failed copy has an error in Settings.
+Enable the prototype under Settings → Shortcuts. While Recall is recording and the session is unlocked and awake, the menu offers Mark Context Start. The menu bar then reads Marking. End with the same gesture or choose Stop and Copy Time Range. Cancel Context Marker discards the bounds. A failed copy has an error in Settings.
 
 A pause, lock, sleep, uncertain session or unavailable data cancels the marker and removes its event monitors. Old callbacks and events from before resumption are ignored. A later wake or resume starts with no interval. Changing the wall clock backwards cannot produce a reversed interval. The marker checks availability on actions and lifecycle changes, and never changes recording or sharing policy. Ordinary input resets only a partial gesture.
 

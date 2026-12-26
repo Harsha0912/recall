@@ -7,10 +7,16 @@ public protocol DriveTransport: Sendable {
 }
 
 public struct SessionTransport: DriveTransport {
+    private static let savesNothing: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
     let session: URLSession
 
-    public init(session: URLSession = .shared) {
-        self.session = session
+    public init() {
+        session = Self.savesNothing
     }
 
     public func data(for request: URLRequest) async throws -> (Data, URLResponse) {

@@ -8,6 +8,7 @@ public struct OldRecordings: Equatable, Sendable {
     public var databaseCopies = 0
     public var earlier = 0
     public var olderText = false
+    public var onlyInBackup = 0
 
     public init(
         videos: Int = 0,
@@ -36,7 +37,7 @@ public struct OldRecordings: Equatable, Sendable {
         ]
         let otherParts: [String?] = [
             counted(texts, "text", "texts"), counted(pins, "pin", "pins"),
-            olderText ? "the oldest text" : nil,
+            olderText ? "the oldest text and its pins" : nil,
             counted(databaseCopies, "old database copy", "old database copies"),
             counted(
                 movesToDrive ? 0 : earlier,

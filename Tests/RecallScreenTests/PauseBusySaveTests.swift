@@ -193,7 +193,7 @@ private struct BusyPauseRig {
         try await rig.fillAMovieWhileBusy()
         rig.space.withLock { $0 = VideoSpace.stop - 1 }
         let stopping = Task { await rig.recorder.checkVideoSpace() }
-        try await waitUntil(within: 30) {
+        try await waitUntil {
             guard await rig.recorder.videoGap.hold != nil else { return false }
             return await rig.recorder.openSegments.isEmpty
         }

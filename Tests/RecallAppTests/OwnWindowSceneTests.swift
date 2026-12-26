@@ -212,7 +212,7 @@ private final class ClosedRemote: RemoteSetupModel {
     for section in SettingsSection.allCases {
         model.showSettings(settings(section), starting: false)
         let view = OwnWindowScene.view(of: model, windowID: 9)
-        let expected = ![.cloudApps, .hiddenApps, .diagnostics].contains(section)
+        let expected = ![.cloudApps, .hiddenApps, .diagnostics, .neverRecorded].contains(section)
         #expect((view != nil) == expected, "\(section.rawValue)")
         #expect(view?.moments.isEmpty != false && view?.spans.isEmpty != false)
         model.settings?.query = "grok"
@@ -231,7 +231,7 @@ private final class ClosedRemote: RemoteSetupModel {
         "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
         "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
         "page", "remote", "pageChanged", "endGuide", "oldRecordings", "query", "matchIndex", "mark",
-        "searchRequests", "isTyping",
+        "searchRequests", "isTyping", "neverRecorded", "exclusionsInUse", "isMoreOpen",
         "$observationRegistrar",
     ]
     let stored = Mirror(reflecting: settings(.aiApps)).children.compactMap(\.label).map {
@@ -245,6 +245,19 @@ private final class ClosedRemote: RemoteSetupModel {
         address, leave that out in OwnWindowScene.view(of:windowID:) first, then add it here.
         """
     )
+}
+
+@MainActor
+@Test func theFoldedBackupTextIsSavedOnlyWhileItIsOpen() throws {
+    let model = SearchPanelModel()
+    model.showSettings(settings(.storage), starting: false)
+    model.settings?.state.fullBackup = FullBackupStatus()
+    for isOpen in [false, true, false] {
+        model.settings?.isMoreOpen = isOpen
+        let text = try #require(OwnWindowScene.view(of: model, windowID: 9)).text
+        #expect(text.contains(FullBackupStatus.howItWorksTitle))
+        #expect(text.contains(FullBackupStatus.whatWouldGo) == isOpen)
+    }
 }
 
 @MainActor
@@ -271,7 +284,7 @@ private final class ClosedRemote: RemoteSetupModel {
     }
     for part in [
         "excluded or hid from AI apps", "no saved list of its apps", "Steady Video Sampling",
-        "Menus, dialogs, approvals, Cloud AI Apps, Remote MCP and Replay are never recorded",
+        "Menus, dialogs, approvals, Never Recorded, Cloud AI Apps, Remote MCP and Replay are never recorded",
     ] {
         #expect(OwnWindowRecording.settingsDetails.contains(part), "\(part)")
     }
@@ -292,7 +305,11 @@ private final class ClosedRemote: RemoteSetupModel {
     #expect(controller.state.control.ownWindows == .off)
     try controller.perform(.recordMoreOwnWindows(false))
     #expect(try controller.control.read() == RecordingState())
-    #expect(OwnWindowMore.note.contains("Approvals, Cloud AI Apps, Remote MCP and deleted items"))
+    #expect(
+        OwnWindowMore.note.contains(
+            "Approvals, Never Recorded, Cloud AI Apps, Remote MCP and deleted items"
+        )
+    )
 }
 
 @MainActor

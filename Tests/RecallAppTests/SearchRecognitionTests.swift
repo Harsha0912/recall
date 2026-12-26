@@ -64,10 +64,10 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
 @Test func quickSearchCountsRepeatsFoundOnDeeperPagesOnce() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
+    try fixture.screen(0, text: "balance board review after the tournament")
     for index in 1...70 {
         try fixture.screen(Double(index), text: "balance board")
     }
-    try fixture.screen(0, text: "balance board review after the tournament")
     let query = SearchRequest(query: "balance", mode: .keyword, limit: 2)
     var page = try await fixture.search.page(query)
     var items = page.items

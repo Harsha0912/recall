@@ -35,7 +35,11 @@ public struct SourceTrouble: OptionSet, Equatable, Sendable {
             if Self.line(line, of: "Audio", hasAny: Self.notStarted) {
                 formUnion([.microphone, .systemAudio])
             }
-            if Self.line(line, of: "Audio", hasAny: Self.audioProblems.map { "mic " + $0 }) {
+            if Self.line(
+                line,
+                of: "Audio",
+                hasAny: (Self.audioProblems + ["not connected"]).map { "mic " + $0 }
+            ) {
                 insert(.microphone)
             }
             if Self.line(line, of: "Audio", hasAny: Self.audioProblems.map { "system " + $0 })

@@ -238,6 +238,37 @@ func aLowDiskDoesNotDeleteTheHistoryAlreadyThere(freeGB: Int64) throws {
     #expect(lost == added || lost == added - 1)
 }
 
+@Test(arguments: [nil, 20.0])
+func playedRecordingsFromBeforeARestoreStayAndCostNoNewerOnes(limitGB: Double?) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 7)
+    defer { history.remove() }
+    try RestoredBackup(account: "made-up", backup: UUID(), restoredAt: history.date(-200))
+        .save(in: history.folder)
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, policy(limitGB), at: 0, free: gigabyte)
+    let newer = try history.videoFiles()
+    #expect(newer.count == 56)
+    for piece in 0..<8 { try history.addVideo(at: -210 - Double(piece)) }
+    let played = try history.videoFiles().subtracting(newer)
+
+    for run in 1...3 {
+        try history.clean(&schedule, policy(limitGB), at: Double(run * 6), free: 0)
+        #expect(try history.videoFiles() == newer.union(played))
+    }
+    var added = 0
+    for run in 4...7 {
+        for piece in 0..<2 {
+            try history.addVideo(at: Double(run * 6 - piece - 1))
+            added += 1
+        }
+        try history.clean(&schedule, policy(limitGB), at: Double(run * 6), free: 0)
+        let left = try history.videoFiles()
+        #expect(played.isSubset(of: left))
+        #expect(newer.subtracting(left).count <= added)
+    }
+    #expect(try !newer.isSubset(of: history.videoFiles()))
+}
+
 @Test func textThatCannotBeDeletedDoesNotCostTheVideo() throws {
     let history = try History(videoPerDay: 160_000_000, days: 13)
     defer { history.remove() }
@@ -945,4 +976,38 @@ func unlistedRecordingsLargerThanTheLimitCostNothingNew(limitGB: Double?, freeGB
     #expect(!gone.isEmpty)
     #expect(Int64(gone.count) * history.pieceBytes <= added)
     #expect(report.videoSegments.isEmpty)
+}
+
+@Test(arguments: ["backup-staging/recall.db", "recall.db-backup-20260101-080000"])
+func filesOfTheFullBackupMakeNoCleanupTakeMore(name: String) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 13)
+    defer { history.remove() }
+    let mark = CleanupMark(at: history.date(-96), used: try history.used() - 10 * gigabyte)
+    let free = 80 * gigabyte
+    let bytes = 8 * gigabyte
+    let without = try #require(
+        try history.clean(after: mark, dryRun: true, free: free).budget
+    )
+    #expect(!without.videoSegments.isEmpty)
+
+    let file = history.folder.appendingPathComponent(name)
+    try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    FileManager.default.createFile(atPath: file.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: UInt64(bytes))
+    try handle.close()
+    if name.hasPrefix("recall.db-backup-") { try SafetyCopy.mark(file) }
+    #expect(BackupSpace(in: history.folder).total == bytes)
+
+    let with = try #require(
+        try history.clean(after: mark, dryRun: true, free: free - bytes).budget
+    )
+    #expect(with.budget == without.budget)
+    #expect(with.before == without.before)
+    #expect(with.videoSegments == without.videoSegments)
+    #expect(with.backups.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: file.path))
 }

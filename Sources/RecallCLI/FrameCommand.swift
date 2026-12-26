@@ -57,7 +57,7 @@ struct FrameCommand: ParsableCommand {
 
     func run() throws {
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
-            print("No recordings yet.")
+            print(MissingHistory.line(in: data.directory))
             throw ExitCode.failure
         }
         let frame = try frameToSave(in: database)

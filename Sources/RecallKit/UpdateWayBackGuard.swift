@@ -80,6 +80,7 @@ package struct UpdateWayBackGuard {
         "Recall stopped while a pause wasn’t saved. It stays closed, so nothing is being recorded. Your history is still on this Mac. If your disk is full, free up some space first. Then open Recall. It may start recording, so pause it again if you want it paused."
 
     static let refusalsAllowed = 2
+    static let leftoverChecks = 5
 
     private enum Ending {
         case dismissed
@@ -252,6 +253,7 @@ package struct UpdateWayBackGuard {
             if let pid, !platform.stop(pid, record.app) {
                 throw UpdateWayBack.Failure.unavailable
             }
+            if pid != nil { waitForLeftovers(of: record.app) }
             try store.goBack(record, sawUpdate: sawUpdate) {
                 guard platform.running(record.app) == nil, !platform.installing(record.app) else {
                     throw UpdateWayBack.Failure.inUse
@@ -290,6 +292,30 @@ package struct UpdateWayBackGuard {
         return ending
     }
 
+    private func waitForLeftovers(of app: String) {
+        for _ in 0..<Self.leftoverChecks {
+            guard platform.running(app) != nil else { return }
+            platform.pause()
+        }
+    }
+
+    static func app(
+        at path: String,
+        among processes: [Int32],
+        inspect: (Int32) -> UpdateProcessProbe = UpdateProcessProbe.inspect,
+        parent: (Int32) -> Int32? = UpdateProcessProbe.parent
+    ) -> (pid: Int32, start: Date)? {
+        var helper: (pid: Int32, start: Date)?
+        for pid in processes {
+            guard case .running(path, let start) = inspect(pid) else { continue }
+            guard let owner = parent(pid), case .running(path, _) = inspect(owner) else {
+                return (pid, start)
+            }
+            if helper == nil { helper = (pid, start) }
+        }
+        return helper
+    }
+
     static func isInstaller(_ path: String, for app: String) -> Bool {
         path.hasSuffix("/Autoupdate")
             && (path.hasPrefix(app + "/Contents/Frameworks/Sparkle.framework/")
@@ -313,13 +339,7 @@ extension UpdateWayBackGuard.Platform {
                 return began == nil || start == began
             },
             running: { app in
-                let path = app + "/Contents/MacOS/RecallApp"
-                for pid in processes() {
-                    if case .running(path, let start) = UpdateProcessProbe.inspect(pid) {
-                        return (pid, start)
-                    }
-                }
-                return nil
+                UpdateWayBackGuard.app(at: app + "/Contents/MacOS/RecallApp", among: processes())
             },
             runningAnywhere: {
                 processes().contains {

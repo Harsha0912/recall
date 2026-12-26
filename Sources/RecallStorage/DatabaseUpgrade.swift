@@ -125,12 +125,25 @@ public struct DatabaseUpgrade: Sendable {
     }
 
     public static func backups(in directory: URL) -> [(name: String, date: Date)] {
-        (try? listBackups(in: directory)) ?? []
+        (try? copies(in: directory)) ?? []
+    }
+
+    package static func copies(in directory: URL, includingSidecars: Bool = false) throws
+        -> [(name: String, date: Date)]
+    {
+        try listBackups(in: directory, includingSidecars: includingSidecars).filter { copy in
+            ["", "-wal", "-shm"].contains { suffix in
+                var info = stat()
+                let path = directory.appendingPathComponent(copy.name + suffix).path
+                guard lstat(path, &info) == 0 else { return false }
+                return info.st_mode & S_IFMT != S_IFREG || info.st_size > 0
+            }
+        }
     }
 
     package static func hasBackupFiles(in directory: URL) throws -> Bool {
         do {
-            return try !listBackups(in: directory, includingSidecars: true).isEmpty
+            return try !copies(in: directory, includingSidecars: true).isEmpty
         } catch CocoaError.fileReadNoSuchFile {
             return false
         } catch {
@@ -164,14 +177,13 @@ public struct DatabaseUpgrade: Sendable {
         now: Date,
         keeping isKept: (Date) -> Bool
     ) -> [String] {
-        let expired = Set(expiredBackups(in: directory, now: now))
-        return backups(in: directory).filter { expired.contains($0.name) && !isKept($0.date) }
-            .map(\.name)
+        let kept = Set(backups(in: directory).filter { isKept($0.date) }.map(\.name))
+        return expiredBackups(in: directory, now: now).filter { !kept.contains($0) }
     }
 
     public static func expiredBackups(in directory: URL, now: Date) -> [String] {
         let cutoff = now.addingTimeInterval(-Double(backupDays) * 24 * 60 * 60)
-        return backups(in: directory).filter { $0.date < cutoff }.map(\.name)
+        return ((try? listBackups(in: directory)) ?? []).filter { $0.date < cutoff }.map(\.name)
     }
 
     public static func removeBackup(named name: String, in directory: URL) throws {

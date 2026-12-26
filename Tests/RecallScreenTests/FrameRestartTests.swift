@@ -81,7 +81,8 @@ private func recorder(
         segmentDuration: 300,
         now: { moment(100) },
         makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: failures) },
-        restartTiming: RestartTiming(first: 1, longest: 2, wait: restartGate.wait)
+        restartTiming: RestartTiming(first: 1, longest: 2, wait: restartGate.wait),
+        ledger: ledgerWhereNoTimePasses()
     )
 }
 
@@ -115,7 +116,7 @@ private func recorder(
 
     await source.send(squareFrame(x: 0, at: 1))
     await source.send(squareFrame(x: 100, at: 400))
-    try await waitUntil { await frames.frameCounts().seen == 2 }
+    try await waitUntil { await frames.statusLine().contains("could not save video") }
     #expect(await frames.statusLine().contains("could not save video"))
 
     await source.send(squareFrame(x: 200, at: 800))
@@ -166,14 +167,16 @@ private actor SlowStopSource: FrameSource {
         segmentDuration: 300,
         now: { moment(100) },
         makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: FailureCount(0)) },
-        restartTiming: RestartTiming(first: 1, longest: 2, wait: RestartGate().wait)
+        restartTiming: RestartTiming(first: 1, longest: 2, wait: RestartGate().wait),
+        ledger: ledgerWhereNoTimePasses()
     )
     try await frames.start()
     await source.stopByItself("the displays changed")
     try await waitUntil { await source.stopsStarted == 1 }
 
     let resume = Task { await frames.apply(RecordingState()) }
-    try await waitUntil(within: 0.5) { await source.startCount == 2 }
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(await source.startCount == 1)
     source.stopGate.open()
     await resume.value
 

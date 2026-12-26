@@ -98,7 +98,7 @@ public enum ConfigFile {
         replacing approved: ActiveAppHide? = nil
     ) throws -> Date? {
         guard !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw UserSettingsError.wrongType
+            throw UserSettingsError.wrongType(key: "The app ID", needed: "filled in")
         }
         return try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             _ = try load(dataDirectory: dataDirectory)
@@ -143,6 +143,109 @@ public enum ConfigFile {
             try save(filter, over: settings, from: original, to: file)
             return kept
         }
+    }
+
+    package static func exclusions(
+        in dataDirectory: URL,
+        inUse list: ExclusionList? = nil
+    ) throws -> [ExclusionEntry] {
+        let file = url(in: dataDirectory)
+        let data = try read(file)
+        if data == nil { try requireNothingLost(from: file, inUse: list) }
+        let settings = try data.map { try UserSettings.decode(from: $0) } ?? UserSettings()
+        return settings.excludedBundleIDs.map(ExclusionEntry.app)
+            + settings.excludedHosts.map(ExclusionEntry.site)
+    }
+
+    package static func useSavedExclusions(in context: inout CaptureContext) throws {
+        let saved = try load(dataDirectory: context.dataDirectory).exclusions
+        context.config.exclusions.bundleIDs = saved.bundleIDs
+        context.config.exclusions.hosts = saved.hosts
+        context.exclusions.replace(bundleIDs: saved.bundleIDs, hosts: saved.hosts)
+    }
+
+    package static func useSavedLimits(in context: inout CaptureContext) throws {
+        let saved = try load(dataDirectory: context.dataDirectory)
+        let limits = RetentionPolicy.resolve(config: saved, hardware: context.hardware)
+        guard limits == context.retention || exists(in: context.dataDirectory) else {
+            throw ConfigFileError(
+                path: url(in: context.dataDirectory).path,
+                reason: "It is missing, but Recall still uses time or space limits from it.",
+                isMissing: true
+            )
+        }
+        context.config.visualRecord.retentionDays = saved.visualRecord.retentionDays
+        context.config.audio.retentionDays = saved.audio.retentionDays
+        context.config.storage.textRetentionDays = saved.storage.textRetentionDays
+        context.config.storage.budgetGB = saved.storage.budgetGB
+        context.config.storage.deleteOldTextWhenFull = saved.storage.deleteOldTextWhenFull
+    }
+
+    package static func setExclusion(
+        _ entry: ExclusionEntry,
+        on: Bool,
+        inUse list: ExclusionList? = nil,
+        dataDirectory: URL
+    ) throws -> ExclusionList {
+        try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
+            let file = url(in: dataDirectory)
+            let original = try read(file)
+            if original == nil { try requireNothingLost(from: file, inUse: list) }
+            let data = original ?? Data("{}".utf8)
+            let settings = try UserSettings.decode(from: data)
+            let defaults = RecallConfig(dataDirectory: dataDirectory)
+            _ = try settings.applied(to: defaults)
+            var expected = settings
+            switch entry {
+            case .app(let id):
+                expected.excludedBundleIDs = changed(settings.excludedBundleIDs, id, on: on) {
+                    ExclusionEntry.app($0).matches(entry)
+                }
+            case .site(let host):
+                expected.excludedHosts = changed(settings.excludedHosts, host, on: on) {
+                    ExclusionEntry.site($0).matches(entry)
+                }
+            }
+            let applied = try expected.applied(to: defaults).exclusions
+            guard expected != settings else { return applied }
+            guard var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { throw UserSettingsError.notAnObject }
+            fields["excludedBundleIDs"] = expected.excludedBundleIDs
+            fields["excludedHosts"] = expected.excludedHosts
+            let updated = try encode(fields)
+            guard try UserSettings.decode(from: updated) == expected else {
+                throw BrowserAudio.Failure.unsafeFile
+            }
+            guard try read(file) == original else { throw BrowserAudio.Failure.changed }
+            try updated.write(to: file, options: .atomic)
+            return applied
+        }
+    }
+
+    private static func requireNothingLost(
+        from file: URL,
+        inUse list: ExclusionList?
+    ) throws {
+        let defaults = ExclusionList.defaults
+        guard let list,
+            !list.bundleIDs.isSubset(of: defaults.bundleIDs)
+                || !Set(list.hosts).isSubset(of: defaults.hosts)
+        else { return }
+        throw ConfigFileError(
+            path: file.path,
+            reason: "It is missing, but Recall still uses apps or websites from it.",
+            isMissing: true
+        )
+    }
+
+    private static func changed(
+        _ list: [String],
+        _ value: String,
+        on: Bool,
+        isSame: (String) -> Bool
+    ) -> [String] {
+        guard on else { return list.filter { !isSame($0) } }
+        return list.contains(where: isSame) ? list : list + [value]
     }
 
     static func extendAppHides(
@@ -255,6 +358,7 @@ public struct ConfigFileError: Error, Equatable, CustomStringConvertible {
     public var path: String
     public var reason: String
     package var isSettingsProblem = false
+    package var isMissing = false
 
     public var description: String {
         "Cannot use \(path): \(reason) Fix the file, then run recall config show to check it. "

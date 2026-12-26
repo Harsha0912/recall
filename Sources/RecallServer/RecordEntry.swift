@@ -7,33 +7,47 @@ public struct RecordEntry: Codable, Equatable, Sendable {
     public static let maxTextLength = TimelineText.limit
     public static let pageByteBudget = 6_000
 
-    static func pageCount(of all: [RecordEntry], limit: Int) -> Int {
+    static func pageCount(of all: [RecordEntry], limit: Int, since: Date = .distantPast) -> Int {
         let end = min(limit, all.count)
         let encoder = ServerJSON.encoder
         var used = 0
         for (index, entry) in all.prefix(end).enumerated() {
             used += (try? encoder.encode(entry).count) ?? entry.text.utf8.count
             if used > pageByteBudget, index > 0 {
-                return startOfSecond(all, at: endOfSecond(all, from: index, before: end))
+                let next = endOfSecond(all, from: index, before: end, since: since)
+                return startOfSecond(all, at: next, since: since)
             }
         }
-        return startOfSecond(all, at: end)
+        return startOfSecond(all, at: end, since: since)
     }
 
-    fileprivate static func startOfSecond(_ all: [RecordEntry], at end: Int) -> Int {
+    private func second(since: Date) -> TimeInterval {
+        max(startedAt, since).timeIntervalSince1970.rounded(.down)
+    }
+
+    fileprivate static func startOfSecond(
+        _ all: [RecordEntry],
+        at end: Int,
+        since: Date = .distantPast
+    ) -> Int {
         guard end > 0, end < all.count else { return end }
-        let second = all[end].startedAt.timeIntervalSince1970.rounded(.down)
+        let second = all[end].second(since: since)
         var cut = end
-        while cut > 0, all[cut - 1].startedAt.timeIntervalSince1970.rounded(.down) == second {
+        while cut > 0, all[cut - 1].second(since: since) == second {
             cut -= 1
         }
-        return cut > 0 ? cut : endOfSecond(all, from: end, before: all.count)
+        return cut > 0 ? cut : endOfSecond(all, from: end, before: all.count, since: since)
     }
 
-    private static func endOfSecond(_ all: [RecordEntry], from index: Int, before end: Int) -> Int {
-        let second = all[index - 1].startedAt.timeIntervalSince1970.rounded(.down)
+    private static func endOfSecond(
+        _ all: [RecordEntry],
+        from index: Int,
+        before end: Int,
+        since: Date
+    ) -> Int {
+        let second = all[index - 1].second(since: since)
         var cut = index
-        while cut < end, all[cut].startedAt.timeIntervalSince1970.rounded(.down) == second {
+        while cut < end, all[cut].second(since: since) == second {
             cut += 1
         }
         return cut
@@ -104,7 +118,7 @@ public struct TimelinePage: Codable, Equatable, Sendable {
     public var nextUntil: Date?
 
     init(newestFirst all: [RecordEntry], limit: Int, since: Date) {
-        let count = RecordEntry.pageCount(of: all, limit: limit)
+        let count = RecordEntry.pageCount(of: all, limit: limit, since: since)
         entries = Array(all.prefix(count))
         hasMore = all.count > count
         let next = hasMore ? max(all[count].startedAt, since).timeIntervalSince1970 : nil

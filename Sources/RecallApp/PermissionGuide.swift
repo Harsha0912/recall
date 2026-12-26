@@ -13,6 +13,10 @@ final class PermissionGuide {
 
     var openSettings: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var isGranted: (Permission) -> Bool = { Permissions.current().state(of: $0) == .granted }
+    var isPartial: (Permission) -> Bool = {
+        $0 == .accessibility && EveryAppAccess.readsOnlyChosenApps()
+    }
+    var way: (Permission) -> PermissionGuideModel.Way = { .into($0) }
     var desktop: () -> PermissionGuideDesktop = { PermissionGuideDesktop.current() }
     var screens: () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -29,6 +33,7 @@ final class PermissionGuide {
     private(set) var placement: PermissionGuidePlacement?
     private var clearing: OSAllocatedUnfairLock<Bool>?
     private(set) var isShown = false
+    private var hasNewSteps = false
     private var timer: Timer?
     private var lastSettings: CGRect?
     private var lastSeen: TimeInterval = 0
@@ -45,7 +50,7 @@ final class PermissionGuide {
     func open(_ permission: Permission) {
         guard let url = permission.settingsURL else { return }
         openSettings(url)
-        guard Self.guided.contains(permission), !isGranted(permission) else { return close() }
+        guard Self.guided.contains(permission), needsHelp(permission) else { return close() }
         if model?.permission == permission {
             opened = now()
             lastSeen = opened
@@ -57,8 +62,10 @@ final class PermissionGuide {
             permission: permission,
             bundle: bundle,
             name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name,
-            isTemporary: isTemporary(bundle)
+            isTemporary: isTemporary(bundle),
+            way: way(permission)
         )
+        if let model { noticePartial(model) }
         hasSeenSettings = false
         lastSeen = now()
         opened = lastSeen
@@ -66,6 +73,19 @@ final class PermissionGuide {
         lastChecked = -.infinity
         waitingSince = nil
         schedule(after: 0.1)
+    }
+
+    private func noticePartial(_ model: PermissionGuideModel) {
+        guard model.way == .override, !model.removesFirst, isGranted(model.permission),
+            isPartial(model.permission)
+        else { return }
+        model.askToRemove()
+        heights = [:]
+        hasNewSteps = true
+    }
+
+    private func needsHelp(_ permission: Permission) -> Bool {
+        !isGranted(permission) || isPartial(permission)
     }
 
     func begin(_ permission: Permission) async {
@@ -86,6 +106,7 @@ final class PermissionGuide {
         model?.hasTriedClearing = true
         switch outcome {
         case .cleared, .refused: break
+        case _ where model?.removesFirst == true: break
         case .alreadyAllowed: model?.askToReopen()
         case .failed: model?.askToRemove()
         case .openFromFinder: model?.askToOpenFromFinder()
@@ -102,6 +123,7 @@ final class PermissionGuide {
         placement = nil
         lastSettings = nil
         heights = [:]
+        hasNewSteps = false
         PermissionGuideDesktop.forgetNames()
         model = nil
     }
@@ -111,7 +133,8 @@ final class PermissionGuide {
         let time = now()
         if time - lastChecked >= 1 {
             lastChecked = time
-            if isGranted(model.permission) { return close() }
+            if !needsHelp(model.permission) { return close() }
+            noticePartial(model)
         }
         guard model.stage != .dragging else { return schedule(after: 0.25) }
         guard time - opened < Self.longest, time - lastSeen < Self.patience else { return close() }
@@ -179,6 +202,7 @@ final class PermissionGuide {
         let placement = PermissionGuidePlacement.fit(
             settings: settings,
             screen: screen,
+            besideFirst: model.way == .override,
             height: { [heights] in heights[model.stage]?[$0] ?? 0 },
             tallest: { [heights] width in heights.values.compactMap { $0[width] }.max() ?? 0 }
         )
@@ -216,18 +240,23 @@ final class PermissionGuide {
         let isNew = self.panel == nil
         self.panel = panel
         isShown = true
-        guard displays, !panel.isVisible else { return }
-        panel.orderFrontRegardless()
-        if isNew {
-            NSAccessibility.post(
-                element: panel,
-                notification: .announcementRequested,
-                userInfo: [
-                    .announcement: "\(model.title). \(model.detail)",
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                ]
-            )
-        }
+        guard displays else { return }
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        guard isNew || hasNewSteps else { return }
+        hasNewSteps = false
+        announce(model)
+    }
+
+    private func announce(_ model: PermissionGuideModel) {
+        guard let panel else { return }
+        NSAccessibility.post(
+            element: panel,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: model.announcement,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
     }
 
     private func view(_ model: PermissionGuideModel, width: CGFloat) -> PermissionGuideView {

@@ -30,6 +30,7 @@ enum MenuAction: Equatable {
     case openSettings
     case settings(SettingsSection)
     case chooseUpdates
+    case explainOtherCopy
     case openDataFolder
     case openSearchPage
     case openRecentReplay
@@ -42,10 +43,20 @@ enum MenuAction: Equatable {
     case cancelContextRange
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
+    case setNeverRecorded(ExclusionEntry, Bool)
     case toggleLocalServer
     case toggleScreenImages
     case toggleGoogleDrive
     case signInToGoogleDrive
+    case copyGoogleDriveDetails
+    case connectGoogleDrive
+    case openPrivacyPolicy
+    case toggleFullBackup
+    case retryTurningOff
+    case leaveBackupCopy
+    case removeOldMacsBackup
+    case backUpNow
+    case restoreFromDrive
     case updateNow(UUID)
     case checkLocalUpdate
     case checkForUpdates
@@ -53,6 +64,7 @@ enum MenuAction: Equatable {
     case updateAppNow
     case cancelAppUpdate
     case connectClaude
+    case finishSetup
     case retry
     case quit
     case quitClosingConnections

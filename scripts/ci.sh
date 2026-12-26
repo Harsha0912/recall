@@ -5,7 +5,7 @@ if [[ -z "${RUNNER_TEMP:-}" ]]; then
   RUNNER_TEMP="$(mktemp -d)"
 fi
 
-probes='updateProcessHealth|^RecallAudioTests\.'
+probes='updateProcessHealth|turningOffWaitsForADeletionThatIsStillRunning|^RecallAudioTests\.'
 image_suites=(
   MCPVisualTests
   MCPVisualCheckTests
@@ -56,6 +56,8 @@ serial_cases=(
   aReplacedSearchStopsInsideTheDatabaseAndLeavesItUsable
   healthAnswersWhileQuestionsKeepEveryCoreBusy
   questionsAreAnsweredWhileEverySharedThreadIsBusy
+  anOpenDialogDoesNotHoldBackTheAnswer
+  aSaveStuckBehindTheDatabaseIsNoticedByTheRealTimer
 )
 for test_name in "${serial_cases[@]}"; do
   probes="$probes|$test_name"
@@ -146,6 +148,7 @@ serial_group() {
   grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
   grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
   grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
+  grep -F 'Test turningOffWaitsForADeletionThatIsStillRunning(undone:) with 2 test cases passed' "$log"
   for test_name in "${serial_cases[@]}"; do
     grep -F "Test $test_name() passed" "$log"
   done
@@ -165,9 +168,45 @@ legacy_group() {
   grep -F 'Suite LegacyFrameTests passed' "$log"
 }
 
+show_an_early_end() {
+  set +e
+  local code=$1 began=$2 trace=$3 since report
+  since="$(date -v-150S '+%Y-%m-%d %H:%M:%S')"
+  echo "The app tests ended before their summary."
+  echo "swift test exited with $code. The line saying the tests passed is missing."
+  if [[ -s "$trace" ]]; then
+    echo "What called exit:"
+    head -n 80 "$trace"
+  else
+    echo "No exit call was recorded. Only the meeting notes tests record one."
+  fi
+  [[ "${GITHUB_ACTIONS:-}" == true ]] || return
+  sleep "${REPORT_WAIT:-30}"
+  echo "New crash and memory reports:"
+  find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -type f \
+    -newer "$began" \( -name '*.ips' -o -name '*.crash' \) 2> /dev/null | head -n 5 |
+    while IFS= read -r report; do
+      echo "Report $(basename "$report")"
+      sudo -n head -c 30000 "$report"
+      echo
+    done
+  echo "What macOS logged about the test process:"
+  perl -e 'alarm shift; exec @ARGV' 90 log show --start "$since" --style compact --predicate \
+    'process == "swiftpm-testing-helper" OR eventMessage CONTAINS "swiftpm-testing" OR (process == "kernel" AND eventMessage CONTAINS[c] "memorystatus") OR (process == "WindowServer" AND messageType == error)' \
+    2>&1 | cut -c1-300 | tail -n 400
+}
+
 app_group() {
+  local began trace result=(0 0)
   log="$RUNNER_TEMP/app-tests.log"
-  swift test --skip-build --no-parallel --filter "$app" --skip "$probes|$legacy" 2>&1 | tee "$log"
+  began="$(mktemp "$RUNNER_TEMP/app-tests-began.XXXXXX")"
+  trace="$began.exit"
+  RECALL_EXIT_TRACE="$trace" swift test --skip-build --no-parallel --filter "$app" \
+    --skip "$probes|$legacy" 2>&1 | tee "$log" || result=("${PIPESTATUS[@]}")
+  if ! grep -Eq 'Test run with [0-9]+ tests? .*(passed|failed)' "$log"; then
+    (show_an_early_end "${result[0]}" "$began" "$trace") || true
+  fi
+  (( result[0] == 0 && result[1] == 0 )) || return 1
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
 }
 

@@ -88,6 +88,45 @@ private func gate(_ list: WindowList) -> CaptureGate {
     #expect(!gate.allowsFrame(onDisplayAt: display))
 }
 
+private func allows(_ title: String, checked: String, in window: UInt32 = 400) -> Bool {
+    let list = WindowList()
+    var plan = plan()
+    plan.titleCheckedProcessIDs = [10]
+    plan.clearedWindows = [400: checked]
+    let gate = CaptureGate(exclusions: .defaults, listWindows: { list.get() })
+    gate.filterApplied(plan, exclusions: .defaults)
+    list.set([OnScreenWindow(windowID: window, processID: 10, title: title, frame: place)])
+    return gate.allowsFrame(onDisplayAt: display)
+}
+
+@Test func aSpinnerOrACountInAnOrdinaryAppsTitleDoesNotHoldFramesBack() {
+    #expect(allows("⠙ codex", checked: "⠋ codex"))
+    #expect(allows("codex", checked: "⠋ codex"))
+    #expect(allows("Timer 0:59", checked: "Timer 1:00"))
+    #expect(!allows("⠙ payroll", checked: "⠋ codex"))
+    #expect(!allows("⠙ codex", checked: "⠋ codex", in: 401))
+    #expect(!allows("⠙", checked: ""))
+}
+
+@Test func aPrivateWordStillHoldsFramesBackBesideASpinner() {
+    #expect(!allows("⠙ Private Browsing", checked: "⠋ codex"))
+    #expect(!allows("⠙ Private Browsing", checked: "⠋ Private Browsing"))
+}
+
+@Test func aCountInABrowsersTitleStillHoldsFramesBack() {
+    let list = WindowList()
+    list.set([chromeWindow(200, "Docs 2")])
+    var cleared = plan()
+    cleared.clearedBrowserWindows = [200: "Docs 1"]
+    let gate = gate(list)
+    gate.filterApplied(cleared, exclusions: .defaults)
+    #expect(!gate.allowsFrame(onDisplayAt: display))
+    cleared.clearedBrowserWindows = [:]
+    cleared.localOnlyBrowserWindows = [200: "Docs 1"]
+    gate.filterApplied(cleared, exclusions: .defaults)
+    #expect(!gate.allowsFrame(onDisplayAt: display))
+}
+
 @Test func windowsOnAnotherDisplayDoNotMatter() {
     let list = WindowList()
     list.set([chromeWindow(201, "New Tab", at: place.offsetBy(dx: 1_000, dy: 0))])

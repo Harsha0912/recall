@@ -390,3 +390,7 @@ extension VideoSpaceTests {
         #expect(!test.allFiles().contains { $0.hasSuffix(".enc") })
     }
 }
+
+@Test func cleaningACopyForABackupLeavesVideoRoomToGoOn() {
+    #expect(RecallDatabase.spaceLeftFree >= VideoSpace.resume + VideoSpace.reserve)
+}

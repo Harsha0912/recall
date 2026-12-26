@@ -19,6 +19,10 @@ struct MicrophoneDevice: Equatable, Sendable {
         let observed: AudioDeviceID?
         let builtIn: AudioDeviceID?
 
+        func opened(pinned: Bool) -> AudioDeviceID? {
+            pinned ? builtIn : observed
+        }
+
         func handOffToEngine(
             pinned: Bool,
             unwatch: () -> Void,
@@ -69,6 +73,20 @@ struct MicrophoneDevice: Equatable, Sendable {
     ) -> Bool {
         guard let devices = devices() else { return true }
         return devices.contains { inputSize($0) != 0 }
+    }
+
+    static let callGain: Float = 5
+
+    static func gain(transport: UInt32?, channels: UInt32) -> Float {
+        transport == kAudioDeviceTransportTypeBuiltIn && channels > 2 ? callGain : 1
+    }
+
+    static func transport(of device: AudioDeviceID) -> UInt32? {
+        number(kAudioDevicePropertyTransportType, of: device)
+    }
+
+    static func hasSound(rate: Double, channels: UInt32) -> Bool {
+        rate > 0 && channels > 0
     }
 
     private static func devices() -> [AudioDeviceID]? {

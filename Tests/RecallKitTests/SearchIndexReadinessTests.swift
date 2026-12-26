@@ -26,7 +26,7 @@ struct SearchIndexReadinessTests {
             let counts = try store.counts(model: model)
             #expect((counts.indexedMoments + counts.indexedTranscripts == 0) == empty)
             if empty {
-                #expect(answer.note?.contains("recall index run") == true)
+                #expect(answer.note == SearchService.nothingIndexedNote)
             } else {
                 #expect(answer.note == nil)
             }

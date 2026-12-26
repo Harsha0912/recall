@@ -19,9 +19,7 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         storedAudio: (any StoredAudioReader)?,
         queueCapacity: Int = TranscriptionPipeline.defaultQueueCapacity,
         redactor: TranscriptRedactor = TranscriptRedactor(),
-        wait: @escaping @Sendable (TimeInterval) async -> Void = {
-            try? await Task.sleep(for: .seconds($0))
-        },
+        wait: @escaping @Sendable (TimeInterval) async -> Void = Waits.secondsUnlessCancelled,
         modelRetry: Duration = .seconds(ParakeetEngine.retryDelay),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {

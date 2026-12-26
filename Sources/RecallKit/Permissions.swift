@@ -37,15 +37,26 @@ public struct PermissionReport: Codable, Equatable, Sendable {
     public var accessibility: PermissionState
     public var screenRecording: PermissionState
     public var microphone: PermissionState
+    public var readsOnlyChosenApps = false
+
+    private enum CodingKeys: String, CodingKey {
+        case accessibility, screenRecording, microphone
+    }
 
     public init(
         accessibility: PermissionState,
         screenRecording: PermissionState,
-        microphone: PermissionState
+        microphone: PermissionState,
+        readsOnlyChosenApps: Bool = false
     ) {
         self.accessibility = accessibility
         self.screenRecording = screenRecording
         self.microphone = microphone
+        self.readsOnlyChosenApps = readsOnlyChosenApps
+    }
+
+    public func isPartial(_ permission: Permission) -> Bool {
+        permission == .accessibility && accessibility == .granted && readsOnlyChosenApps
     }
 
     public func state(of permission: Permission) -> PermissionState {
@@ -68,6 +79,12 @@ public enum Permissions {
             screenRecording: CGPreflightScreenCaptureAccess() ? .granted : .denied,
             microphone: microphoneState()
         )
+    }
+
+    public static func currentWithChosenApps() -> PermissionReport {
+        var report = current()
+        report.readsOnlyChosenApps = EveryAppAccess.readsOnlyChosenApps()
+        return report
     }
 
     @discardableResult

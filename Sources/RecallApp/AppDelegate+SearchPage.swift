@@ -60,7 +60,7 @@ extension AppDelegate {
         logger.error("server start: \(details, privacy: .private)")
         controller.update { $0.isServerEnabled = false }
         refreshSourceLines()
-        Task { Self.showServerProblem(text, details: details) }
+        Self.showServerProblem(text, details: details)
     }
 
     static func rollbackServerSetting(in directory: URL, message: String) -> String {
@@ -74,10 +74,14 @@ extension AppDelegate {
     }
 
     private static func showServerProblem(_ text: String, details: String) {
-        ProblemAlert.show(
-            "Recall could not change the local server",
-            message: text,
-            details: details
-        )
+        RunLoopCall.soon {
+            MainActor.assumeIsolated {
+                ProblemAlert.show(
+                    "Recall could not change the local server",
+                    message: text,
+                    details: details
+                )
+            }
+        }
     }
 }

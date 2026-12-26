@@ -417,3 +417,35 @@ actor HeldStopSource: FrameSource {
     #expect(await recorder.frameCounts().kept == 4)
     await recorder.stop()
 }
+
+@Test func aRecordingWithAnOldListKeepsNothingMoreAndStartsAgain() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let recorder = FrameRecorder(
+        context: test.context,
+        source: source,
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { moment(100) }
+    )
+    try await recorder.start()
+    await source.send(squareFrame(x: 0, at: 0))
+    try await waitUntil { await recorder.frameCounts().kept == 1 }
+
+    test.context.exclusions.replace(bundleIDs: ["com.example.New"], hosts: [])
+    await source.send(squareFrame(x: 100, at: 2))
+    await recorder.apply(RecordingState())
+    #expect(await recorder.frameCounts().kept == 1)
+    #expect(await source.startCount == 2)
+    #expect(await source.stopCount == 1)
+    #expect(await source.settings?.exclusions.bundleIDs == ["com.example.New"])
+
+    await source.send(squareFrame(x: 200, at: 4))
+    try await waitUntil { await recorder.frameCounts().kept == 2 }
+    await recorder.apply(RecordingState())
+    #expect(await source.startCount == 2)
+    await recorder.stop()
+    #expect(
+        try test.context.database.video.frames(from: .distantPast, to: .distantFuture).count == 2
+    )
+}

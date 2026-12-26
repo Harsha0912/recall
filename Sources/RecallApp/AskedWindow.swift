@@ -47,6 +47,47 @@ enum AskedWindow {
         return question()
     }
 
+    @MainActor struct Place {
+        var app: NSRunningApplication?
+        var windows: Set<ObjectIdentifier>
+
+        static var current: Place {
+            Place(app: NSWorkspace.shared.frontmostApplication, windows: openWindows)
+        }
+
+        func updated(to now: Place = .current) -> Place {
+            guard let app = now.app, app != .current else { return self }
+            return now
+        }
+    }
+
+    static func answering<Answer>(
+        askedFrom place: Place,
+        takesKeyboard: Bool,
+        front: @MainActor () -> NSRunningApplication? = {
+            NSWorkspace.shared.frontmostApplication
+        },
+        comeForward: @MainActor () -> Void = { Self.comeForward() },
+        isActive: @MainActor () -> Bool = { NSApp.isActive },
+        windows: @MainActor () -> Set<ObjectIdentifier> = { Self.openWindows },
+        giveBack: @MainActor (NSRunningApplication) -> Void = { $0.activate(options: []) },
+        _ answer: () -> Answer
+    ) -> Answer {
+        let current = front()
+        let isInRecall = current == .current
+        let hasNewWindow = !windows().isSubset(of: place.windows)
+        let origin = isInRecall && !hasNewWindow ? place.app : current
+        let stayed = isInRecall || current == place.app
+        return asking(
+            front: { origin },
+            comeForward: { if takesKeyboard, stayed { comeForward() } },
+            isActive: isActive,
+            windows: windows,
+            giveBack: giveBack,
+            answer
+        )
+    }
+
     @MainActor private final class Origin {
         private(set) var app: NSRunningApplication?
 

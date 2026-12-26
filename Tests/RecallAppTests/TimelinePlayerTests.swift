@@ -319,6 +319,61 @@ func timelineReportsMissingFramesAndAudioWithoutLosingTheTranscript() async thro
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
+func timelinePictureThatNeedsTheInternetOffersToTryAgain() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let shot = try fixture.moment(20, updated: 23)
+    try await fixture.movie(20.5, first: red, second: blue)
+    let movie = try #require(
+        try context.database.video.segments(from: .distantPast, to: .distantFuture).first
+    )
+    try context.mediaFiles.store().delete(movie.file)
+    let offline = OffloadedMedia(
+        mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
+    ) { _ in throw URLError(.notConnectedToInternet) }
+    let model = TickScript(step: 0.5).player(SilentSounds())
+    defer { model.stop() }
+
+    await model.load(items: [shot], context: context, offloaded: offline)
+    await model.settled()
+
+    #expect(model.image == nil)
+    #expect(model.frameMessage == OpeningProblem.unreachedVideo(.tryAgain))
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func timelineTellsSoundThatNeedsTheInternetApart() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let away = try fixture.recording(0, seconds: 2)
+    let far = try fixture.speech(0, segment: away)
+    let broken = try fixture.recording(60, seconds: 2)
+    let lost = try fixture.speech(60, segment: broken)
+    try context.mediaFiles.store().delete(away.file)
+    try context.mediaFiles.store().delete(broken.file)
+    let offloaded = OffloadedMedia(
+        mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
+    ) { file in
+        throw URLError(file == away.file ? .notConnectedToInternet : .badServerResponse)
+    }
+    let model = TickScript(step: 0.5).player(SilentSounds())
+    defer { model.stop() }
+
+    await model.load(items: [far, lost], context: context, offloaded: offloaded)
+    model.consentToSound()
+    model.play()
+    await model.finished()
+
+    #expect(model.silent == [try timelineSource(far), try timelineSource(lost)])
+    #expect(model.unreached == [try timelineSource(far)])
+
+    await model.load(items: [far, lost], context: context, offloaded: offloaded)
+    #expect(model.unreached.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
 func timelineKeepsGoingSilentlyWhenSoundCannotStart() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }

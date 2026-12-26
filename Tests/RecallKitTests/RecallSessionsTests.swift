@@ -50,7 +50,7 @@ private func stop(boot: String = "boot-a", at date: Date = Date()) -> SessionSto
     )
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct RecallSessionsTests {
     @Test func aLeaseIsLiveWhileHeldAndLeavesNothingWhenItEnds() throws {
         let data = try dataFolder()

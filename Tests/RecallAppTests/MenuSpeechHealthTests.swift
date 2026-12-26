@@ -181,3 +181,20 @@ func onlyACurrentTranscriptionFailureLimitsTheMenu(_ line: String) {
     #expect(state.menuWarning == nil)
     #expect(AudioCapture(state).recording.contains(.mic))
 }
+
+@Test func aMacWithoutAMicrophoneIsRecordingAndSaysSo() {
+    var state = speaking(healthySpeech)
+    state.sourceLines[1] = "Audio: mic not connected, system off, 0 clips saved"
+    #expect(state.menuStatus == "Recording • No Microphone")
+    #expect(state.menuWarning == nil)
+    #expect(
+        SettingsSection.sound.entries(for: state).contains(.info(SettingsSection.noMicrophoneNote))
+    )
+    #expect(!AudioCapture(state).recording.contains(.mic))
+    #expect(!AudioCapture(state).unknown.contains(.mic))
+    state.sourceLines[1] = "Audio: mic recording, system off, 0 clips saved"
+    #expect(state.menuStatus == "Recording")
+    #expect(
+        !SettingsSection.sound.entries(for: state).contains(.info(SettingsSection.noMicrophoneNote))
+    )
+}

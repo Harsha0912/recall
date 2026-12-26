@@ -207,9 +207,9 @@ func aTimelineThatLosesItsSelectionSaysSoInsteadOfGoingBlank() async throws {
     #expect(player.notice == nil)
     held = false
     #expect(!player.canShow)
-    #expect(player.notice == "This timeline is no longer available.")
+    #expect(player.notice == "Recall can’t show this timeline right now.")
     #expect(stage.model.timelineKey(49))
     #expect(!player.playing)
-    #expect(player.notice == "This timeline is no longer available.")
+    #expect(player.notice == "Recall can’t show this timeline right now.")
     #expect(player.sound == .muted)
 }

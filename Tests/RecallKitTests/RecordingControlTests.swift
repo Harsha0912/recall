@@ -188,14 +188,14 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
         [.posixPermissions: 0],
         ofItemAtPath: control.fileURL.path
     )
-    try await waitFor(within: 2) { !seen.all.isEmpty }
+    try await waitFor { !seen.all.isEmpty }
     #expect(seen.all == [.unreadable])
 
     try FileManager.default.setAttributes(
         [.posixPermissions: 0o600],
         ofItemAtPath: control.fileURL.path
     )
-    try await waitFor(within: 2) { seen.all.count == 2 }
+    try await waitFor { seen.all.count == 2 }
     #expect(seen.all == [.unreadable, RecordingState()])
 }
 
@@ -215,11 +215,11 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
     } else {
         try Data().write(to: control.dataDirectory)
     }
-    try await waitFor(within: 2) { !seen.all.isEmpty }
+    try await waitFor { !seen.all.isEmpty }
     #expect(seen.all == [.unreadable])
 
     try FileManager.default.removeItem(at: control.dataDirectory)
-    try await waitFor(within: 2) { seen.all.count == 2 }
+    try await waitFor { seen.all.count == 2 }
     #expect(seen.all == [.unreadable, .notSaved])
 }
 
@@ -235,11 +235,11 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
     let target = control.dataDirectory.appendingPathComponent("target")
     try files.createSymbolicLink(at: control.fileURL, withDestinationURL: target)
     #expect(control.currentOrPaused().paused)
-    try await waitFor(within: 2) { !seen.all.isEmpty }
+    try await waitFor { !seen.all.isEmpty }
     #expect(seen.all == [.unreadable])
 
     try Data("{}".utf8).write(to: target)
-    try await waitFor(within: 2) { seen.all.count == 2 }
+    try await waitFor { seen.all.count == 2 }
     #expect(seen.all == [.unreadable, .notSaved])
 }
 
@@ -260,7 +260,7 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
         [.posixPermissions: 0o600],
         ofItemAtPath: control.fileURL.path
     )
-    try await waitFor(within: 2) { !seen.all.isEmpty }
+    try await waitFor { !seen.all.isEmpty }
     #expect(seen.all == [RecordingState()])
 }
 

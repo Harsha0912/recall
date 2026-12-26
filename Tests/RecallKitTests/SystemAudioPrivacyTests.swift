@@ -1,7 +1,8 @@
-import RecallScreen
+import CoreGraphics
 import Testing
 
 @testable import RecallKit
+@testable import RecallScreen
 
 @Test func theSilenceReasonNamesEveryKindOfWindowInDoubt() {
     let privacy = AudioPrivacy(
@@ -107,4 +108,55 @@ func aMappedBrowserNeverClearsAnUnmappedNamesake(mappedFirst: Bool) {
 
     #expect(!silence.everything)
     #expect(silence.whilePlaying.map(\.processID) == [30, 31])
+}
+
+private func detailsOfAWindowOnAnotherSpace(_ apps: [(String, String)]) -> [String] {
+    let doubts = Set(apps.map { AudioDoubt.unreadWindow(app: $0.1) }).sorted()
+    let window = WindowDoubt(
+        window: ScreenWindow(
+            windowID: 3,
+            processID: 30,
+            title: "Docs",
+            frame: CGRect(x: 0, y: 0, width: 800, height: 600),
+            isOnScreen: false
+        ),
+        facts: nil
+    )
+    let privacy = AudioPrivacy(
+        excludedBundleIDs: [],
+        doubts: doubts,
+        unreadWindows: Set(apps.map(\.1)).sorted().map {
+            AppWindowDoubts(app: $0, windows: [window])
+        },
+        browsers: apps.map { browser($0.0, $0.1, [.unreadWindow(app: $0.1)]) }
+    )
+    return SystemAudioPrivacy.silence(from: privacy).details
+}
+
+@Test func theDetailsSayAnUnmappedBrowserSilencesSoundEvenWhileQuiet() {
+    let details = detailsOfAWindowOnAnotherSpace([("com.apple.Safari", "Safari")])
+
+    #expect(details.count == 1)
+    #expect(
+        details[0].hasSuffix("so all system audio is silenced, even while Safari is quiet")
+    )
+}
+
+@Test func theDetailsSayAMappedBrowserSilencesSoundOnlyWhileItPlays() {
+    let details = detailsOfAWindowOnAnotherSpace([
+        ("com.google.Chrome", "Google Chrome"), ("com.apple.Safari", "Safari"),
+    ])
+
+    #expect(details.count == 2)
+    #expect(details[0].hasSuffix("so system audio is silenced whenever Google Chrome plays sound"))
+    #expect(details[1].hasSuffix("so all system audio is silenced, even while Safari is quiet"))
+}
+
+@Test(arguments: [false, true])
+func theDetailsWarnAboutAllSoundWhenOnlyOneNamesakeIsMapped(mappedFirst: Bool) {
+    let apps = [("com.google.Chrome", "Reader"), ("com.example.reader", "Reader")]
+    let details = detailsOfAWindowOnAnotherSpace(mappedFirst ? apps : apps.reversed())
+
+    #expect(details.count == 1)
+    #expect(details[0].hasSuffix("so all system audio is silenced, even while Reader is quiet"))
 }

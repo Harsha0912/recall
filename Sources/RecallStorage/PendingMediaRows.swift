@@ -316,7 +316,8 @@ public enum PendingMediaRows {
 
     static func isSidecar(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent
-        return name.hasPrefix(".") && name.hasSuffix(suffix) && !name.hasSuffix(".partial")
+        return name.hasPrefix(".") && !name.hasPrefix("._") && name.hasSuffix(suffix)
+            && !name.hasSuffix(".partial")
     }
 
     static func mediaName(forSidecar path: String) -> String {

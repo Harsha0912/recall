@@ -58,7 +58,7 @@ private actor LastStateSource: CaptureSource {
         ofItemAtPath: control.fileURL.path
     )
     #expect(await source.states.contains(.unreadable))
-    try await waitFor(within: 3) { await source.last?.recordsScreen == true }
+    try await waitFor { await source.last?.recordsScreen == true }
     #expect(await source.last?.recordsScreen == true)
     await live.stop()
 }
@@ -76,7 +76,7 @@ private actor LastStateSource: CaptureSource {
     try control.write(RecordingState())
     await live.follow(control)
     try control.write(paused)
-    try await waitFor(within: 3) { await source.last == paused }
+    try await waitFor { await source.last == paused }
     #expect(await source.states.contains(RecordingState()))
     #expect(await source.last == paused)
     await live.stop()

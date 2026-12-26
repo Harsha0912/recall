@@ -13,6 +13,7 @@ public protocol AccessibilityNode {
     var url: String? { get }
     var document: String? { get }
     var placeholder: String? { get }
+    var isInGecko: Bool { get }
     var valueRead: AttributeRead { get }
     var titleRead: AttributeRead { get }
     var labelRead: AttributeRead { get }
@@ -28,6 +29,7 @@ public protocol AccessibilityNode {
 }
 
 extension AccessibilityNode {
+    public var isInGecko: Bool { false }
     public func shownCharacters() -> NSRange? { nil }
     public func shownChildren() -> ((Self) -> ShownPart)? { nil }
     public func shownPage() -> ((Self) -> ShownPart)? { nil }

@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 
 enum VisualCheckTool {
     static let name = "check_screen_image_access"
@@ -40,7 +41,7 @@ enum VisualCheckTool {
 
     static let confirmedNote =
         "Confirmed. This session received and read a generated test card. It doesn’t show that "
-        + "a recording exists for any time."
+        + "a recording exists for any time. " + ScreenImagesNotice.check
 
     static let mismatchNote =
         "Not confirmed. The answer doesn’t match the card. Call check_screen_image_access with "
@@ -51,8 +52,8 @@ enum VisualCheckTool {
         + "with no arguments for a new card."
 
     static let reviewNote =
-        "Full image access is off for this app. Each real screen image waits for the user’s "
-        + "review in Recall. No test card was sent."
+        "Full image access is off for this app. Each real screen image will wait for the user’s "
+        + "review in Recall. No test card was sent. " + ScreenImagesNotice.check
 
     static let unavailableNote =
         "Unavailable. No test card was sent. The user can check the session in Recall under "

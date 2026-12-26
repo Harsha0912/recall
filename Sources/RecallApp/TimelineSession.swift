@@ -200,11 +200,11 @@ struct TimelineWindowSize: NSViewRepresentable {
     let expanded: Bool
 
     static func frame(_ size: NSSize, around frame: NSRect, within visible: NSRect) -> NSRect {
-        let width = min(size.width, max(0, visible.width - 20))
-        let height = min(size.height, max(0, visible.height - 20))
+        let width = min(size.width, max(0, visible.width - 20)).rounded(.down)
+        let height = min(size.height, max(0, visible.height - 20)).rounded(.down)
         let x = min(max(frame.midX - width / 2, visible.minX + 10), visible.maxX - 10 - width)
         let y = min(max(frame.midY - height / 2, visible.minY + 10), visible.maxY - 10 - height)
-        return NSRect(x: x, y: y, width: width, height: height).integral
+        return NSRect(x: x.rounded(.down), y: y.rounded(.down), width: width, height: height)
     }
 
     final class Anchor: NSView {

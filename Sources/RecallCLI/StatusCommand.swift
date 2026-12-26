@@ -41,7 +41,7 @@ struct StatusCommand: ParsableCommand {
         var purgePending = false
         let database = try RecallDatabase.openExisting(in: directory, upgrade: .printing)
         if tables {
-            for line in try database?.tableLines() ?? ["No recordings yet."] {
+            for line in try database?.tableLines() ?? [MissingHistory.line(in: directory)] {
                 print(line)
             }
             return
@@ -55,7 +55,8 @@ struct StatusCommand: ParsableCommand {
                 print("Resolve the old copy before updating Recall.")
             }
         } else {
-            print("Moments saved: none. No recordings yet.")
+            let missing = MissingHistory(in: directory)
+            print("Moments saved: \(missing.moments). \(missing.line)")
         }
         let config = try ConfigFile.load(dataDirectory: directory)
         for line in BrowserDetection(config: config).statusLines() {
@@ -66,7 +67,9 @@ struct StatusCommand: ParsableCommand {
             hardware: HardwareTier.current()
         )
         let usage = try StorageUsage.measure(dataDirectory: directory, database: database)
-        let free = DatabaseUpgrade.availableBytes(in: directory)
+        let free = DatabaseUpgrade.availableBytes(in: directory).map {
+            $0 + BackupSpace(in: directory).total
+        }
         let counted =
             try database.map { database in
                 try StorageBudget.leavingOutEarlier(
@@ -87,10 +90,11 @@ struct StatusCommand: ParsableCommand {
                 ).plan(now: Date(), sizes: usage.sizes)
             }
         }
-        for line in usage.lines(budget: budget, plan: plan) {
+        let isHeld = GoogleDriveSwitch.isOn(in: directory)
+        for line in usage.lines(budget: isHeld ? nil : budget, plan: isHeld ? nil : plan) {
             print(line)
         }
-        if policy.keepsHistory(used: counted.total, free: free) {
+        if !isHeld, policy.keepsHistory(used: counted.total, free: free) {
             print(
                 "Low on space:  Recall stops growing. It deletes only as much old history as it adds."
             )

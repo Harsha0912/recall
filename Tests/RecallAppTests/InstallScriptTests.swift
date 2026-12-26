@@ -663,8 +663,11 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     defer { sandbox.remove() }
     #expect(try await sandbox.install().status == 0)
     try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    try Data().write(to: sandbox.dataDir.appendingPathComponent("full-backup.json"))
 
-    #expect(try await sandbox.uninstall(["--delete-data"]).status == 0)
+    let result = try await sandbox.uninstall(["--delete-data"])
+    #expect(result.status == 0)
+    #expect(result.output.contains("on Google Drive stays there"))
     #expect(!sandbox.exists(sandbox.dataDir))
     let service = ScriptSandbox.testKeychainService
     let securityCalls = sandbox.calls().filter { $0.hasPrefix("security") }
@@ -713,6 +716,26 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
         #expect(result.status != 0, "\(value): \(result.output)")
         #expect(sandbox.exists(keep), "\(value) deleted the home folder")
         #expect(!sandbox.calls().contains { $0.hasPrefix("security") })
+    }
+}
+
+@Test(arguments: [
+    ("google-drive-kept", "Copies of older video and audio may stay"),
+    ("full-backup-source.json", "An earlier full backup may stay"),
+    ("full-backup-left", "An earlier full backup may stay"),
+    ("full-backup.json", "The copy that Back Up Everything keeps"),
+])
+func uninstallSaysWhatStaysOnGoogleDrive(file: String, text: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    #expect(try await !sandbox.uninstall(["--keep-data"]).output.contains("Google Drive"))
+    try Data().write(to: sandbox.dataDir.appendingPathComponent(file))
+    for choice in ["--keep-data", "--delete-data"] {
+        let output = try await sandbox.uninstall([choice]).output
+        #expect(output.contains(text) && output.contains("Delete hidden app data"))
+        let mayKeep = file == "full-backup.json" && choice == "--keep-data"
+        #expect(output.contains("keep the history for now") == mayKeep)
     }
 }
 

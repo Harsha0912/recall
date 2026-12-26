@@ -13,4 +13,20 @@ extension RecallDatabase {
             return try statement.step() && statement.int(at: 0) != 0
         }
     }
+
+    public func hasEverSaved() throws -> Bool {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT EXISTS (SELECT 1 FROM moments)
+                    OR EXISTS (SELECT 1 FROM transcript_segments)
+                    OR EXISTS (SELECT 1 FROM audio_segments)
+                    OR EXISTS (SELECT 1 FROM video_segments)
+                    OR EXISTS (SELECT 1 FROM pins)
+                    OR EXISTS (SELECT 1 FROM embedding_queue WHERE generation > 0)
+                """
+            )
+            return try statement.step() && statement.int(at: 0) != 0
+        }
+    }
 }

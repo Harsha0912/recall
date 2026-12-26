@@ -64,13 +64,22 @@ extension SystemAudioInput {
         }
         guard let generation else { return }
         guard !gaveUp else {
-            reportStop(SystemAudioNotResponding().description, session: current)
+            reportStop(
+                SystemAudioNotResponding().description,
+                session: current,
+                because: .checkFailed
+            )
             return
         }
         guard audioEpoch() == epoch,
             allowsMeetingAudio(generation: generation, checkingManualPermission: true)
         else {
-            reportStop("meeting permission unavailable", session: current, discardHeld: true)
+            reportStop(
+                "meeting permission unavailable",
+                session: current,
+                discardHeld: true,
+                because: .paused
+            )
             return
         }
         ledger.surveys.begin()
@@ -89,7 +98,12 @@ extension SystemAudioInput {
         guard audioEpoch() == epoch,
             allowsMeetingAudio(generation: generation, checkingManualPermission: true)
         else {
-            reportStop("meeting permission unavailable", session: current, discardHeld: true)
+            reportStop(
+                "meeting permission unavailable",
+                session: current,
+                discardHeld: true,
+                because: .paused
+            )
             return
         }
         ledger.surveys.phase("filter update")
@@ -102,6 +116,11 @@ extension SystemAudioInput {
                 ledger.dropped(.silenced, held.drop(heardBefore: time))
             }
             forcedMute = note.forcedMute
+            unclearSession = nil
+            if note.unclearUntil != nil {
+                ledger.dropped(.surveyFailed, held.drop(heardBefore: time))
+                edge.away()
+            }
             replaceGuards(with: note.guards, at: time)
             let stillSilent = previous == .hearingNothing && next == .hearingNothing
             if !stillSilent || silencedForPlayback != note.forPlayback {
@@ -174,7 +193,12 @@ extension SystemAudioInput {
             blockedRestart = Task { [weak self, waitForBlockedUpdate] in
                 await waitForBlockedUpdate()
                 guard !Task.isCancelled else { return }
-                self?.reportStop(Self.blockedUpdate, session: current, onlyIfBlocked: true)
+                self?.reportStop(
+                    Self.blockedUpdate,
+                    session: current,
+                    onlyIfBlocked: true,
+                    because: .filterNotApplied
+                )
             }
             return nil
         }
@@ -250,14 +274,15 @@ extension SystemAudioInput {
             guard lock.withLock({ session == current && filter != nil }) else { return }
             switch outcome {
             case .timedOut:
-                reportStop(Self.blockedUpdate, session: current)
+                reportStop(Self.blockedUpdate, session: current, because: .filterNotApplied)
                 return
             case .finished:
                 guard source.permission() == .granted else {
                     reportStop(
                         "system audio permission unavailable",
                         session: current,
-                        discardHeld: true
+                        discardHeld: true,
+                        because: .noPermission
                     )
                     return
                 }
@@ -296,7 +321,11 @@ extension SystemAudioInput {
                 return (false, exhausted)
             }
             if restart {
-                reportStop("the system audio filter could not be updated", session: current)
+                reportStop(
+                    "the system audio filter could not be updated",
+                    session: current,
+                    because: .filterNotApplied
+                )
             }
             if !changed { return }
         }
@@ -347,7 +376,10 @@ extension SystemAudioInput {
                         countSurvey(session: current) { $0.listing.finish(elapsed) }
                     }
                 }
-                apps = try await source.listedApps(session: current)
+                let listed = try await source.listedApps(session: current)
+                apps =
+                    self?.needsAnotherLook(at: listed, session: current) == true
+                    ? try await source.listedApps(session: current) : listed
             }
             try Task.checkCancellation()
             guard let generation = self?.inspectionGeneration(session: current),
@@ -356,7 +388,21 @@ extension SystemAudioInput {
             self?.ledger.surveys.phase("privacy check")
             self?.countSurvey(session: current) { $0.privacy.attempts += 1 }
             let start = self?.reportsSurveyCounts == true ? self?.now() : nil
-            let silence = await silencedApps()
+            var silence = await silencedApps()
+            var unclearUntil: ContinuousClock.Instant?
+            if self?.needsAnotherLook(
+                at: silence,
+                among: apps,
+                generation: generation,
+                session: current
+            ) == true {
+                try Task.checkCancellation()
+                guard self?.inspectionGeneration(session: current) == generation else {
+                    throw CancellationError()
+                }
+                silence = await silencedApps()
+                unclearUntil = self?.now()
+            }
             guard let self else { throw CancellationError() }
             if let start {
                 let elapsed = now() - start
@@ -366,13 +412,15 @@ extension SystemAudioInput {
             guard inspectionGeneration(session: current) == generation else {
                 throw CancellationError()
             }
-            return try filter(
+            var found = try filter(
                 for: apps,
                 silence: silence,
                 generation: generation,
                 surveyedAt: surveyedAt,
                 session: current
             )
+            found.1.unclearUntil = unclearUntil
+            return found
         }
         if case .timedOut = outcome {
             lock.withLock {
@@ -432,7 +480,12 @@ extension SystemAudioInput {
 
     private func failClosed(because error: any Error, session current: Int) {
         if !meeting.isManual || error is CancellationError {
-            reportStop("privacy check failed", session: current, discardHeld: true)
+            reportStop(
+                "privacy check failed",
+                session: current,
+                discardHeld: true,
+                because: error is CancellationError ? .paused : .checkFailed
+            )
         }
         let refused = error is SurveyStillRunning
         let reason = error is SurveyTimedOut || refused ? "did not finish" : "failed"
@@ -447,6 +500,45 @@ extension SystemAudioInput {
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
     }
 
+    private func needsAnotherLook(at listed: [ListedApp], session current: Int) -> Bool {
+        guard !meeting.isManual, let generation = inspectionGeneration(session: current),
+            let app = meeting.app(for: generation),
+            let problem = CallStop.inRecordingList(app, listed)
+        else { return false }
+        logSurvey("call app looked up again: \(problem.rawValue)")
+        return true
+    }
+
+    private func needsAnotherLook(
+        at silence: AudioSilence,
+        among apps: [ListedApp],
+        generation: Int,
+        session current: Int
+    ) -> Bool {
+        guard !meeting.isManual, let app = meeting.app(for: generation),
+            CallStop.inRecordingList(app, apps) == nil, silence.mayClearUp(for: app)
+        else { return false }
+        lock.withLock { if session == current { unclearSession = current } }
+        logSurvey("unreadable window looked up again")
+        return true
+    }
+
+    private func refusal(
+        of app: ListedApp,
+        among apps: [ListedApp],
+        silence: AudioSilence
+    ) -> CallStop? {
+        if let problem = CallStop.inRecordingList(app, apps) { return problem }
+        func covers(_ silenced: Set<String>) -> Bool {
+            !SystemAudioExclusions.processIDs(
+                running: [(app.processID, app.bundleID)],
+                silenced: silenced
+            ).isEmpty
+        }
+        if covers(silence.bundleIDs) { return .excluded }
+        return covers(Set(silence.whilePlaying.map(\.bundleID))) ? .window : nil
+    }
+
     private func filter(
         for apps: [ListedApp],
         silence: AudioSilence,
@@ -455,7 +547,7 @@ extension SystemAudioInput {
         session current: Int
     ) throws -> (SystemAudioFilter, SurveyNote) {
         if silence.everything {
-            meeting.end(generation: generation)
+            endCall(generation, because: .everySound, found: silence.findingsForEverySound)
             let text = "silenced: \(silence.reason ?? "privacy")"
             return (
                 .hearingNothing,
@@ -468,14 +560,17 @@ extension SystemAudioInput {
             )
         }
         if !meeting.isManual {
-            guard let app = meeting.app(for: generation),
-                apps.filter({ $0.processID == app.processID }) == [app],
-                SystemAudioExclusions.processIDs(
-                    running: [(app.processID, app.bundleID)],
-                    silenced: silence.bundleIDs.union(silence.whilePlaying.map(\.bundleID))
-                ).isEmpty
-            else {
-                meeting.end(generation: generation)
+            let approved = meeting.app(for: generation)
+            let problem =
+                approved.map { refusal(of: $0, among: apps, silence: silence) } ?? .notConfirmed
+            guard let app = approved, problem == nil else {
+                endCall(
+                    generation,
+                    because: problem ?? .notConfirmed,
+                    found: approved.flatMap {
+                        problem == .window ? silence.findings(for: $0) : nil
+                    } ?? []
+                )
                 return (
                     .hearingNothing, SurveyNote(text: "silenced: meeting permission unavailable")
                 )
@@ -563,6 +658,7 @@ struct SurveyNote: Equatable, Sendable {
     var guards: [PlaybackSilence] = []
     var playbackExclusions: Set<Int32>?
     var forcedMute = false
+    var unclearUntil: ContinuousClock.Instant?
 
     var forPlayback: Bool { playbackExclusions != nil }
 

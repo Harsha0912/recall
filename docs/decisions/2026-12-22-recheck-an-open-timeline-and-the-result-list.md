@@ -8,7 +8,7 @@ While a timeline is open, `TimelinePlayerModel.removeGone` asks every two second
 
 If something is gone, the timeline is built again from what is left. It keeps its place when that part still exists. Otherwise it moves to the next part that does. Playback stops only when it was in a deleted part, or its place no longer exists. The list says that a chosen moment is no longer available, or that it changed, and says so once for each track in a timeline opened around one moment. Replay reads its window again and leaves the gap empty.
 
-If the timeline cannot be built again after something is gone, it closes its content and says it is no longer available.
+If the timeline cannot be built again after something is gone, it closes its content and says that Recall couldn't load it. Replay says that it can't show the timeline right now.
 
 `SearchPanelModel.watchRows` does the same for the result list. It removes rows that are gone and keeps the chosen row chosen. It waits while a timeline or an opened result covers the list, because a change in the marked rows would close the timeline, and checks as soon as the list is back.
 

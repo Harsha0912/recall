@@ -15,29 +15,33 @@ extension AppDelegate {
         LocalPlayLive.shared.use(coverage)
         let pipeline = try CapturePipeline.live(
             config: context.config,
+            exclusions: context.exclusions,
             store: context.database.moments,
             frames: frames,
             shortestUpdateGap: 30
         )
         let gate = awayGate
-        let isAway: @Sendable () -> Bool = { gate.isAway }
+        let exclusions = context.exclusions
+        let isAway: @Sendable () -> Bool = { gate.isAway || exclusions.isChanging }
         let pause = SavedPause(control: controller.control)
         let isPaused: @Sendable () -> Bool = { pause.isPaused }
+        let isHeld: @Sendable () -> Bool = { pause.isPaused || exclusions.isChanging }
         let screenText = ScreenTextSource(
             pipeline: pipeline,
             interval: context.config.captureInterval,
             isAway: isAway,
-            isPaused: isPaused,
+            isPaused: isHeld,
             changes: pause.changes,
             secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
-            onReport: { [weak self] report in
+            onReport: { [weak self, quietWatch] report in
+                quietWatch.reported(report)
                 Task { @MainActor in self?.handle(report) }
             }
         )
-        let recorders = LiveSources.standard(
+        let standard = LiveSources.standard(
             context: context,
             screenText: screenText,
-            isAway: { gate.isAway || pause.isPaused },
+            isAway: { isAway() || pause.isPaused },
             audioAway: { gate.stopsAudio || pause.isPaused },
             audioEpoch: { gate.audioEpoch },
             savedControl: { [control = controller.control] in
@@ -47,7 +51,12 @@ extension AppDelegate {
             isMicrophoneOff: { pause.isMicrophoneOff },
             frames: frames,
             liveCoverage: coverage
-        ).map { source -> any StatusSource in
+        )
+        quietWatch.follow(
+            standard.compactMap { $0 as? FrameRecorder }.first,
+            captureInterval: context.config.captureInterval
+        )
+        let recorders = standard.map { source -> any StatusSource in
             if let audio = source as? AudioRecorder {
                 statusItem.audio = audio
                 audio.onLostSound { [weak self] range in
@@ -62,8 +71,8 @@ extension AppDelegate {
         }
         let ownWindows = OwnWindowRecorder(
             context: context,
-            isAway: isAway,
-            isPaused: isPaused,
+            isAway: { gate.isAway },
+            isPaused: isHeld,
             changes: pause.changes
         )
         ownWindowScene.attach(to: searchPanel)
@@ -81,10 +90,8 @@ extension AppDelegate {
             context: context,
             search: search,
             offloaded: OffloadedMedia(mediaFolder: media) { [weak self] file in
-                guard let restorer = await self?.googleDriveRestorer(media: media) else {
-                    throw CocoaError(.fileNoSuchFile)
-                }
-                _ = try await restorer.restore(file)
+                guard let self else { throw CocoaError(.fileReadNoSuchFile) }
+                try await fetchFromGoogleDrive(file, media: media)
             }
         )
         let unwrapped: [any StatusSource] = [

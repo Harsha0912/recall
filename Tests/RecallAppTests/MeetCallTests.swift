@@ -412,8 +412,9 @@ struct MeetCallTests {
         defer { fixture.clean() }
         let settings = fixture.context.dataDirectory.appendingPathComponent("config.json")
         let meet = MeetingEndpoint(app: .meet, pid: 10)
+        let allowed = fixture.context.recordingPrivateWindows(true)
         func source(_ bundleID: String? = "com.google.Chrome") -> String? {
-            MeetingAccess.soundSource(of: meet, bundleID: bundleID, in: fixture.context)
+            MeetingAccess.soundSource(of: meet, bundleID: bundleID, in: allowed)
         }
         func write(_ text: String) throws { try Data(text.utf8).write(to: settings) }
         try write(#"{"claudeHiddenHosts":["example.com"]}"#)
@@ -430,16 +431,17 @@ struct MeetCallTests {
             try write("{}")
             #expect(source() == "com.google.Chrome")
         }
-        var app = fixture.context
-        app.config.exclusions.bundleIDs.insert("com.google.Chrome")
-        var site = fixture.context
-        site.config.exclusions.hosts.append("meet.google.com")
-        for context in [app, site] {
-            #expect(
-                MeetingAccess.soundSource(of: meet, bundleID: "com.google.Chrome", in: context)
-                    == nil
-            )
-        }
+        let defaults = ExclusionList.defaults
+        allowed.exclusions.replace(
+            bundleIDs: defaults.bundleIDs.union(["com.google.Chrome"]),
+            hosts: defaults.hosts
+        )
+        #expect(source() == nil)
+        allowed.exclusions.replace(
+            bundleIDs: defaults.bundleIDs,
+            hosts: defaults.hosts + ["meet.google.com"]
+        )
+        #expect(source() == nil)
     }
 
     private final class Turns: @unchecked Sendable {
@@ -621,11 +623,13 @@ struct MeetNotesTests {
         fixture.granted = false
         try fixture.see(.confirmed(meet))
         #expect(fixture.events == ["keep", "discard"])
-        #expect(controller.status.caption == "Google Meet · Microphone notes")
+        #expect(controller.status.caption == "Google Meet · Call sound stopped")
         fixture.granted = true
-        for _ in 0..<3 { try fixture.see(.confirmed(meet)) }
+        for _ in 0..<60 { try fixture.see(.confirmed(meet)) }
         #expect(fixture.events == ["keep", "discard"])
+        #expect(controller.status.caption == "Google Meet · Call sound stopped")
         try fixture.see(.none)
+        #expect(!controller.status.soundStopped)
         let review = try #require(controller.status.previous)
         #expect(review.soundLost)
         #expect(controller.incompleteReviews == [review.id])
@@ -789,7 +793,7 @@ struct MeetNotesTests {
         #expect(fixture.events == ["discard"])
         #expect(controller.status.active == meet)
         #expect(controller.status.episode == episode)
-        #expect(controller.status.caption == "Google Meet · Microphone notes")
+        #expect(controller.status.caption == "Google Meet · Call sound stopped")
         for _ in 0..<10 { try fixture.see(.possible(meet)) }
         fixture.hears = true
         for _ in 0..<3 { try fixture.see(.confirmed(meet)) }

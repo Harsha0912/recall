@@ -60,6 +60,7 @@ public struct BrowserURLReader: Sendable {
 
     public var maxNodes = 2000
     public var maxDuration: Duration = .milliseconds(200)
+    var readsGecko = false
     var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
 
     public init() {}
@@ -82,6 +83,7 @@ public struct BrowserURLReader: Sendable {
     }
 
     public func walk<Node: AccessibilityNode>(in window: Node) -> PageWalk {
+        if !readsGecko, window.isInGecko { return PageWalk(page: .unread, mustStayOut: true) }
         let document = window.documentRead
         if let address = webAddress(document.text) {
             return PageWalk(page: .address(address))
@@ -260,6 +262,9 @@ public struct PageWalk: Equatable, Sendable {
     public var hitLimit = false
     var sawFileURL = false
     var uncertainAddress = false
+    var mustStayOut = false
+
+    var keptPage: BrowserPage? { mustStayOut ? nil : page }
 }
 
 struct PageWalker<Node: AccessibilityNode> {

@@ -30,6 +30,7 @@ public actor AIAppSetup {
     let claudeConfig: URL
     let installed: @Sendable (AIApp) -> URL?
     let now: @Sendable () -> Date
+    private let codexTimeout: DispatchTimeInterval
 
     public init(recall: URL, dataDirectory: URL) {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -77,7 +78,8 @@ public actor AIAppSetup {
         codexConfig: URL,
         implicitDirectory: @escaping @Sendable () -> URL? = { nil },
         installed: @escaping @Sendable (AIApp) -> URL?,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        codexTimeout: DispatchTimeInterval = CodexProfile.answerLimit
     ) {
         self.recall = recall
         self.dataDirectory = dataDirectory
@@ -86,6 +88,7 @@ public actor AIAppSetup {
         self.implicitDirectory = implicitDirectory
         self.installed = installed
         self.now = now
+        self.codexTimeout = codexTimeout
     }
 
     public func detect(_ app: AIApp) -> AIAppState {
@@ -129,7 +132,8 @@ public actor AIAppSetup {
                 case .codex:
                     return try CodexProfile(
                         executable: executable,
-                        home: codexConfig.deletingLastPathComponent()
+                        home: codexConfig.deletingLastPathComponent(),
+                        timeout: codexTimeout
                     ).read(
                         bytes,
                         server: server,

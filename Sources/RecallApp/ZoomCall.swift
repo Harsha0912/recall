@@ -22,7 +22,7 @@ nonisolated enum ZoomCall {
     }
 
     static func call(of pid: Int32) -> MeetingEndpoint? {
-        guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL,
+        guard let bundle = CallApp.running(pid)?.bundleURL,
             let program = helper(of: pid, bundle: bundle)
         else { return nil }
         var identity = Hasher()

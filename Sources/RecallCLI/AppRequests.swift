@@ -17,6 +17,13 @@ enum AppRequests {
         }
     }
 
+    static func refusedToQuit(since asked: Date, in directory: URL) -> Bool {
+        guard let refused = (try? AppStatusFile.read(in: directory))?.quitRefusedAt else {
+            return false
+        }
+        return refused.timeIntervalSince1970 >= asked.timeIntervalSince1970.rounded(.down)
+    }
+
     static func askToQuit(
         pid: Int32,
         thisCopy: String?,
@@ -87,12 +94,21 @@ struct QuitCommand: ParsableCommand {
             print("Recall.app is not running with this data folder.")
             return
         }
-        try AppRequests.send(.quit, dataDirectory: data.directory)
+        let asked = Date()
+        try AppRequests.send(.quit, dataDirectory: data.directory, now: asked)
         let deadline = Date().addingTimeInterval(wait)
         while Date() < deadline {
             if !AppStatus.processIsRunning(app.pid) {
                 print("Recall.app (pid \(app.pid)) has quit.")
                 return
+            }
+            if AppRequests.refusedToQuit(since: asked, in: data.directory) {
+                print(
+                    "Recall.app (pid \(app.pid)) didn't quit, because your meeting notes have edits "
+                        + "you haven't copied. Copy or discard them in the Recall window, then run "
+                        + "this again."
+                )
+                throw ExitCode.failure
             }
             Thread.sleep(forTimeInterval: 0.2)
         }

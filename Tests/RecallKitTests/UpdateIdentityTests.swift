@@ -398,6 +398,34 @@ func identityPreservesInstalledFeatures(feature: String) throws {
     }
 }
 
+@Test func identityAcceptsASwiftLibraryAndPinsIt() throws {
+    try staged { original in
+        try staged { candidate in
+            let checker = UpdateIdentity(check: signed)
+            let base = try checker.inspect(bundle: original.root)
+            let library = "Frameworks/libswiftCompatibilitySpan.dylib"
+            try candidate.binary(library, kind: UInt32(MH_DYLIB))
+            let next = try checker.inspect(bundle: candidate.root)
+            #expect(next.permissionIdentity == base.permissionIdentity)
+            #expect(next.digest != base.digest)
+            try checker.verifyUpgrade(
+                installed: original.root,
+                candidate: candidate.root,
+                approval: .init(installed: base, candidate: next)
+            )
+            try checker.verifyUpgrade(
+                installed: candidate.root,
+                candidate: original.root,
+                approval: .init(installed: next, candidate: base)
+            )
+            try FileManager.default.removeItem(at: candidate.url(library))
+            #expect(throws: Failure.identityMismatch) {
+                try checker.verify(bundle: candidate.root, approved: next)
+            }
+        }
+    }
+}
+
 @Test(arguments: [
     "missing-helper", "missing-updater", "missing-link", "current", "redirected", "outside",
     "substituted", "xpc-folder", "xpc-link", "stray-tool", "stray-updater", "other-version",

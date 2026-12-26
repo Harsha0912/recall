@@ -6,16 +6,17 @@ extension AppDelegate {
     func pinFrontWindow() {
         guard let context else { return }
         let config = context.config
+        let exclusions = context.exclusions
         let pins = context.database.pins
         Task {
             do {
                 let pinned = try await Task.detached { () throws -> Bool in
                     let reader = AccessibilityReader(
-                        exclusions: config.exclusions,
+                        live: exclusions,
                         detection: BrowserDetection(config: config)
                     )
                     guard let window = try reader.frontWindow(),
-                        let pin = FrontWindowPin.pin(for: window, exclusions: config.exclusions)
+                        let pin = FrontWindowPin.pin(for: window, exclusions: exclusions.current)
                     else { return false }
                     try pins.insert(pin)
                     return true

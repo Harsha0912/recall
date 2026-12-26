@@ -92,7 +92,7 @@ struct VisualSharingServiceTests {
     }
 
     @Test func thisBuildOffersScreenImagesButStartsThemOnlyAfterTheSwitchIsSaved() throws {
-        #expect(AppDelegate.screenImageOrigin is VisualCoverageOrigin)
+        #expect(AppDelegate.screenImageOrigin is VisualUnprovenOrigin)
         #expect(AppDelegate.screenImageRelayShipped)
         #expect(AppDelegate.screenImagesOffered)
         #expect(AppDelegate.screenImagesWanted(saved: false) == false)

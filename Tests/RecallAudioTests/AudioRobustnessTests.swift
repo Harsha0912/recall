@@ -2,6 +2,7 @@ import Foundation
 import RecallCore
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallAudio
 
@@ -431,5 +432,46 @@ func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
 
     #expect(mic.permissionChecks == checks)
     #expect(await recorder.statusLine() == "mic off, 0 clips saved")
+    await recorder.stop()
+}
+
+@Test func aMissingMicrophoneIsNamedAndUsedOnceItIsConnected() async throws {
+    let mic = FakeAudioInput(
+        failingStarts: 3,
+        failingWith: AudioInputError.noDevice("microphone")
+    )
+    let waits = OSAllocatedUnfairLock(initialState: [TimeInterval]())
+    let gate = RetryGate()
+    let recorder = try makeRecorder(
+        mic: mic,
+        timing: RetryTiming(wait: { seconds in
+            waits.withLock { $0.append(seconds) }
+            await gate.wait()
+        })
+    )
+
+    try await recorder.start()
+    #expect(await recorder.statusLine() == "mic not connected, 0 clips saved")
+    gate.open()
+
+    #expect(await eventually { await recorder.statusLine() == "mic recording, 0 clips saved" })
+    #expect(waits.withLock { $0 } == [5, 5, 5])
+    await recorder.stop()
+}
+
+@Test func unpluggingTheLastMicrophoneKeepsWhatWasSaidAndWaitsForAnother() async throws {
+    let mic = FakeAudioInput(failingWith: AudioInputError.noDevice("microphone"))
+    let gate = RetryGate()
+    let recorder = try makeRecorder(mic: mic, timing: RetryTiming(wait: { _ in await gate.wait() }))
+    try await recorder.start()
+    mic.push(TestAudio.syllables(seconds: 6), startingAt: Date())
+
+    mic.failStarts(1)
+    mic.interrupt()
+    #expect(await eventually { gate.asks == 1 })
+    gate.open()
+
+    #expect(await eventually { await recorder.statusLine() == "mic recording, 1 clip saved" })
+    #expect(mic.startCount == 3)
     await recorder.stop()
 }

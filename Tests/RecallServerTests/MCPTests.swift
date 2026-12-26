@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import Testing
 
@@ -708,10 +709,42 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(!text.contains("KeyError"))
 }
 
-@Test func instructionsPointToRecallUIAt() {
+@Test func nothingAnAIAppReadsAsksForACommandTheDownloadDoesNotHave() async throws {
+    let server = MCPServer(nothingRecordedIn: URL(fileURLWithPath: "/fixture/empty"))
+    var texts = [
+        SearchService.nothingIndexedNote, SearchService.weakMatchNote,
+        SharingRulesChanging().description, APIError.historyMoved.message,
+    ]
+    let noModel = ModelFolder(root: URL(fileURLWithPath: "/fixture/no-models"))
+    for tier in [HardwareTier.light, .heavy] {
+        texts.append(EmbeddingEngines.unavailableReason(for: tier, folder: noModel))
+    }
+    for method in ["initialize", "tools/list", "prompts/list", "resources/list"] {
+        let message = #"{"jsonrpc":"2.0","id":1,"method":"\#(method)"}"#
+        texts.append(
+            String(decoding: try #require(await server.handle(Data(message.utf8))), as: UTF8.self)
+        )
+    }
+    for name in MCPTools.names {
+        let message =
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(name)"}}"#
+        texts.append(
+            String(decoding: try #require(await server.handle(Data(message.utf8))), as: UTF8.self)
+        )
+    }
+    let command = /[Rr]un `?recall |`recall (?!server` you started)[a-z]/
+    for text in texts {
+        #expect(!text.isEmpty)
+        #expect(text.firstMatch(of: command) == nil, "\(text.prefix(300))")
+    }
+    #expect("Then run `recall ui --at <time>`.".firstMatch(of: command) != nil)
+    #expect("Run `recall index run`.".firstMatch(of: command) != nil)
+}
+
+@Test func instructionsPointToSearchRecallForSeeingAMoment() {
     let instructions = MCPServer.instructions(timeZone: .current)
-    #expect(instructions.contains("tell the user to run `recall ui --at <time>`"))
-    #expect(instructions.contains("startedAt"))
+    #expect(instructions.contains("search its words via Search Recall in its menu"))
+    #expect(!instructions.contains("recall ui"))
     #expect(!instructions.contains("at= in the link"))
 }
 
@@ -869,4 +902,33 @@ func mcpExcerptDoesNotFallBackToAnOlderVisibleWindow(_ reason: String) async thr
     let note = try await excerptText(MCPServer(queries: test.queries).forLocalStdio())
     #expect(!note.contains("On screen now"))
     #expect(!note.contains("Fictional text"))
+}
+
+@Test func aMissingDatabaseBesideItsCopyDoesNotSuggestOpeningRecallAtOnce() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(
+        path: "recall-missing-\(UUID().uuidString)"
+    )
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    #expect(MCPTools.nothingRecorded(in: folder.path).contains("had not recorded anything"))
+    try Data("copy".utf8).write(
+        to: folder.appending(path: "recall.db-backup-20261201-120000")
+    )
+    let text = MCPTools.nothingRecorded(in: folder.path)
+    #expect(text.contains("make a copy of the whole folder"))
+    #expect(!text.contains("let it record"))
+    try FileManager.default.removeItem(
+        at: folder.appending(path: "recall.db-backup-20261201-120000")
+    )
+    try Data("{}".utf8).write(to: folder.appending(path: "full-backup-source.json"))
+    let restoring = MCPTools.nothingRecorded(in: folder.path)
+    #expect(!restoring.contains("let it record"))
+    #expect(restoring.contains("If Recall is restoring a history there, let it finish"))
+    try Data("history".utf8).write(to: folder.appending(path: "recall.db"))
+    for name in ["full-backup.json", "recall.db-backup-20261201-120000"] {
+        try Data("{}".utf8).write(to: folder.appending(path: name))
+        let late = MCPTools.nothingRecorded(in: folder.path)
+        #expect(late.contains("A history is there now, so start a new session"))
+        #expect(!late.contains("quit Recall") && !late.contains("Quit Recall"))
+    }
 }

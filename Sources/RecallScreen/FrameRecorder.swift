@@ -24,6 +24,9 @@ public actor FrameRecorder: CaptureSource {
     let segmentDuration: TimeInterval
     let now: @Sendable () -> Date
     let makeEncoder: MakeVideoEncoder?
+    let encoderWait: EncoderWait
+    var encoderCalls: [UUID: EncoderCall] = [:]
+    var refusedPictures: [UInt32: RefusedPictures] = [:]
     let videoSpace: VideoSpace
     let savedControl: (@Sendable () -> RecordingState)?
     var spaceWatch: Task<Void, Never>?
@@ -53,6 +56,7 @@ public actor FrameRecorder: CaptureSource {
     var state = RecordingState()
     private var newest = NewestChange()
     var trialInEffect = VisualTrial.off
+    var listInEffect = 0
     var started = false
     var capturing = false
     var inbox: FrameInbox?
@@ -90,6 +94,7 @@ public actor FrameRecorder: CaptureSource {
             source: ScreenCaptureFrameSource(detection: detection),
             frontWindow: AccessibilityFrontWindowCheck(
                 exclusions: context.config.exclusions,
+                live: context.exclusions,
                 detection: detection
             ),
             segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
@@ -130,6 +135,7 @@ public actor FrameRecorder: CaptureSource {
         segmentDuration: TimeInterval,
         now: @escaping @Sendable () -> Date,
         makeEncoder: MakeVideoEncoder?,
+        encoderWait: EncoderWait = EncoderWait(),
         restartTiming: RestartTiming = RestartTiming(),
         busyRetry: BusyRetry = .standard,
         ledger: FrameLedger = FrameLedger(),
@@ -149,6 +155,7 @@ public actor FrameRecorder: CaptureSource {
         self.liveCoverage = liveCoverage
         self.earlySaveTiming = earlySaveTiming
         self.makeEncoder = makeEncoder
+        self.encoderWait = encoderWait
         self.isAway = isAway
         self.restartTiming = restartTiming
         self.context = context
@@ -204,6 +211,7 @@ public actor FrameRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         let changedAt = now()
+        if state.paused != self.state.paused { discardedUntil = .now }
         if state.paused && !self.state.paused {
             if videoGap.hold != nil {
                 bufferDiscards += 1
@@ -242,6 +250,9 @@ public actor FrameRecorder: CaptureSource {
         if state.isAway || state.screenAway {
             return "paused while away"
         }
+        if let note = encoderNote() {
+            return note + videoGap.summary
+        }
         if let problem {
             return problem + videoGap.summary
         }
@@ -266,8 +277,8 @@ public actor FrameRecorder: CaptureSource {
             line += ", \(behind) frames dropped because saving fell behind"
         }
         line += videoGap.summary
-        guard let lastFailure else { return line }
-        return line + ", last failure: \(lastFailure)"
+        guard let failure = encoderFailure() ?? lastFailure else { return line }
+        return line + ", last failure: \(failure)"
     }
 
     public func discardBuffered() async {

@@ -36,6 +36,7 @@ public final class BrowserDetection: @unchecked Sendable {
     private var processKinds: [String: AppKind] = [:]
     private let inspect: @Sendable (URL) -> BundleEngine
     private let locate: @Sendable (Int32) -> URL?
+    private let isGecko: @Sendable (Int32, String) -> Bool
 
     public init(
         alwaysBrowserBundleIDs: [String] = [],
@@ -43,12 +44,16 @@ public final class BrowserDetection: @unchecked Sendable {
         inspect: @escaping @Sendable (URL) -> BundleEngine = BundleInspection.engine(ofBundleAt:),
         locate: @escaping @Sendable (Int32) -> URL? = {
             NSRunningApplication(processIdentifier: $0)?.bundleURL
+        },
+        isGecko: @escaping @Sendable (Int32, String) -> Bool = {
+            GeckoBrowser.isRunning(as: $0, bundleID: $1)
         }
     ) {
         alwaysBrowsers = Set(alwaysBrowserBundleIDs.map { $0.lowercased() })
         neverBrowsers = Set(neverBrowserBundleIDs.map { $0.lowercased() })
         self.inspect = inspect
         self.locate = locate
+        self.isGecko = isGecko
     }
 
     public convenience init(config: RecallConfig) {
@@ -78,6 +83,7 @@ public final class BrowserDetection: @unchecked Sendable {
 
     public func isDetectedOnly(bundleID: String, bundleURL: URL?) -> Bool {
         configuredKind(bundleID: bundleID) == nil && !Self.isListed(bundleID: bundleID)
+            && !GeckoBrowser.isListed(bundleID: bundleID)
             && isBrowser(bundleID: bundleID, bundleURL: bundleURL)
     }
 
@@ -98,7 +104,9 @@ public final class BrowserDetection: @unchecked Sendable {
                 return nil
             }
             return "Detected browser: \(app.name) (\(app.bundleID)). "
-                + "Windows are left out until their addresses can be read. "
+                + (engine(bundleID: app.bundleID, bundleURL: app.bundleURL) == .geckoBrowser
+                    ? "Windows are left out because it's built on Firefox. "
+                    : "Windows are left out until their addresses can be read. ")
                 + "Set neverBrowserBundleIDs if this is not a browser."
         }
         return Set(lines).sorted()
@@ -128,6 +136,15 @@ public final class BrowserDetection: @unchecked Sendable {
         let found = kind(bundleID: bundleID, bundleURL: url)
         lock.withLock { processKinds[key] = found }
         return found
+    }
+
+    func screenKind(processID: Int32, bundleID: String) -> AppKind {
+        if GeckoBrowser.isListed(bundleID: bundleID) { return .browser }
+        let mayAsk =
+            configuredKind(bundleID: bundleID) == nil && !Self.isListed(bundleID: bundleID)
+            && !Self.notBrowsers.contains(bundleID.lowercased())
+        if mayAsk, isGecko(processID, bundleID) { return .browser }
+        return kind(processID: processID, bundleID: bundleID)
     }
 
     public func isBrowser(bundleID: String, bundleURL: URL?) -> Bool {
@@ -174,11 +191,7 @@ public enum BundleInspection {
         {
             return .embeddedChromium
         }
-        if files.fileExists(atPath: contents.appending(path: "MacOS/XUL").path)
-            || names.contains("XUL.framework")
-        {
-            return .geckoBrowser
-        }
+        if GeckoBrowser.hasEngine(contents: contents) { return .geckoBrowser }
         let chromium = names.filter { $0.hasSuffix(".framework") }.contains { name in
             let framework = frameworks.appending(path: name, directoryHint: .isDirectory)
             return ["Resources", "Versions/Current/Resources"].contains { folder in

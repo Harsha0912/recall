@@ -40,6 +40,214 @@ private func stereoBuffer(_ left: [Float], rate: Double) throws -> AVAudioPCMBuf
     #expect((0.2...0.45).contains(output.map(abs).max() ?? 0))
 }
 
+enum VoiceInput: CaseIterable {
+    case first, last, all
+
+    func hears(_ input: Int, of inputs: Int) -> Bool {
+        switch self {
+        case .first: input == 0
+        case .last: input == inputs - 1
+        case .all: true
+        }
+    }
+}
+
+private func numberedFormat(inputs: UInt32, interleaved: Bool = false) throws -> AVAudioFormat {
+    let layout = try #require(
+        AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | inputs)
+    )
+    return AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: 48_000,
+        interleaved: interleaved,
+        channelLayout: layout
+    )
+}
+
+private func pieces(
+    of tone: [Float],
+    in format: AVAudioFormat,
+    hears: (Int) -> Bool
+) throws -> [AVAudioPCMBuffer] {
+    let piece = 4_800
+    return try stride(from: 0, to: tone.count, by: piece).map { offset in
+        let buffer = try #require(
+            AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(piece))
+        )
+        buffer.frameLength = AVAudioFrameCount(piece)
+        let channels = try #require(buffer.floatChannelData)
+        for channel in 0..<Int(format.channelCount) {
+            for frame in 0..<piece {
+                channels[channel][frame * buffer.stride] =
+                    hears(channel) ? tone[offset + frame] : 0
+            }
+        }
+        return buffer
+    }
+}
+
+@Test(arguments: [1, 2, 3, 4, 9] as [UInt32], VoiceInput.allCases)
+func resamplerKeepsAVoiceOnNumberedInputs(inputs: UInt32, voice: VoiceInput) throws {
+    let tone = TestAudio.tone(seconds: 1, frequency: 440, rate: 48_000)
+    for interleaved in [false, true] {
+        let format = try numberedFormat(inputs: inputs, interleaved: interleaved)
+        let resampler = try AudioResampler(from: format)
+        #expect(resampler.inputFormat == format)
+
+        let output = try pieces(of: tone, in: format) { voice.hears($0, of: Int(inputs)) }
+            .flatMap { resampler.convert($0) }
+
+        #expect(abs(output.count - 16_000) < 400)
+        let seconds = Double(output.count) / 16_000
+        #expect(abs(Double(upwardCrossings(output)) / seconds - 440) < 3)
+        #expect((0.25...1.1).contains(output.map(abs).max() ?? 0))
+    }
+}
+
+@Test func resamplerMakesQuietNumberedInputsLouder() throws {
+    let format = try numberedFormat(inputs: 3)
+    let tone = TestAudio.tone(seconds: 1, frequency: 440, level: 0.001, rate: 48_000)
+    let resampler = try AudioResampler(from: format, gain: 10)
+
+    let output = try pieces(of: tone, in: format, hears: { _ in true })
+        .flatMap { resampler.convert($0) }
+
+    #expect((0.025...0.035).contains(output.map(abs).max() ?? 0))
+}
+
+private func describedFormat(_ labels: [AudioChannelLabel]) throws -> AVAudioFormat {
+    let count =
+        MemoryLayout<AudioChannelLayout>.size
+        + (labels.count - 1) * MemoryLayout<AudioChannelDescription>.stride
+    let bytes = UnsafeMutableRawPointer.allocate(byteCount: count, alignment: 16)
+    defer { bytes.deallocate() }
+    bytes.initializeMemory(as: UInt8.self, repeating: 0, count: count)
+    let layout = bytes.bindMemory(to: AudioChannelLayout.self, capacity: 1)
+    layout.pointee.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions
+    layout.pointee.mNumberChannelDescriptions = UInt32(labels.count)
+    let first = try #require(MemoryLayout<AudioChannelLayout>.offset(of: \.mChannelDescriptions))
+    for (index, label) in labels.enumerated() {
+        bytes.storeBytes(
+            of: label,
+            toByteOffset: first + index * MemoryLayout<AudioChannelDescription>.stride,
+            as: AudioChannelLabel.self
+        )
+    }
+    return AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: 48_000,
+        interleaved: false,
+        channelLayout: AVAudioChannelLayout(layout: layout)
+    )
+}
+
+private func expectTheConvertersOwnSound(_ format: AVAudioFormat) throws {
+    let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let converter = try #require(AVAudioConverter(from: format, to: mono))
+    converter.downmix = true
+    converter.sampleRateConverterQuality = AVAudioQuality.medium.rawValue
+    let resampler = try AudioResampler(from: format)
+    let tone = TestAudio.tone(seconds: 1, frequency: 440, rate: 48_000)
+
+    for buffer in try pieces(of: tone, in: format, hears: { $0 == 0 }) {
+        let expected = try #require(AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 1_664))
+        nonisolated(unsafe) var input: AVAudioPCMBuffer? = buffer
+        converter.convert(to: expected, error: nil) { _, status in
+            defer { input = nil }
+            status.pointee = input == nil ? .noDataNow : .haveData
+            return input
+        }
+        let samples = try #require(expected.floatChannelData?[0])
+        let sound = Array(UnsafeBufferPointer(start: samples, count: Int(expected.frameLength)))
+        #expect(resampler.convert(buffer) == sound)
+        #expect((sound.map(abs).max() ?? 0) > 0.01)
+    }
+}
+
+@Test(arguments: [1, 2] as [AVAudioChannelCount])
+func resamplerLeavesMonoAndOrdinaryStereoToTheConverter(channels: AVAudioChannelCount) throws {
+    try expectTheConvertersOwnSound(
+        try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: channels))
+    )
+}
+
+@Test(arguments: [
+    kAudioChannelLayoutTag_Stereo, kAudioChannelLayoutTag_StereoHeadphones,
+    kAudioChannelLayoutTag_Binaural, kAudioChannelLayoutTag_Quadraphonic,
+    kAudioChannelLayoutTag_MPEG_5_1_A,
+])
+func resamplerLeavesNamedChannelsToTheConverter(tag: AudioChannelLayoutTag) throws {
+    try expectTheConvertersOwnSound(
+        AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            interleaved: false,
+            channelLayout: try #require(AVAudioChannelLayout(layoutTag: tag))
+        )
+    )
+}
+
+@Test func resamplerReadsTheNamesOfDescribedChannels() throws {
+    try expectTheConvertersOwnSound(
+        try describedFormat([kAudioChannelLabel_Left, kAudioChannelLabel_Right])
+    )
+    let numbered = try describedFormat([
+        kAudioChannelLabel_Discrete_0, kAudioChannelLabel_Discrete_1, kAudioChannelLabel_Discrete_2,
+    ])
+    let resampler = try AudioResampler(from: numbered)
+    let tone = TestAudio.tone(seconds: 1, frequency: 440, rate: 48_000)
+
+    let output = try pieces(of: tone, in: numbered) { $0 == 1 }
+        .flatMap { resampler.convert($0) }
+
+    #expect((0.25...0.35).contains(output.map(abs).max() ?? 0))
+}
+
+@Test func resamplerKeepsAVoiceOnChannelsWithoutNames() throws {
+    let unnamed = try describedFormat(Array(repeating: kAudioChannelLabel_Unknown, count: 3))
+    let resampler = try AudioResampler(from: unnamed)
+    let tone = TestAudio.tone(seconds: 1, frequency: 440, rate: 48_000)
+
+    let output = try pieces(of: tone, in: unnamed) { $0 == 1 }
+        .flatMap { resampler.convert($0) }
+
+    #expect((0.25...0.35).contains(output.map(abs).max() ?? 0))
+}
+
+private func levelDuringACall(_ decibels: Float, gain: Float) throws -> Float {
+    let format = try numberedFormat(inputs: 3)
+    let tone = TestAudio.tone(
+        seconds: 1,
+        frequency: 440,
+        level: Float(2).squareRoot() * pow(10, decibels / 20),
+        rate: 48_000
+    )
+    let resampler = try AudioResampler(from: format, gain: gain)
+    return try pieces(of: tone, in: format, hears: { _ in true })
+        .flatMap { resampler.convert($0) }
+        .decibels
+}
+
+@Test func onlyNumberedInputsAreMadeLouder() throws {
+    #expect(try AudioResampler(from: numberedFormat(inputs: 3), gain: 10).gain == 10)
+    let named = try describedFormat([
+        kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center,
+    ])
+    #expect(try AudioResampler(from: named, gain: 10).gain == 1)
+    let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    #expect(try AudioResampler(from: mono, gain: 10).gain == 1)
+}
+
+@Test func aReportedVoiceNeedsTheGainToPassTheSilenceLimitAndAQuietRoomStaysBelowIt() throws {
+    let limit = try #require(ChunkingRules.standard.silenceGate)
+    for voice in [-59, -67, -69] as [Float] {
+        #expect(try levelDuringACall(voice, gain: MicrophoneDevice.callGain) > limit + 3)
+    }
+    #expect(try levelDuringACall(-67, gain: 1) < limit)
+    #expect(try levelDuringACall(-79, gain: MicrophoneDevice.callGain) < limit - 4)
+    #expect(try levelDuringACall(-75, gain: MicrophoneDevice.callGain) < limit)
+}
+
 private func resampledFrom96k(frequency: Double) throws -> [Float] {
     let tone = TestAudio.tone(seconds: 1, frequency: frequency, rate: 96_000)
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 96_000, channels: 2))

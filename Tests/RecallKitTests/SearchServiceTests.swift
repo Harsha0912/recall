@@ -133,7 +133,7 @@ import Testing
     let response = try await fixture.service().search(SearchRequest(query: "budget"))
 
     #expect(response.items.map(\.text) == ["budget review"])
-    #expect(response.note?.contains("recall index run") == true)
+    #expect(response.note == SearchService.nothingIndexedNote)
 }
 
 @Test func limitCapsTheFusedList() async throws {
@@ -421,6 +421,39 @@ func searchReadsAgainWhenRowsVanishBeforeTheAnswer(mode: SearchMode) async throw
 
     #expect(answer.items.map(\.text) == ["orchard harvest and a much longer page of notes"])
     #expect(answer.items.first?.similar == 0)
+    #expect(rounds.next() == 3)
+}
+
+@Test func searchReadsAgainWhenARowOnlyInTheNewestListVanishes() async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    for number in 0..<140 {
+        try fixture.addMoment(
+            "ledger note \(number)",
+            title: "Note \(number)",
+            minutes: -60 * 24 * 30 - Double(number)
+        )
+    }
+    let page = String(repeating: "a long page about sheds and hedges\n", count: 30) + "ledger"
+    try fixture.addMoment(page, title: "Garden")
+    var request = SearchRequest(query: "ledger", mode: .keyword, limit: 20)
+    request.newerFirst = NewerFirst.forPeople
+    request.askedAt = MeaningFixture.start
+    let rounds = Rounds()
+    let database = fixture.database
+    var service = fixture.service(useFake: false)
+    let before = try await service.search(request)
+    service.beforeCheck = {
+        guard rounds.next() == 1 else { return }
+        let start = MeaningFixture.start
+        _ = try database.deleteRecords(from: start, to: start.addingTimeInterval(10))
+    }
+
+    let answer = try await service.search(request)
+
+    #expect(before.items.contains { $0.text == page })
+    #expect(!answer.items.contains { $0.text == page })
+    #expect(answer.items.count == 20)
     #expect(rounds.next() == 3)
 }
 

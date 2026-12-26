@@ -24,6 +24,20 @@ package enum MemoryMovieFrame {
         )
         return withExtendedLifetime(loader) { image }
     }
+
+    package static func bytes(
+        from requested: Int64,
+        current: Int64,
+        length: Int,
+        toEnd: Bool,
+        of size: Int
+    ) -> Range<Int>? {
+        let start = current > 0 ? current : requested
+        guard start >= 0, start <= Int64(size) else { return nil }
+        let (end, overflow) = requested.addingReportingOverflow(Int64(length))
+        guard !toEnd, !overflow else { return Int(start)..<size }
+        return Int(start)..<Int(min(Int64(size), max(start, end)))
+    }
 }
 
 final class MemoryMovieLoader: NSObject, AVAssetResourceLoaderDelegate, Sendable {
@@ -42,16 +56,19 @@ final class MemoryMovieLoader: NSObject, AVAssetResourceLoaderDelegate, Sendable
             info.isByteRangeAccessSupported = true
         }
         if let read = request.dataRequest {
-            let offset = read.currentOffset > 0 ? read.currentOffset : read.requestedOffset
-            guard offset >= 0, offset <= Int64(data.count) else {
+            guard
+                let bytes = MemoryMovieFrame.bytes(
+                    from: read.requestedOffset,
+                    current: read.currentOffset,
+                    length: read.requestedLength,
+                    toEnd: read.requestsAllDataToEndOfResource,
+                    of: data.count
+                )
+            else {
                 request.finishLoading(with: CocoaError(.fileReadCorruptFile))
                 return true
             }
-            let requestedEnd = read.requestedOffset + Int64(read.requestedLength)
-            let end =
-                read.requestsAllDataToEndOfResource
-                ? data.count : Int(min(Int64(data.count), max(offset, requestedEnd)))
-            read.respond(with: data.subdata(in: Int(offset)..<end))
+            read.respond(with: data.subdata(in: bytes))
         }
         request.finishLoading()
         return true

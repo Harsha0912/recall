@@ -2,7 +2,7 @@
 
 The menu, global shortcut, and welcome window open the same SwiftUI panel. If the panel is already open, Recall brings it forward. The panel reads local records directly so a search never starts the server or changes `server.enabled`.
 
-When the menu bar icon is hidden, reopening a running Recall brings up the welcome window if it is still open or the search panel otherwise. The Recall button in the panel opens the same recording controls and settings as the menu bar icon.
+Reopening a running Recall brings up the welcome window if it is still open or the search panel otherwise. The one exception is someone who is paused with no end, has never saved anything and has no older history. They see the welcome window, once per launch, unless **Finish Setup…** already showed it. See "Offer to finish setup until something is saved" (2026-12-22). The Recall button in the panel opens the same recording controls and settings as the menu bar icon.
 
 These three earlier decisions change.
 

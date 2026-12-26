@@ -73,6 +73,8 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         lookup.withLock { $0.isRunning = false }
     }
 
+    func failStarts(_ count: Int) { lock.withLock { failuresLeft = count } }
+
     func connect(_ value: Bool) { connected.withLock { $0 = value } }
 
     func permission() -> AudioPermission {

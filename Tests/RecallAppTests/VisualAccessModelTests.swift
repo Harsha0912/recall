@@ -74,8 +74,13 @@ private func makeModel(
     ended.issues = [session: .unverified, UUID(): .noMatch]
     model.refresh()
     #expect(model.imageHints.count == 1)
-    #expect(model.imageHints[session]?.contains("Steady Video Sampling") == true)
+    #expect(model.imageHints[session] == ScreenImagesNotice.brief)
     #expect(model.imageHints[other] == nil)
+    for issue in [VisualLookupIssue.noMatch, .withheld] {
+        ended.issues = [session: issue]
+        model.refresh()
+        #expect(model.imageHints[session] == ScreenImagesNotice.brief)
+    }
     ended.issues = [session: .otherDisplay]
     model.refresh()
     #expect(model.imageHints[session]?.contains("display") == true)
@@ -518,6 +523,7 @@ private func makeModel(
     #expect(
         VisualAccessModel.checkNote(.confirmed(.now)).contains("still depends on what was recorded")
     )
+    #expect(VisualAccessModel.checkNote(.confirmed(.now)).contains("Images don’t work yet."))
     #expect(!VisualAccessModel.checkNote(.issued(.now)).contains("confirmed."))
 
     let other = ended.connect(entry, host: "com.example.other", team: "OTHERTEAM1")

@@ -399,6 +399,7 @@ ask_to_quit() {
     if [[ -n "$(own_app_pids)" ]]; then
         cat >&2 <<STILL
 error: Recall is still running from $dest, so nothing was changed.
+If it is asking about your meeting notes, copy or discard them first.
 It may still be saving, and it may quit by itself once it finishes. If it does, open it again.
 Wait for saving to finish, or quit Recall from its menu bar icon, then run the same command again.
 STILL

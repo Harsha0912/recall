@@ -1,4 +1,5 @@
 import AppKit
+import RecallKit
 import SwiftUI
 
 struct RemoteSetupConnection {
@@ -172,6 +173,7 @@ struct RemoteAccessView: View {
                     ? (connection.fullImages
                         ? "Full saved images" : "Review each image request") : "Text only"
             ).wrapped()
+            if connection.images { Text(ScreenImagesNotice.brief).wrapped() }
             if connection.images && !access.imagesEnabled {
                 Text("Screen Images for AI Apps is off. Only text is available.").wrapped()
             }
@@ -226,9 +228,10 @@ struct RemoteAccessView: View {
                 .disabled(!images)
                 .padding(.leading, 20)
             Text(
-                access.imagesEnabled
+                (access.imagesEnabled
                     ? "Images can contain visible secrets. Text masking does not apply to pixels."
-                    : "Enable Screen Images for AI Apps to include images."
+                    : "Enable Screen Images for AI Apps to include images.")
+                    + " " + ScreenImagesNotice.brief
             ).wrapped()
         }
         .toggleStyle(.checkbox)

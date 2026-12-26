@@ -442,6 +442,32 @@ struct AskToolTests {
         #expect(contraction.terms.map(\.shown) == ["Mara", "build", "pass"])
     }
 
+    @Test(arguments: ["'", "\u{2019}"])
+    func shortenedWordsAreNotNamesToFind(mark: String) async throws {
+        func said(_ text: String) -> String { text.replacingOccurrences(of: "'", with: mark) }
+        for (text, words) in [
+            ("I'm looking for the harbor budget we'd set", ["looking", "harbor", "budget", "set"]),
+            ("What'd they've written on the harbor sign?", ["written", "harbor", "sign"]),
+            ("Which harbor crane isn't O'Brien's?", ["harbor", "crane", "O'Brien"]),
+            ("They'd set the Ballon d'Or delivery", ["set", "Ballon", "d'Or", "delivery"]),
+            ("Who OK'd the harbor budget?", ["OK'd", "harbor", "budget"]),
+            ("What did I say I'd do today?", ["I'd"]),
+            ("What'd we say about \"harbor crane\"?", []),
+        ] {
+            let question = AskQuestion(said(text), now: now, zone: chicago)
+            #expect(question.terms.map(\.shown) == words, "\(text)")
+        }
+        let speaker = AskQuestion(said("Who'd paint the kiosk?"), now: now, zone: chicago)
+        #expect(speaker.asksWho && speaker.terms.map(\.shown) == ["paint", "kiosk"])
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T15:00:00Z", "The harbor budget is set at 40 tokens.")
+        let reply = try await day.ask(said("I've got to know what they'd set the harbor budget at"))
+        let top = try #require(reply.results.first)
+        #expect(top["match"] == "all words")
+        #expect(top["missingExact"] == nil && top["weak"] == nil && !reply.weak)
+    }
+
     @Test func speakerAndNegationCaveatsReachTheReply() async throws {
         let day = try AskDay()
         defer { day.remove() }

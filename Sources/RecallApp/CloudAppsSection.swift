@@ -27,7 +27,7 @@ struct CloudAppsSection: View {
     }
 
     static let note =
-        "Once set up, anyone with the copied key can search all shared history through a public address, including screen text and speech, and saved screen images if you include them. Access stays on, even after a restart, until you choose Stop and Revoke. It works while this Mac is online, awake, unlocked and recording. You see every warning and choose before anything opens."
+        "Once set up, anyone with the copied key can search all shared history through a public address, including screen text and speech, and saved screen images if you include them. Images don’t work yet: if you include them, that takes effect with a later update. Access stays on, even after a restart, until you choose Stop and Revoke. It works while this Mac is online, awake, unlocked and recording. You see every warning and choose before anything opens."
 
     static func state(of remote: any RemoteSetupModel) -> String {
         let status = remote.status

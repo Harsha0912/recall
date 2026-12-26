@@ -81,7 +81,9 @@ import Testing
     )
     let alert = DeleteDialogs.confirmationAlert(minutes: 60)
     #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
-    #expect(alert.buttons.map(\.hasDestructiveAction) == [false, true])
+    #expect(
+        alert.buttons.map(\.hasDestructiveAction) == [false, NSButton.showsDestructiveInRed]
+    )
     #expect(alert.informativeText.contains("in the last hour."))
 }
 
@@ -105,4 +107,37 @@ func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
     #expect(note.upperBound < end.lowerBound)
     #expect(text.contains("copies of your history it made on this Mac before an upgrade"))
     #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
+}
+
+@MainActor private final class Answers {
+    var takes: [Bool] = []
+}
+
+@MainActor @Test func onlyACleanDeletionTakesTheKeyboard() async {
+    let place = AskedWindow.Place(app: .current, windows: [])
+    func takesKeyboard(_ report: DeletionReport) async -> [Bool] {
+        let answers = Answers()
+        await DeleteDialogs.showResult(report, askedFrom: place) { asked, takes, _ in
+            #expect(asked.app == place.app)
+            answers.takes.append(takes)
+        }
+        return answers.takes
+    }
+    let clean = DeletionReport(records: DeletedRecords(moments: 3, purged: true))
+    var leftFile = clean
+    leftFile.fileErrors = ["a file"]
+    var leftCopy = clean
+    leftCopy.records.backupErrors = ["a copy"]
+    let unfinished = DeletionReport(records: DeletedRecords(moments: 3, purged: false))
+    var staysInBackup = clean
+    staysInBackup.records.backupCannotBeReached = true
+    #expect(await takesKeyboard(clean) == [true])
+    #expect(await takesKeyboard(unfinished) == [false])
+    #expect(await takesKeyboard(leftFile) == [false])
+    #expect(await takesKeyboard(leftCopy) == [false])
+    var onDrive = clean
+    onDrive.driveCopiesStay = true
+    #expect(await takesKeyboard(onDrive) == [false])
+    #expect(onDrive.summary.contains("Google Drive may still have copies"))
+    #expect(await takesKeyboard(staysInBackup) == [false])
 }

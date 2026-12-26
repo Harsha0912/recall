@@ -37,6 +37,8 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case systemAudio = "System Audio (Call Mode)"
     case meetingNotes = "Meeting notes"
     case browserAudio = "Review Unverified Browser Audio"
+    case excludedApps = "Never record an app"
+    case excludedSites = "Never record a website"
     case connectApps = "Manage Codex and Claude Desktop"
     case claudeCode = "Connect to Claude Code"
     case copyContext = "Copy Context for Claude"
@@ -52,6 +54,12 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case dataFolder = "Open Data Folder"
     case googleDrive = "Keep old video and audio on Google Drive"
     case driveSignIn = "Sign in to Google Drive again"
+    case connectDrive = "Connect Google Drive"
+    case privacyPolicy = "Privacy Policy"
+    case fullBackup = "Back Up Everything to Google Drive"
+    case oldMacsBackup = "Remove the Older Backup"
+    case backUpNow = "Back Up Now"
+    case restoreHistory = "Restore from Google Drive"
     case login = "Open at Login"
     case version = "Version"
     case updates = "Updates"
@@ -82,10 +90,13 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .connectApps, .claudeCode, .copyContext, .screenImages, .firstAnswer,
             .agentInstructions:
             .aiApps
+        case .excludedApps, .excludedSites: .neverRecorded
         case .remoteMCP: .cloudApps
         case .hiddenApps: .hiddenApps
         case .quickSearch, .otherShortcuts, .timeMarker: .shortcuts
-        case .storageSizes, .dataFolder, .googleDrive, .driveSignIn: .storage
+        case .storageSizes, .dataFolder, .googleDrive, .driveSignIn, .connectDrive, .fullBackup,
+            .oldMacsBackup, .backUpNow, .restoreHistory, .privacyPolicy:
+            .storage
         case .login, .version, .updates, .updateNow, .cancelUpdate, .checkUpdates, .localUpdates:
             .general
         case .accessibility, .screenRecording, .microphone, .recheckPermissions,
@@ -108,23 +119,35 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .systemAudio: "speaker speakers sound music computer meeting"
         case .meetingNotes: "zoom teams microsoft webex call calls mic microphone transcript"
         case .browserAudio: "sound chrome safari website"
+        case .excludedApps:
+            "exclude excluded block blacklist ignore skip leave out private password"
+        case .excludedSites:
+            "exclude excluded block blacklist ignore skip leave out site web bank host domain"
         case .connectApps: "openai anthropic mcp connect assistant agent"
         case .claudeCode: "anthropic mcp terminal assistant agent"
         case .copyContext: "clipboard paste prompt"
         case .screenImages: "picture pictures screenshot screenshots share mcp"
         case .remoteMCP:
-            "cloud grok xai chatgpt openai gemini claude web online internet phone iphone server url tailscale funnel connector pairing access public revoke stop"
+            "cloud grok xai web online internet phone iphone server url tailscale funnel connector pairing access public revoke stop"
         case .firstAnswer: "test try help setup guide"
         case .agentInstructions: "help setup save guide"
         case .hiddenApps: "exclude hide block privacy private secret apps"
         case .quickSearch: "hotkey keyboard key keys option f"
         case .otherShortcuts: "hotkey keyboard key keys pause replay pin"
-        case .timeMarker: "fn globe function key mark range"
+        case .timeMarker: "fn globe function key mark marking range"
         case .storageSizes: "space full size gb disk free video audio"
         case .dataFolder:
             "delete erase remove clear reset everything all history files location finder"
         case .googleDrive: "backup archive cloud old"
         case .driveSignIn: "backup account"
+        case .connectDrive:
+            "full backup back up everything cloud copy recovery code new mac transfer migrate move lost stolen"
+        case .privacyPolicy: "google drive data terms website"
+        case .oldMacsBackup: "delete old mac previous restored cloud"
+        case .fullBackup:
+            "full backup cloud copy recovery code new mac transfer migrate move lost stolen database text"
+        case .backUpNow: "full backup copy send upload"
+        case .restoreHistory: "recover recovery code backup new mac transfer migrate move"
         case .login: "startup start launch automatically boot"
         case .version: "about build number update new release"
         case .updates: "automatic automatically upgrade new release install"
@@ -171,6 +194,12 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .openDataFolder: self = .dataFolder
         case .toggleGoogleDrive: self = .googleDrive
         case .signInToGoogleDrive: self = .driveSignIn
+        case .connectGoogleDrive: self = .connectDrive
+        case .openPrivacyPolicy: self = .privacyPolicy
+        case .toggleFullBackup, .retryTurningOff, .leaveBackupCopy: self = .fullBackup
+        case .removeOldMacsBackup: self = .oldMacsBackup
+        case .backUpNow: self = .backUpNow
+        case .restoreFromDrive: self = .restoreHistory
         case .setUpdateConsent: self = .updates
         case .updateNow, .updateAppNow: self = .updateNow
         case .cancelAppUpdate: self = .cancelUpdate

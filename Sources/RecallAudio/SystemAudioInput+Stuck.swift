@@ -276,7 +276,12 @@ extension SystemAudioInput {
         }
         guard isLive else { return }
         guard !interrupted else {
-            reportStop("system audio interrupted", session: current, discardHeld: true)
+            reportStop(
+                "system audio interrupted",
+                session: current,
+                discardHeld: true,
+                because: .paused
+            )
             return
         }
         received(piece, session: current, away: away, capture: spare.id)
@@ -285,7 +290,7 @@ extension SystemAudioInput {
     func captureStopped(_ reason: String, capture: Int, session current: Int) {
         guard lock.withLock({ session == current && liveCapture == capture }) else { return }
         interrupted(session: current)
-        reportStop(reason, session: current)
+        reportStop(reason, session: current, because: .recording)
     }
 
     func endSpareWithSession() -> Task<Void, Never>? {
@@ -299,6 +304,8 @@ extension SystemAudioInput {
 
     func waitForSpare(_ closing: Task<Void, Never>?) async {
         guard let closing else { return }
-        _ = await sourceDeadline.run { await closing.value }
+        if case .timedOut = await sourceDeadline.run({ await closing.value }) {
+            logStop("gave up waiting for a replaced or second sound stream to stop")
+        }
     }
 }

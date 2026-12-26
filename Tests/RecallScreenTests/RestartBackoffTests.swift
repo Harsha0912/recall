@@ -140,7 +140,8 @@ private struct Harness {
                 wait: steps.wait,
                 healthyRun: 10,
                 clock: { clock.instant() }
-            )
+            ),
+            ledger: ledgerWhereNoTimePasses()
         )
     }
 
@@ -276,7 +277,7 @@ private struct Harness {
 
     await run.frames.stop()
     run.steps.release()
-    try await waitUntil(within: 0.5) { await run.source.starts > 1 }
+    try await Task.sleep(for: .milliseconds(500))
 
     #expect(await run.source.starts == 1)
     #expect(await run.source.running == 0)

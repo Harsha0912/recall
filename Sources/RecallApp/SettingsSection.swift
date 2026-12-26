@@ -5,6 +5,7 @@ import RecallKit
 enum SettingsSection: String, CaseIterable, Identifiable {
     case recording = "Recording"
     case sound = "Calls & Sound"
+    case neverRecorded = "Never Recorded"
     case aiApps = "AI Apps on This Mac"
     case cloudApps = "Cloud AI Apps"
     case hiddenApps = "Hidden from AI"
@@ -18,19 +19,23 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let first = SettingsSection.recording
 
     static let sidebar: [[SettingsSection]] = [
-        [.recording, .sound],
+        [.recording, .sound, .neverRecorded],
         [.aiApps, .cloudApps, .hiddenApps],
         [.shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
     ]
 
     static let screenImagesSetup =
-        "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
+        ScreenImagesNotice.person + " "
+        + "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
         + "image access without prompts. Otherwise you review each request. For new "
         + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
         + "in Recording. Screens recorded without them can’t be shared."
 
     static let microphoneNote =
         "Saves speech your microphone hears, and its transcript. When off, nothing new is saved from the microphone, and meeting notes can’t use it. Earlier recordings stay."
+
+    static let noMicrophoneNote =
+        "No microphone is connected. Recall starts using one by itself when you connect it."
 
     static let callModeNote =
         "Records sound from other apps, including people on calls. Get their consent first."
@@ -47,6 +52,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "arrow.triangle.2.circlepath"
         case .recording: "record.circle"
         case .sound: "waveform"
+        case .neverRecorded: "nosign"
         case .aiApps: "sparkles"
         case .cloudApps: "cloud"
         case .hiddenApps: "eye.slash"
@@ -62,6 +68,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .recording: "What Recall saves from your screen."
         case .sound: "Your microphone, sound from other apps, and notes from your calls."
+        case .neverRecorded: "Apps and websites Recall leaves out from now on."
         case .aiApps: "Let Claude, Codex and other AI apps on this Mac search your history."
         case .cloudApps:
             "For AI apps that run online instead of on this Mac. Also called Remote MCP."
@@ -104,6 +111,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 checked: state.control.microphoneEnabled
             )
             entries.append(.info(Self.microphoneNote))
+            if state.lacksMicrophone { entries.append(.info(Self.noMicrophoneNote)) }
             if state.control.microphoneIsUnknown {
                 button("Keep Microphone Off", .control(.keepMicrophoneOff))
             }
@@ -136,7 +144,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             )
             entries.append(
                 .info(
-                    "Records a browser window even when its address can’t be checked, so it may save sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions Recall can check still apply."
+                    "Records a browser window even when its address can’t be checked, so it may save sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions Recall can check still apply. This switch doesn’t add windows of Firefox, or of apps Recall recognizes as built on it."
                 )
             )
             entries.append(.info(Self.trialNotes))
@@ -171,12 +179,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 entries.append(.info(Self.screenImagesSetup))
             }
-        case .cloudApps: break
+        case .cloudApps, .neverRecorded: break
         case .hiddenApps:
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:
             button("Open Data Folder", .openDataFolder)
-            if let drive = state.googleDrive {
+            if let drive = state.googleDrive, drive.isOn {
                 button(
                     "Keep old video and audio on Google Drive",
                     .toggleGoogleDrive,
@@ -186,6 +194,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     button("Sign in to Google Drive again…", .signInToGoogleDrive)
                 }
                 if let note = drive.note { entries.append(.info(note)) }
+                if drive.details != nil { button("Copy Details", .copyGoogleDriveDetails) }
+            }
+            if let note = state.driveCopiesNote { entries.append(.info(note)) }
+            if let backup = state.fullBackup {
+                entries += Self.fullBackupEntries(backup, isDatabaseOpen: state.isDatabaseOpen)
+                button(PrivacyPolicy.title, .openPrivacyPolicy)
             }
         case .permissions:
             button("Request Missing Permissions…", .requestPermissions)
@@ -198,28 +212,49 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
         case .diagnostics:
-            entries.append(.info(state.stateLine))
+            if let line = state.statusPageLine { entries.append(.info(line)) }
             if let today = state.today {
                 entries.append(.info(today.line))
             } else if let count = state.momentCount {
                 entries.append(.info("\(count) moments saved"))
             }
             if let permission = state.permissionProblem { entries.append(.info(permission)) }
+            if let quiet = state.shownQuietStop {
+                entries.append(.info(quiet.message + "."))
+                entries.append(
+                    .info(
+                        state.isHistoryBusy
+                            ? "Recall is deleting or cleaning up, which can cause this. Wait until it’s done before you quit Recall."
+                            : "If this stays, quit Recall and open it again."
+                    )
+                )
+            }
             if let issue = state.audioIssue {
                 entries.append(.info(issue.rawValue))
                 if issue == .limited {
                     entries.append(
                         .info(
-                            "A privacy check can mute all system audio, including calls. If a browser is involved, save your work and quit the browser completely before reopening it."
+                            "A privacy check can mute all system audio, including calls. If a browser is involved, save your work, quit the browser completely and keep it closed while you need the sound."
                         )
                     )
                 }
             }
-            if state.permissionProblem != nil || state.audioIssue == .unavailable {
+            if state.soundRecorderIsStuck, state.shownQuietStop == nil,
+                !state.videoNote.contains(where: { $0.contains("eopen") })
+            {
+                entries.append(.info(state.reopenAdvice))
+            }
+            if state.permissionProblem != nil
+                || state.audioIssue == .unavailable && !state.soundRecorderIsStuck
+                    && !state.onlySavingSoundFailed
+            {
                 button("Review Permissions…", .settings(.permissions))
             }
             if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
             if let note = state.googleDrive?.note { entries.append(.info(note)) }
+            if state.googleDrive?.details != nil {
+                button("Copy Details", .copyGoogleDriveDetails)
+            }
             if state.backupRemovalPending {
                 entries.append(.info("An old database copy may still contain deleted history."))
                 entries.append(.info("Resolve the old copy before updating Recall."))
@@ -228,7 +263,86 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries.append(.info(earlier.text))
                 entries.append(.info(earlier.advice))
             }
+            if !state.videoNote.isEmpty {
+                entries.append(.info(state.videoNote.joined(separator: " ")))
+            }
             entries += state.sourceLines.map(MenuEntry.info)
+        }
+        return entries
+    }
+
+    static func fullBackupEntries(
+        _ backup: FullBackupStatus,
+        isDatabaseOpen: Bool,
+        now: Date = .now
+    ) -> [MenuEntry] {
+        let first =
+            if backup.isTurningOff, backup.hasDamagedRecords {
+                MenuButton(
+                    title: "Leave the Copy There…",
+                    action: .leaveBackupCopy,
+                    isEnabled: isDatabaseOpen && !backup.isRemovingBackup
+                )
+            } else if backup.isTurningOff {
+                MenuButton(
+                    title: backup.isLeavingCopy
+                        ? "Try Turning Off Again" : "Try Removing Again",
+                    action: .retryTurningOff,
+                    isEnabled: isDatabaseOpen && !backup.isRemovingBackup
+                )
+            } else if backup.isOn || backup.isUnreadable {
+                MenuButton(
+                    title: "Back Up Everything to Google Drive",
+                    action: .toggleFullBackup,
+                    isChecked: true,
+                    isEnabled: isDatabaseOpen && !backup.isRemovingBackup
+                )
+            } else {
+                MenuButton(
+                    title: "Connect Google Drive",
+                    action: .connectGoogleDrive,
+                    isEnabled: isDatabaseOpen
+                )
+            }
+        let isFree =
+            isDatabaseOpen && !backup.isRunning && !backup.isRemovingOlderBackup
+            && !backup.needsSignIn
+        var entries: [MenuEntry] = [.button(first)]
+        entries += backup.lines(now: now).map { .info($0) }
+        if backup.offersSignIn {
+            let title = "Sign in to Google Drive again…"
+            entries.append(.button(MenuButton(title: title, action: .signInToGoogleDrive)))
+            if let note = backup.signInNote { entries.append(.info(note)) }
+        }
+        if backup.isOn, !backup.hasDamagedRecords {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Back Up Now",
+                        action: .backUpNow,
+                        isEnabled: isFree
+                    )
+                )
+            )
+        }
+        if backup.offersOldMacsRemoval {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Remove the Older Backup…",
+                        action: .removeOldMacsBackup,
+                        isEnabled: isFree
+                    )
+                )
+            )
+        }
+        let more = backup.howItWorks().map { MenuEntry.info($0) }
+        if !more.isEmpty { entries.append(.submenu(FullBackupStatus.howItWorksTitle, more)) }
+        if !isDatabaseOpen, backup.restoreOffer != .none {
+            let title =
+                backup.restoreOffer == .unlock
+                ? "Unlock with Your Recovery Code…" : "Restore from Google Drive…"
+            entries.append(.button(MenuButton(title: title, action: .restoreFromDrive)))
         }
         return entries
     }

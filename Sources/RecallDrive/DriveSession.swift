@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct TokenVault: Sendable {
@@ -42,10 +43,22 @@ public actor DriveSession {
         try vault.read() != nil
     }
 
-    public func finishSignIn(_ signIn: GoogleSignIn, callback: URL) async throws {
+    public func signInID() throws -> String? { try vault.read().map(Self.id) }
+
+    private static func id(of refreshToken: String) -> String {
+        SHA256.hash(data: Data("recall google sign-in \(refreshToken)".utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func finishSignIn(
+        _ signIn: GoogleSignIn,
+        callback: URL,
+        beforeSaving: @Sendable (String) throws -> Void = { _ in }
+    ) async throws {
         let code = try signIn.code(fromCallback: callback)
         let tokens = try await send(try signIn.tokenRequest(code: code))
         guard let refresh = tokens.refreshToken else { throw SignInError.noRefreshToken }
+        try beforeSaving(Self.id(of: refresh))
         generation += 1
         try vault.remove()
         try vault.save(refresh)
@@ -74,6 +87,38 @@ public actor DriveSession {
             remember(tokens)
         }
         return tokens.accessToken
+    }
+
+    public func refuse(_ token: String) {
+        if cached?.token == token { cached = nil }
+    }
+
+    public nonisolated func driveClient() -> DriveClient {
+        DriveClient(
+            transport: transport,
+            accessToken: { [self] in try await accessToken() },
+            refused: { [self] in await refuse($0) }
+        )
+    }
+
+    public func pinnedClient() -> DriveClient {
+        DriveClient(
+            transport: transport,
+            accessToken: pinnedToken(),
+            refused: { [self] in await refuse($0) }
+        )
+    }
+
+    public func pinnedToken() -> DriveClient.TokenSource {
+        let started = generation
+        return { [self] in try await accessToken(whileStill: started) }
+    }
+
+    private func accessToken(whileStill started: Int) async throws -> String {
+        guard generation == started else { throw DriveError.accountChanged }
+        let token = try await accessToken()
+        guard generation == started else { throw DriveError.accountChanged }
+        return token
     }
 
     public func signOut() throws {

@@ -15,7 +15,7 @@ private final class RemoteSelectionProbe: NSView {
 }
 
 @MainActor
-private struct SetupNode {
+struct SetupNode {
     let object: AnyObject
 
     var role: NSAccessibility.Role? {

@@ -2,10 +2,10 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
-import RecallStorage
 import Testing
 
 @testable import RecallApp
+@testable import RecallStorage
 
 private func row(_ name: String, _ offset: TimeInterval, text: String? = nil) -> SearchItem {
     SearchItem(
@@ -118,7 +118,7 @@ struct SearchFlowTests {
         let player = MomentDetailModel()
         defer { player.stop() }
         await player.load(item: line, context: fixture.context)
-        #expect(model.copyText() && player.isSaved())
+        #expect(try model.copyText() && player.isSaved())
         #expect(board.string(forType: .string) == "Deleted words")
         board.clearContents()
         board.setString("mine", forType: .string)
@@ -129,8 +129,60 @@ struct SearchFlowTests {
         let next = try fixture.speech(200, text: "New words")
         guard case .audio(let old) = line.source, case .audio(let new) = next.source else { return }
         try #require(old.id == new.id)
-        #expect(!model.copyText() && !player.isSaved())
+        #expect(try !model.copyText() && !player.isSaved())
         #expect(board.string(forType: .string) == "mine")
+    }
+
+    @Test func aFailedLookupCopiesNothingAndCallsNothingGone() async throws {
+        let fixture = try TimelineFixture()
+        defer { fixture.clean() }
+        let board = board()
+        defer { board.releaseGlobally() }
+        let model = try searched(["First", "Second"], in: fixture, on: board)
+        let item = try #require(model.items.first)
+        let player = MomentDetailModel()
+        defer { player.stop() }
+        await player.load(item: item, context: fixture.context)
+        try #require(player.canShowDetails)
+        let storage = fixture.context.database.database
+        try storage.locked { _ = try storage.prepare("DROP TABLE moments").step() }
+
+        #expect(!model.copyText())
+        #expect(model.copied?.text == "Couldn’t copy. Try again.")
+        model.move(1)
+        model.marks.toggle(at: 0)
+        model.marks.toggle(at: 1)
+        #expect(model.copied == nil)
+        #expect(!model.copyText())
+        #expect(model.copied?.text == "Couldn’t copy. Try again.")
+        model.move(-1)
+        model.open()
+        model.detailPlayer = player
+        #expect(!model.copyText())
+        #expect(model.copied?.text == "Couldn’t copy. Try again.")
+        #expect(board.string(forType: .string) == "mine")
+
+        let late = MomentDetailModel()
+        await late.load(item: item, context: fixture.context)
+        #expect(late.message == "Recall couldn’t load this moment.")
+        let timeline = TimelinePlayerModel()
+        defer { timeline.stop() }
+        await timeline.load(items: [item], context: fixture.context)
+        #expect(timeline.message == "Recall couldn’t load this timeline. Open it again.")
+    }
+
+    @Test func aMomentThatCannotBeCheckedIsNotReportedAsDeleted() async throws {
+        let fixture = try TimelineFixture()
+        defer { fixture.clean() }
+        guard case .screen(let moment) = try fixture.moment(0).source else { return }
+        let database = fixture.context.database
+        _ = try await MomentDetailSnapshot.frames(for: moment, database: database)
+        let storage = database.database
+        try storage.locked { _ = try storage.prepare("DROP TABLE transcript_segments").step() }
+        let error = await #expect(throws: (any Error).self) {
+            _ = try await MomentDetailSnapshot.frames(for: moment, database: database)
+        }
+        #expect(try !OpeningProblem.isGone(#require(error)))
     }
 
     @Test func aDeletedMomentIsNotCopiedFromAnOldList() throws {

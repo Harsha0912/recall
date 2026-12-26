@@ -6,6 +6,7 @@ actor StreamRecorder {
     enum Phase: Equatable {
         case off
         case recording
+        case notConnected
         case needsPermission(String)
         case waiting(String)
     }
@@ -234,6 +235,7 @@ actor StreamRecorder {
             } else {
                 text = note.map { "recording (\($0))" } ?? "recording"
             }
+        case .notConnected: text = "not connected"
         case .needsPermission(let name): text = "needs \(name) permission"
         case .waiting(let reason): text = "waiting to retry (\(reason))"
         }
@@ -354,6 +356,12 @@ actor StreamRecorder {
             {
                 phase = .waiting("\(error)")
                 scheduleRetry(after: timing.afterInterruption)
+                return
+            }
+            if stream == .mic, case AudioInputError.noDevice = error {
+                failuresInARow = 0
+                phase = .notConnected
+                scheduleRetry(after: timing.microphoneCheck)
                 return
             }
             failuresInARow += 1

@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -30,6 +31,119 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(900))
     #expect(try !controller.control.read().paused)
     #expect(controller.state.pausedUntil == nil)
+}
+
+@MainActor
+@Test func theFirstSaveEndsTheOfferToFinishSetup() async throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-app-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let database = try RecallDatabase(
+        databaseURL: folder.appendingPathComponent("recall.db"),
+        keyStore: InMemoryKeyStore()
+    )
+    let controller = makeController()
+    try controller.perform(.pause)
+    controller.update {
+        $0.isDatabaseOpen = true
+        $0.hasEverSaved = false
+        $0.learnEarlierHistory(false)
+    }
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.isSetupUnfinished)
+
+    _ = try database.pins.insert(Pin(time: start, app: "Notes", title: "Generated"))
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.hasEverSaved == true)
+    #expect(!controller.state.isSetupUnfinished)
+
+    _ = try database.deleteRecords(from: .distantPast, to: .distantFuture)
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.hasEverSaved == true)
+
+    controller.update { $0.hasEverSaved = nil }
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.hasEverSaved == nil)
+}
+
+@MainActor
+@Test(arguments: ["new", "older", "unreadable", "other folder"])
+func onlySomeoneWithoutOlderRecordingsIsOfferedSetup(_ history: String) async throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory
+        .appendingPathComponent("recall-app-tests-\(UUID().uuidString)")
+    let day = folder.appendingPathComponent("media/audio/2020-05-05")
+    defer {
+        try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: day.path)
+        try? files.removeItem(at: folder)
+    }
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    let database = try RecallDatabase(
+        databaseURL: folder.appendingPathComponent("recall.db"),
+        keyStore: InMemoryKeyStore()
+    )
+    let other = folder.appendingPathComponent("other")
+    if history == "other folder" {
+        try files.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("generated".utf8).write(to: other.appendingPathComponent("recall.db"))
+    }
+    if ["older", "unreadable"].contains(history) {
+        try files.createDirectory(at: day, withIntermediateDirectories: true)
+        let file = day.appendingPathComponent("\(UUID().uuidString).m4a.enc")
+        try Data("generated".utf8).write(to: file)
+        try files.setAttributes(
+            [.creationDate: Date() - 86_400, .modificationDate: Date() - 86_400],
+            ofItemAtPath: file.path
+        )
+    }
+    if history == "unreadable" {
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: day.path)
+    }
+    let controller = makeController()
+    try controller.perform(.pause)
+    controller.update {
+        $0.isDatabaseOpen = true
+        $0.hasEverSaved = false
+    }
+    #expect(!controller.state.isSetupUnfinished)
+
+    await controller.lookForEarlierHistory(
+        in: database,
+        dataDirectory: folder,
+        otherFolder: { other },
+        isCurrent: { false }
+    )
+    #expect(controller.state.hasEarlierHistory == nil)
+    await controller.lookForEarlierHistory(
+        in: database,
+        dataDirectory: folder,
+        otherFolder: { Thread.isMainThread ? nil : other }
+    )
+
+    let expected: [String: Bool] = ["new": false, "older": true, "other folder": true]
+    #expect(controller.state.hasEarlierHistory == expected[history])
+    #expect(controller.state.isSetupUnfinished == (history == "new"))
+    #expect(controller.state.reopenAction == (history == "new" ? .finishSetup : .openSearchPage))
+}
+
+@MainActor
+@Test func aSavedScreenEndsTheOfferToFinishSetupAtOnce() {
+    let controller = makeController()
+    controller.update { $0.hasEverSaved = false }
+    controller.show(.captured(.unchanged, momentCount: 0))
+    #expect(controller.state.hasEverSaved == false)
+
+    let moment = Moment(
+        timestamp: start,
+        appName: "Notes",
+        bundleID: "example.notes",
+        windowTitle: "Draft",
+        text: "generated",
+        source: .accessibility
+    )
+    controller.show(.captured(.saved(moment), momentCount: 1))
+    #expect(controller.state.hasEverSaved == true)
 }
 
 @MainActor
@@ -359,4 +473,81 @@ func aPauseThatCannotBeSavedStillPausesTheApp(timed: Bool) throws {
     #expect(controller.state.control == RecordingState())
     #expect(controller.state.lostChoiceNotice == nil)
     #expect(UpdateWait.keepingPause(controller.control) == nil)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(5)), arguments: [true, false])
+func theMenuNoticesThatAnotherWayUndidItsClick(clicksPause: Bool) async throws {
+    let controller = makeController(saved: RecordingState(paused: !clicksPause))
+    let control = controller.control
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let watcher = control.observe { state in
+        Task { @MainActor in controller.controlChanged(state) }
+    }
+    defer { watcher.cancel() }
+    controller.follow(watcher)
+
+    try controller.perform(clicksPause ? .pause : .resume)
+    #expect(controller.state.control.paused == clicksPause)
+    try control.update { $0.paused = !clicksPause }
+
+    while controller.state.control.paused == clicksPause {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(controller.state.control == control.currentOrPaused())
+}
+
+private func unlessOvertaken(_ change: () throws -> Void) throws {
+    do {
+        try change()
+    } catch let error as RecordingControlError where error.isUnsavedChange {}
+}
+
+@MainActor
+private final class Deliveries {
+    var count = 0
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(5)))
+func quickChangesFromTheMenuAndAnotherWaySettleOnTheFile() async throws {
+    let controller = makeController()
+    let control = controller.control
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    let told = Deliveries()
+    let watcher = control.observe { state in
+        Task { @MainActor in
+            told.count += 1
+            controller.controlChanged(state)
+        }
+    }
+    defer { watcher.cancel() }
+    controller.follow(watcher)
+
+    let another = Task.detached {
+        for step in 0..<90 {
+            try unlessOvertaken {
+                _ = try control.update {
+                    $0.paused = step.isMultiple(of: 3)
+                    $0.callMode = step.isMultiple(of: 2)
+                }
+            }
+            try await Task.sleep(for: .milliseconds(13))
+        }
+    }
+    for step in 0..<60 {
+        try unlessOvertaken {
+            try controller.perform(step.isMultiple(of: 2) ? .pause : .resume)
+        }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    try await another.value
+
+    while controller.state.control != control.currentOrPaused() {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    let before = told.count
+    try await Task.sleep(for: .seconds(3))
+    #expect(told.count - before <= 2)
+    #expect(controller.state.control == control.currentOrPaused())
 }

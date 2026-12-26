@@ -4,6 +4,7 @@ import SwiftUI
 import Foundation
 @testable import RecallServer
 import Testing
+import os
 
 @testable import RecallApp
 
@@ -98,7 +99,115 @@ private func clientStatus(_ header: String, at endpoint: RemoteMCP) async -> Int
     await endpoint.respond(clientRequest(header)).status
 }
 
+private final class UpdateCheck: Sendable {
+    private let watching = OSAllocatedUnfairLock(initialState: true)
+
+    func finish() { watching.withLock { $0 = false } }
+
+    var watch: UpdateWatch {
+        UpdateWatch(
+            watching: { self.watching.withLock { $0 } },
+            pause: { try? await Task.sleep(for: .milliseconds(5)) }
+        )
+    }
+}
+
+enum DuringUpdateCheck: CaseIterable {
+    case nothing, retry, stop, quit
+}
+
 extension RemoteAccessTests {
+    @MainActor @Test(arguments: DuringUpdateCheck.allCases)
+    func theLinkWaitsForTheUpdateGuardButNothingElseDoes(meanwhile: DuringUpdateCheck) async throws
+    {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let directory = fixture.context.dataDirectory
+        let (pairing, _) = RemotePairing.create(fullImages: false)
+        try RemoteGrant(
+            version: 1,
+            host: "generated.example.ts.net",
+            pairing: pairing,
+            images: false
+        ).save(in: directory)
+        let route = GeneratedRoute()
+        let update = UpdateCheck()
+        let access = RemoteAccess(
+            directory: directory,
+            makeRoute: { _ in route },
+            keys: GeneratedKeys().store,
+            updateWatch: update.watch
+        )
+        access.update(suspended: false, images: false)
+        access.configure(
+            queries: {
+                RecallQueries(
+                    database: fixture.context.database,
+                    searcher: ServiceSearch(database: fixture.context.database, engine: nil),
+                    control: RecordingControl(dataDirectory: directory),
+                    dataDirectory: directory
+                )
+            },
+            available: { true }
+        )
+        for _ in 0..<2_000 where access.status != RemoteAccess.waitingForUpdate {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(access.status == RemoteAccess.waitingForUpdate)
+        #expect(route.attempts == 0)
+
+        switch meanwhile {
+        case .nothing: break
+        case .retry:
+            access.retry()
+            for _ in 0..<2_000 where access.stopping {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(!access.stopping)
+        case .stop: access.stop()
+        case .quit: #expect(await access.shutdown().value)
+        }
+        #expect(route.attempts == 0)
+        update.finish()
+        let expected = meanwhile == .nothing || meanwhile == .retry ? 1 : 0
+        for _ in 0..<2_000 where route.attempts < expected {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(route.attempts == expected)
+        #expect(await access.shutdown().value)
+    }
+}
+
+extension RemoteAccessTests {
+    @MainActor @Test func aLinkLeftBehindIsEndedWithoutAPairingAndOnlyOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("left-link-\(UUID())", isDirectory: true)
+        let access = RemoteAccess(directory: directory, keys: GeneratedKeys().store)
+        let folders = OSAllocatedUnfairLock(initialState: [URL]())
+        for _ in 0..<2 {
+            access.endLeftover { folder in folders.withLock { $0.append(folder) } }
+        }
+        for _ in 0..<2_000 where folders.withLock({ $0.isEmpty }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await access.shutdown().value)
+        #expect(folders.withLock { $0 } == [directory])
+    }
+
+    @MainActor @Test func quittingWaitsUntilALinkLeftBehindIsEnded() async {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("left-link-\(UUID())", isDirectory: true)
+        let access = RemoteAccess(directory: directory, keys: GeneratedKeys().store)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        access.endLeftover { _ in
+            try? await Task.sleep(for: .milliseconds(300))
+            ended.withLock { $0 = true }
+        }
+        #expect(await access.shutdown().value)
+        #expect(ended.withLock { $0 })
+    }
+
     @MainActor @Test func generatedOwnerLifecycle() async throws {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }

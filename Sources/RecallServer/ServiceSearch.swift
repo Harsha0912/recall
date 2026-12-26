@@ -5,7 +5,7 @@ import RecallStorage
 
 public struct ServiceSearch: SearchProviding {
     private let database: RecallDatabase
-    private let engine: (any EmbeddingEngine)?
+    let engine: (any EmbeddingEngine)?
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
     private let repeatedLines = RepeatedLines()
@@ -130,12 +130,27 @@ public struct ServiceSearch: SearchProviding {
 }
 
 extension ServiceSearch {
-    public static func installed(database: RecallDatabase, dataDirectory: URL) -> ServiceSearch {
-        let setup = try? MeaningSetup.load(dataDirectory: dataDirectory)
-        return ServiceSearch(
+    public static func installed(
+        database: RecallDatabase,
+        dataDirectory: URL,
+        quietLimit: Duration? = nil
+    ) -> ServiceSearch {
+        guard let setup = try? MeaningSetup.load(dataDirectory: dataDirectory) else {
+            return ServiceSearch(database: database, engine: nil)
+        }
+        return installed(database: database, setup: setup, quietLimit: quietLimit)
+    }
+
+    static func installed(
+        database: RecallDatabase,
+        setup: MeaningSetup,
+        quietLimit: Duration? = nil
+    ) -> ServiceSearch {
+        ServiceSearch(
             database: database,
-            engine: setup?.installedEngine(),
-            unavailableReason: { setup?.unavailableReason ?? "Meaning search is off." }
+            engine: setup.installedEngine(quietLimit: quietLimit),
+            isReady: { setup.folder.isDownloaded(setup.model) },
+            unavailableReason: { setup.unavailableReason }
         )
     }
 }

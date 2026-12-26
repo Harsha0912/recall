@@ -5,6 +5,7 @@ enum RecentCapture: Equatable, Sendable {
     case recording
     case paused
     case screenOff
+    case screenFailed
 }
 
 struct RecentReplay: Equatable, Sendable {

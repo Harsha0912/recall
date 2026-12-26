@@ -8,6 +8,10 @@ final class LocalUpdateMonitor {
     enum Progress: Equatable {
         case checking
         case finished(Status)
+
+        var isReady: Bool {
+            if case .finished(.verified) = self { true } else { false }
+        }
     }
 
     private let inspect: @Sendable () -> Status

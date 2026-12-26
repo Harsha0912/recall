@@ -15,13 +15,17 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     private let dataDirectory: URL
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
     private var model: OnboardingModel?
-    private var firstPauseSaved = true
+    var firstPauseSaved = true
     var onAction: (MenuAction) -> Void = { _ in }
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
     var menuBarItemShown: () -> Bool? = { nil }
+    var isSetupUnfinished: () -> Bool = { false }
+    var present: @MainActor (NSWindow) -> Void = { AskedWindow.show($0) }
+    var restore: (() -> Void)?
+    var onClosed: () -> Void = {}
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -55,11 +59,20 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return true
     }
 
+    func historyIsBack() {
+        restore = nil
+        model?.offersRestore = false
+    }
+
     func bringForwardIfVisible() -> Bool {
         guard let window, window.isVisible else { return false }
-        AskedWindow.show(window)
-        window.orderFrontRegardless()
+        bringForwardAsAsked(window)
         return true
+    }
+
+    private func bringForwardAsAsked(_ window: NSWindow) {
+        present(window)
+        window.orderFrontRegardless()
     }
 
     private static func bringForward(_ window: NSWindow, inFront: Bool = true) {
@@ -68,21 +81,44 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         if inFront { window.orderFrontRegardless() }
     }
 
-    func show(returning: Bool = false, moved: Bool = false, inFront: Bool = true) {
-        if let window { return Self.bringForward(window) }
-        let model = makeModel(returning: returning, moved: moved)
+    func showSetup() {
+        closeLastPage()
+        show(asked: true)
+    }
+
+    func closeLastPage() {
+        if let model, model.keepsRecording || model.hasMoved { finish(startRecording: false) }
+        guard model == nil, let window else { return }
+        self.window = nil
+        window.close()
+    }
+
+    func show(
+        returning: Bool = false,
+        moved: Bool = false,
+        inFront: Bool = true,
+        asked: Bool = false
+    ) {
+        if let window {
+            guard asked else { return Self.bringForward(window) }
+            model?.wasAskedFor = true
+            return bringForwardAsAsked(window)
+        }
+        let model = makeModel(returning: returning, moved: moved, asked: asked)
         let window = makeWindow(model: model)
         if returning { window.title = "Recall" }
         Self.center(window)
         model.startPolling()
+        if asked { return bringForwardAsAsked(window) }
         Self.bringForward(window, inFront: inFront)
     }
 
     func makeModel(
         returning: Bool,
         moved: Bool,
+        asked: Bool = false,
         loginItem: LoginItem = .system,
-        check: @escaping () -> PermissionReport = { Permissions.current() }
+        check: @escaping () -> PermissionReport = { Permissions.currentWithChosenApps() }
     ) -> OnboardingModel {
         let control = RecordingControl(dataDirectory: dataDirectory)
         let record = OnboardingRecord.load(from: dataDirectory)
@@ -90,9 +126,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             loginItem: loginItem,
             check: check,
             menuBarItemShown: menuBarItemShown,
-            isPaused: { control.currentOrPaused().paused }
+            isPaused: { control.currentOrPaused().paused },
+            isUnfinished: isSetupUnfinished
         )
         model.isReturning = returning
+        model.wasAskedFor = asked
         model.wasSetUp = record != nil
         model.hasMoved = moved
         if moved { model.wasSkipped = record?.skipped ?? [] }
@@ -105,6 +143,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let view = OnboardingView(
             model: model,
             claudeCommand: setup?.command,
+            onRestore: restore,
             runConnect: { reviewed in
                 await Task.detached {
                     setup?.connectFromApp(replacing: reviewed) ?? .failed(127)
@@ -172,27 +211,37 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         AccessibilityNotification.Announcement(error).post()
     }
 
-    private func finish(startRecording: Bool) {
+    func startAfterResuming() {
+        finish(startRecording: true, onlyIfResumed: true)
+        if let window, model?.startError != nil { Self.bringForward(window) }
+    }
+
+    private func finish(startRecording: Bool, onlyIfResumed: Bool = false) {
         guard let model, let window else { return }
-        let startRecording = startRecording && !model.keepsRecording
         if startRecording {
-            guard model.startRecording(in: dataDirectory) else { return announceProblem() }
+            model.refresh()
+            guard !model.hasJustChanged, !model.keepsRecording else { return }
+            guard model.startRecording(in: dataDirectory, onlyIfResumed: onlyIfResumed) else {
+                return announceProblem()
+            }
         } else {
             guard model.skip(firstPauseSaved: firstPauseSaved, in: dataDirectory) else {
                 return announceProblem()
             }
         }
+        firstPauseSaved = true
         model.stopPolling()
         self.model = nil
+        onClosed()
         guard startRecording else {
             self.window = nil
             window.close()
             return
         }
         let done = OnboardingDoneView(
-            shortcut: searchShortcut()?.symbols,
+            shortcut: { [searchShortcut] in searchShortcut()?.symbols },
             latestSeen: latestSeen,
-            access: { OnboardingAccess(report: Permissions.current()) },
+            access: { OnboardingAccess(report: Permissions.currentWithChosenApps()) },
             onAction: { [weak self, weak window] action in
                 window?.performClose(nil)
                 DispatchQueue.main.async { [weak self] in self?.onAction(action) }
