@@ -1,0 +1,43 @@
+name: Made-up calls on macOS 27
+
+on:
+  push:
+    branches: [test/quitting-calls-27]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: made-up-calls-27
+  cancel-in-progress: false
+
+jobs:
+  ready:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh check none
+
+  calls:
+    needs: ready
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - version: with
+            commit: 9f9ae10cba4914ccaf58713014e9a8e426cdbd28
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh ${{ matrix.version }} ${{ matrix.commit }}
