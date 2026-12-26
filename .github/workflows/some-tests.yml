@@ -3,7 +3,7 @@ run-name: "${{ github.ref_name }}: ${{ github.event.head_commit.message }}"
 
 on:
   push:
-    branches: [test/some-tests-1, test/some-tests-2, test/some-tests-3]
+    branches: [test/some-tests-1, test/some-tests-2, test/some-tests-3, test/some-tests-4, test/some-tests-5, test/some-tests-6, test/some-tests-7]
 
 concurrency:
   group: ${{ github.ref }}
