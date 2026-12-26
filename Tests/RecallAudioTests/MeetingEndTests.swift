@@ -1058,6 +1058,55 @@ struct UnclearCallTests {
         await call.close()
     }
 
+    @Test func aCheckStillRunningWhenTheCallEndsCounts() async throws {
+        let call = try EndingCall()
+        try await call.begin()
+        for second in 1...8 {
+            call.confirm(at: second)
+            if second == 6 {
+                call.source.push(TestAudio.syllables(seconds: 1.9), startingAt: call.at(6))
+            }
+        }
+        await call.input.refreshFilter()
+        call.source.push(TestAudio.syllables(seconds: 1.7), startingAt: call.at(8.2))
+        call.clock.set(call.at(8.1))
+        for second in 9...10 { call.confirm(at: second) }
+        await call.recorder.apply(RecordingState())
+        call.survey.answerNext([call.privateBrowser])
+        call.survey.hang()
+        let check = Task { await call.input.refreshFilter() }
+        try #require(await eventually(within: 60) { call.survey.isWaiting })
+        call.hangUp()
+        try #require(await eventually(within: 60) { !call.source.isRunning })
+        call.survey.stopHanging()
+        await check.value
+        _ = await call.report()
+        let clip = try #require(try call.saved().first)
+        #expect(clip.startedAt <= call.at(6))
+        #expect(clip.endedAt <= call.at(8.2))
+        await call.close()
+    }
+
+    @Test func anOldCheckThatAnswersLateLeavesTheNewerAnswer() throws {
+        let call = try EndingCall()
+        call.input.meeting.useManual(false)
+        func answer(for session: Int, _ silence: AudioSilence) {
+            call.input.noteRefusal(
+                of: call.app,
+                among: [call.app, call.next],
+                silence: silence,
+                session: session
+            )
+        }
+        answer(for: 1, AudioSilence(bundleIDs: []))
+        #expect(call.input.refusedSession == nil)
+        answer(for: 1, call.privateBrowser)
+        #expect(call.input.refusedSession == 1)
+        answer(for: 3, call.privateBrowser)
+        answer(for: 2, call.privateBrowser)
+        #expect(call.input.refusedSession == 3)
+    }
+
     @Test func anUnclearMomentLastsLessThanFiveSeconds() async throws {
         let call = try EndingCall()
         call.input.meeting.useManual(false)
