@@ -8,16 +8,7 @@ extension EmbeddingStore {
     @discardableResult
     public func markFailed(_ pending: PendingMoment, model: String) throws -> Bool {
         try database.inTransaction {
-            let current = try database.prepare(
-                "SELECT \(MomentStore.text), m.window_title FROM moments AS m WHERE m.rowid = ?"
-            )
-            try current.bind(pending.rowID, at: 1)
-            guard try current.step(),
-                current.string(at: 0) == pending.moment.text,
-                current.string(at: 1) == pending.moment.windowTitle
-            else {
-                return false
-            }
+            guard try matchesCurrentMoment(pending) else { return false }
             try insertFailure(kind: .moment, ownerID: pending.rowID, model: model)
             return true
         }
