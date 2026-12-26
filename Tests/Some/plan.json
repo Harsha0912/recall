@@ -1,12 +1,9 @@
 {
-  "label": "window read timing",
-  "commit": "d19869ebbdd93c29078eb2ffa9ec815dc749307b",
-  "groups": [],
+  "label": "reading files in pieces",
+  "commit": "db29155a96c647302a4eeec222d979d7cc1ce774",
+  "groups": [
+    "main"
+  ],
   "names": [],
-  "times": 1,
-  "script": "window-reads.py",
-  "arguments": [
-    "6fb37654531c6da0995c8fc9bf3ff2f7725ae38c",
-    "a94fdd1fbfd242be4c757f9098d16534a6d3850f"
-  ]
+  "times": 1
 }
