@@ -1,0 +1,46 @@
+name: Setup page after replacing an entry
+
+on:
+  push:
+    branches: [test/setup-page]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-page
+  cancel-in-progress: false
+
+jobs:
+  page:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        timeout-minutes: 45
+        run: scripts/ci.sh build
+      - name: Look at the page
+        run: |
+          mkdir "$RUNNER_TEMP/pictures"
+          for test in welcomeReplacesADifferentEntryOnlyAfterAsking theSetupPageAfterReplacingAnEntry; do
+            RECALL_SETUP_PICTURES="$RUNNER_TEMP/pictures" swift test --skip-build --no-parallel --filter "[./]${test}[(/]" 2>&1 | tee "$RUNNER_TEMP/one.txt" || true
+            grep -Eq 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/one.txt" || { echo "::error::no test ran"; exit 1; }
+          done
+          ls -la "$RUNNER_TEMP/pictures"
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: setup-page-${{ matrix.mac }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 7
