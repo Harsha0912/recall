@@ -321,7 +321,8 @@ enum DeleteDialogs {
             "Recall was still deleting, so it stayed open. The safe choice is Stay Open: let it finish, "
             + "then quit again. If you choose Quit Anyway, some or all of what you wanted to delete may "
             + "still be there. Then open Recall and delete again, even if it already looks gone. Choose "
-            + "a time that reaches back to before the start of what you chose. If the menu doesn’t "
+            + "a time that reaches back to before the start of what you chose. It counts back from now, "
+            + "so the same choice isn’t enough, and it also deletes everything newer. If the menu doesn’t "
             + "reach that far, see “Delete recent history” in Recall’s README."
         alert.informativeText = ([text] + stays).joined(separator: "\n\n")
         alert.addButton(withTitle: "Stay Open")

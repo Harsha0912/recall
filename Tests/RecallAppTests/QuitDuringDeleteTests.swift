@@ -164,6 +164,7 @@ struct QuitDuringDeleteTests {
         #expect(!text.contains("everything you chose"))
         #expect(text.contains("some or all of what you wanted to delete may still be there"))
         #expect(text.contains("reaches back to before the start of what you chose"))
+        #expect(text.contains("so the same choice isn’t enough, and it also deletes everything newer"))
         #expect(text.contains("“Delete recent history” in Recall’s README"))
         #expect(text.contains("The safe choice is Stay Open"))
     }
