@@ -3,13 +3,15 @@ import RecallCore
 import RecallStorage
 
 public struct RetentionJob: Sendable {
-    private let database: RecallDatabase
-    private let mediaFolder: MediaFolder
-    private let policy: RetentionPolicy
+    let database: RecallDatabase
+    let mediaFolder: MediaFolder
+    var policy: RetentionPolicy
+    var keepsDatabaseCopies = false
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
     private let lastCleanup: CleanupMark?
-    private let onRemoval: @Sendable () -> Void
+    let onRemoval: @Sendable () -> Void
+    var beforeDeleting: @Sendable (DeletionStep) throws -> Void = { _ in }
 
     public init(
         database: RecallDatabase,
@@ -118,6 +120,24 @@ public struct RetentionJob: Sendable {
         keepsMedia: Bool = false,
         stopsWhenHeld: Bool = false
     ) throws -> RetentionReport {
+        do {
+            return try clean(
+                now: now,
+                dryRun: dryRun,
+                keepsMedia: keepsMedia,
+                stopsWhenHeld: stopsWhenHeld
+            )
+        } catch  where Self.isDiskFull(error) && !dryRun && !keepsMedia {
+            return try cleanFullDisk(now: now, stopsWhenHeld: stopsWhenHeld, after: error)
+        }
+    }
+
+    func clean(
+        now: Date,
+        dryRun: Bool = false,
+        keepsMedia: Bool = false,
+        stopsWhenHeld: Bool = false
+    ) throws -> RetentionReport {
         let directory = mediaFolder.dataDirectory
         var isHeld = false
         func holds() -> Bool {
@@ -139,6 +159,7 @@ public struct RetentionJob: Sendable {
         var oldText = RetentionReport(policy: policy, dryRun: false)
         let keepsAged = holds()
         if !dryRun, let textCutoff, !keepsAged {
+            try beforeDeleting(.oldText)
             try deleteOldText(before: textCutoff, copiesBefore: copyTextCutoff, into: &oldText)
         }
         var report = try database.inTransaction {
@@ -163,6 +184,7 @@ public struct RetentionJob: Sendable {
                 }
                 return report
             }
+            try beforeDeleting(.everythingOld)
             var report = RetentionReport(policy: policy, dryRun: false)
             report.textRecords = oldText.textRecords
             if !keepsMedia, !keepsAged {
@@ -260,7 +282,7 @@ public struct RetentionJob: Sendable {
         sweepLeftovers(now: now, into: &report)
         let copies = report.backups
         report.backups = []
-        for name in copies where !holds() {
+        for name in copies where !holds() && !keepsDatabaseCopies {
             report.backups.append(name)
             do {
                 try DatabaseUpgrade.removeBackup(named: name, in: directory)
@@ -393,7 +415,7 @@ public struct RetentionJob: Sendable {
         }
     }
 
-    private func removeFolderIfEmpty(containing file: String) throws {
+    func removeFolderIfEmpty(containing file: String) throws {
         let folder = try mediaFolder.url(for: file).deletingLastPathComponent()
         let contents = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         if contents?.isEmpty == true {
