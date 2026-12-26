@@ -268,6 +268,7 @@ Type in **Search Settings** or press Command-F to find a setting. Everyday words
 | AI Apps on This Mac | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
 | Cloud AI Apps | Set up, check or stop a personal remote MCP client. |
 | Hidden from AI | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
+| Theme | Pick a color for Recall's window, or let it follow the time of day. **Clear** is the default. |
 | Shortcuts | Set the Quick Search shortcut, review other shortcuts and use the context time marker. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder, and manage Google Drive and the full backup when available. |
 | Startup & Updates | Change **Open at Login**, check the version and choose how Recall updates. |
