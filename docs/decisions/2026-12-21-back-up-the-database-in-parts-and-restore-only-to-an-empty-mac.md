@@ -50,7 +50,7 @@ Before adding them, Recall always keeps an encrypted copy of the database, even 
 - **Settings, database, media key, database key, in that order.** Recall refuses to open a database whose key is missing. So if a restore stops partway, Recall cannot start a new history on top of it. The next restore finds the finished database, saves the missing keys and keeps it.
 - **The same step helps a Mac that lost only its Keychain.** Its own database is newer than any backup, so it is kept.
 
-**The restored database gets the creation date of the old one.** Cleanup, Delete Recent and the Drive removals use that date to tell this history's recordings from those of [an earlier one](2026-12-22-keep-recordings-from-an-earlier-history.md). The manifest carries it in `began`. A manifest without it gives the start of the earliest recording instead. If the disk can't set the date, the restore goes on, and recordings from before it are then kept as an earlier history's.
+**The restored database gets the creation date of the old one.** Cleanup, Delete Recent and the Drive removals use that date to tell this history's recordings from those of [an earlier one](2026-12-22-keep-recordings-from-an-earlier-history.md). Cleanup and Delete Recent use the time of the restore instead if it is later. So cleanup keeps [recordings put back by hand](2026-12-25-keep-recordings-put-back-after-a-restore.md), and Delete Recent can remove them. The manifest carries it in `began`. A manifest without it gives the start of the earliest recording instead. If the disk can't set the date, the restore goes on, and recordings from before it are then kept as an earlier history's.
 
 Settings that a restore replaces are kept beside the new ones, and a second try never overwrites the first copy.
 
