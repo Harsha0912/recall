@@ -316,6 +316,18 @@ case "questions":
             for window in windows(of: one.processIdentifier) { print("\(name): \(look(window).texts.joined(separator: " / "))") }
         }
     }
+case "allow-chrome":
+    guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true", ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted" else { print("only on GitHub's Macs"); exit(3) }
+    for one in NSWorkspace.shared.runningApplications where one.executableURL?.lastPathComponent == "UserNotificationCenter" {
+        for window in windows(of: one.processIdentifier) {
+            let shown = look(window)
+            guard shown.texts.contains(where: { $0.contains("Google Chrome") && $0.contains("access your microphone") }), let button = shown.buttons.first(where: { $0.title == "Allow" || $0.title == "OK" }) else { continue }
+            print("\(button.title) \(AXUIElementPerformAction(button.element, "AXPress" as CFString).rawValue)")
+            exit(0)
+        }
+    }
+    print("no such question")
+    exit(4)
 case "access":
     print("ACCESS accessibility \(AXIsProcessTrusted()) screen \(CGPreflightScreenCaptureAccess()) mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
 case "devices":

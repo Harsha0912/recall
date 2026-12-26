@@ -8,7 +8,6 @@ HERE = pathlib.Path(__file__).resolve().parent
 work, STEP, GROUP, LABEL = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3], sys.argv[4]
 ID, PORT, DRIVER = "test.example.recall-any-call", 48773, "BlackHole2ch_UID"
 BUTTONS = ["Record It", "Take Notes"]
-MADE_UP = "--use-fake-device-for-media-stream"
 HANDS, voices, logs = work / "hands", work / "voices", work / "logs"
 ROOM = "https://app.zoom.us/wc/90000000001/start"
 MEET = "https://meet.google.com/abc-defg-hij"
@@ -38,7 +37,7 @@ SCENES = {
     "meet-video-goes-on": dict(kind="page", browser=CHROME, address=MEET, setup=MEETING, words="small-talk", ask=True, during={3: ["video"]}),
     "not-clicked": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, clicks=False),
     "every-word": dict(kind="page", browser=CHROME, address=MEET, setup={**MEETING, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True),
-    "every-word-again": dict(kind="page", browser=CHROME, address=ROOM, setup={**CALL, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True, more=[MADE_UP]),
+    "every-word-again": dict(kind="page", browser=CHROME, address=ROOM, setup={**CALL, "opener": "long-opener", "openerPause": 0.1, "quietAtStart": 0, "pause": 0.3, "openerFor": 70}, words="every-word", ask=True, keeps=True, listens=True, muted=True),
     "two-in-a-row": dict(kind="page", browser=CHROME, address=ROOM, setup=CALL, words="small-talk", ask=True, again=SECOND),
     "app-call": dict(kind="app", words="main", ask=True),
     "app-joined-muted": dict(kind="app", words="main", ask=True, startsMuted=True, during={3: ["mic-on"]}, late=True),
@@ -317,7 +316,7 @@ class Scene:
 
     def browser(self, address, first=False):
         profile = work / "profiles" / self.profile
-        options = [*self.arguments(profile), *({*self.plan.get("more", []), *(work / "microphone").read_text().split()})]
+        options = self.arguments(profile)
         if not first:
             return start(self.plan["browser"], *options, address, log=logs / f"{self.name}-more.txt")
         log = logs / f"{self.name}-browser.txt"
@@ -363,6 +362,9 @@ class Scene:
             self.marks["pressed"] = time.time()
         self.marks["asked after"] = round(card[0] - since, 1)
         say("   ASKED", self.name, self.marks["asked after"], words, "|", card[1][:200], "|", pressed)
+        time.sleep(4)
+        rows = [line.split(" ", 2) for line in self.look.read_text().splitlines()]
+        say("   WINDOWS", self.name, "around the click:", [f"{float(row[0]) - self.marks.get('pressed', card[0]):.1f} s {row[1]} {row[2]}" for row in rows if card[0] - 3 <= float(row[0]) <= card[0] + 12][:14])
 
     def answer(self, since, longest):
         card = self.wait_for_card(since, longest)
@@ -377,8 +379,14 @@ class Scene:
 
     def page_call(self, address):
         setup = {**self.plan["setup"], "pieces": [{"id": one["id"], "side": one["side"], "seconds": seconds(one["id"])} for one in self.pieces]}
+        if self.plan.get("listens") or (work / "microphone").read_text() == "none":
+            setup["microphone"] = False
         self.pages.show(address, setup)
         self.kept = None
+        if self.plan.get("muted"):
+            say("   MUTED", self.name, out("/usr/bin/osascript", "-e", "set volume with output muted", "-e", "get volume settings"))
+        self.look = logs / f"{self.name}-windows.txt"
+        self.mine.append(start(work / "look", self.look.with_suffix(".stop"), 900, log=self.look))
         if self.plan.get("keeps"):
             self.kept = (work / f"{self.name}.raw", logs / f"{self.name}-keep.txt")
             self.mine.append(start(HANDS, "keep", self.kept[0], log=self.kept[1]))
@@ -420,6 +428,9 @@ class Scene:
         say("   ARRIVED", self.name, "voices in the page, energy so far:", [round(one.get("energy") or 0, 3) for one in self.pages.seen("arrived")][-1:], "| Recall says", self.recall.sound())
         self.pages.order("leave")
         time.sleep(2)
+        if self.plan.get("muted"):
+            say("   STILL MUTED", self.name, out("/usr/bin/osascript", "-e", "get volume settings"))
+            out("/usr/bin/osascript", "-e", "set volume without output muted")
         self.marks["left"] = (self.pages.seen("hung up") or [{"at": time.time()}])[0]["at"]
         self.playing = self.pages.seen("playing")
         return joined
@@ -691,27 +702,30 @@ def sound():
     key, certificate, pin = serve.make_certificate(hosts, work)
     pages = serve.Pages(work, key, certificate)
     quiet = {**MEETING, "openerFor": 25, "pieces": []}
-    ways = [("a call with the Mac's microphone", [], MEET, quiet), ("a call with Chrome's made-up microphone", [MADE_UP], MEET, quiet)]
-    (work / "microphone").write_text(MADE_UP)
+    ways = [("a call with a microphone", "allowed", MEET, quiet), ("a call that only listens", "none", MEET, {**quiet, "microphone": False})]
+    (work / "microphone").write_text("none")
     works = {}
     for turn, (name, more, address, setup) in enumerate(ways):
         if works:
             break
         profile, log, child = work / "profiles" / f"sound-{turn}", logs / f"sound-{turn}.txt", None
-        arguments = serve.browser_arguments(hosts, pin, profile) + more
+        arguments = serve.browser_arguments(hosts, pin, profile)
         pages.fetched.clear()
         pages.show(address, setup)
         try:
             child = open_browser(CHROME, profile, arguments, address, log)
             until = time.time() + 40
             while time.time() < until and not pages.seen("say"):
+                if more == "allowed" and "access your microphone" in out(HANDS, "questions"):
+                    say("   ALLOWED ON THIS TEST MAC", out(HANDS, "allow-chrome"))
+                    time.sleep(1)
                 time.sleep(0.2)
             time.sleep(0.5)
             heard = out(HANDS, "capture", child.pid, 8)
             alone = re.search(r"only the app: peak ([0-9.]+)", heard)
-            if alone and float(alone[1]) > 0.01 and address == MEET and pages.seen("microphone"):
+            if alone and float(alone[1]) > 0.01 and (more == "none" or pages.seen("microphone")):
                 works[name] = True
-                (work / "microphone").write_text(" ".join(more))
+                (work / "microphone").write_text(more)
             say("   PAGE FETCHED", pages.fetched[:12], "| happened", [one["event"] for one in pages.events][:12], "| questions on the screen", out(HANDS, "questions").replace("\n", " | ")[:500])
             say("SOUND CHECK", LABEL, name, "| the page speaks", bool(pages.seen("say")), "| microphone", [one.get("label") or one.get("error") for one in pages.seen("microphone") + pages.seen("microphone failed")] or "not opened", "|", heard.replace("\n", " | "), "| energy arrived in the page", [round(one.get("energy") or 0, 3) for one in pages.seen("arrived")][:3])
         except Exception as error:
