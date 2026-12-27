@@ -1,34 +1,39 @@
-name: Does the website draw
+name: How the website starts
 
 on:
   push:
-    branches: [test/blank]
+    branches: [test/start]
 
 permissions:
   contents: read
 
 concurrency:
-  group: blank
+  group: start
   cancel-in-progress: false
 
 jobs:
   look:
     if: github.repository == 'Recall-memory/recall-tests'
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26, xcode-27]
+        include:
+          - {mac: macos-15, part: start}
+          - {mac: macos-26, part: start}
+          - {mac: xcode-27, part: start}
+          - {mac: macos-26, part: phone}
+          - {mac: xcode-27, part: phone}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: blank
-      - run: bash blank/look.sh "$RUNNER_TEMP/look"
+      - run: bash "blank/${{ matrix.part }}.sh" "$RUNNER_TEMP/look"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: look-${{ matrix.mac }}
+          name: ${{ matrix.part }}-${{ matrix.mac }}
           path: ${{ runner.temp }}/look
           retention-days: 3
