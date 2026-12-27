@@ -1,0 +1,36 @@
+name: One press to the download
+
+on:
+  push:
+    branches: [test/direct]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: direct
+  cancel-in-progress: false
+
+jobs:
+  look:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            blank
+            stranger
+      - run: bash blank/direct.sh "$RUNNER_TEMP/look"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: direct-${{ matrix.mac }}
+          path: ${{ runner.temp }}/look
+          retention-days: 3
