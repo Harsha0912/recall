@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>How to join a meeting - Made-up video</title>
+<style>body{font:18px system-ui;margin:40px}#picture{width:640px;height:360px;background:#246;color:white;display:grid;place-items:center}</style>
+<div id="picture">Made-up video</div>
+<h1>How to join a meeting</h1>
+<audio id="sound" controls></audio>
+<script>
+const sound = document.getElementById("sound")
+const log = (event, more = {}) =>
+  fetch("/made-up/log", { method: "POST", body: JSON.stringify({ at: Date.now() / 1000, event, ...more }) }).catch(() => {})
+fetch("/made-up/setup.json", { cache: "no-store" }).then(reply => reply.json()).then(async setup => {
+  const pieces = setup.pieces.filter(piece => piece.side === "others")
+  let turn = 0
+  const next = async () => {
+    const piece = pieces[turn++ % pieces.length]
+    sound.src = `/made-up/voice/${piece.id}.wav`
+    await sound.play()
+    log("say", { id: piece.id, seconds: sound.duration })
+  }
+  sound.onended = () => next().catch(error => log("page failed", { error: String(error) }))
+  await next()
+}).catch(error => log("page failed", { error: String(error) }))
+</script>
+</html>
