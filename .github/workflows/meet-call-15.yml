@@ -1,0 +1,42 @@
+name: Google Meet call, private windows recorded, Monday's version
+
+on:
+  push:
+    branches: [test/meet-call-15]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meet-call-15
+  cancel-in-progress: false
+
+jobs:
+  call:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: try
+            mac: xcode-27
+          - group: try
+            mac: macos-26
+    env:
+      RECALL_CLOUD_JOB: "1"
+      ANY_CALL_PRIVATE: "1"
+      ANY_CALL_ASKS: "meet"
+      ANY_CALL_EVIDENCE: ${{ github.workspace }}/evidence
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh ${{ matrix.group }} b761719dd5e1de045a3cfd50abfc4f0b36f8e087
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.group }}-${{ matrix.mac }}
+          path: evidence
+          if-no-files-found: warn
+          retention-days: 7
