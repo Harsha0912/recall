@@ -6,42 +6,6 @@ const ease = (x) => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2);
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const visit = { log: () => {} };
 
-(() => {
-  if (document.documentElement.classList.contains("handheld") || !/Mac/.test(navigator.platform)) return;
-  const file = $("#install a.btn.sun");
-  for (const button of $$(".top a.get, .hero a.btn.solid")) button.addEventListener("click", (e) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    if (location.hash !== "#install") history.pushState(null, "", "#install");
-    $("#install").scrollIntoView();
-    file.click();
-  });
-})();
-
-(() => {
-  if (!document.documentElement.classList.contains("handheld")) return;
-  const agent = navigator.userAgent;
-  const small = Math.min(screen.width, screen.height) < 600;
-  const device = /iPad/.test(agent) ? "iPad"
-    : /iPhone|iPod|Android.*Mobile/.test(agent) || small ? "phone"
-    : /Mac/.test(navigator.platform) ? "iPad" : "tablet";
-  for (const e of $$(".device")) e.textContent = device;
-  const button = $(".copylink");
-  const status = $(".copied");
-  let timer;
-  button.addEventListener("click", async () => {
-    clearTimeout(timer);
-    status.textContent = "";
-    try {
-      await navigator.clipboard.writeText("https://recall-memory.com");
-      button.textContent = status.textContent = "Link copied";
-      timer = setTimeout(() => (button.textContent = "Copy link"), 4000);
-    } catch {
-      button.textContent = status.textContent = "Press and hold the address to copy it";
-    }
-  });
-})();
-
 const fit = (canvas) => {
   const ratio = Math.min(2, devicePixelRatio || 1);
   const w = Math.round(canvas.clientWidth * ratio);
