@@ -30,19 +30,11 @@ printf '<!doctype html><title>GL</title><body><h1>Before</h1><canvas width=800 h
 local=http://127.0.0.1:8765
 page() {
   open -a "$1" "$3"; sleep "${4:-10}"; screencapture -x "$out/$2.png"; echo "$1 $2: $("$p/look" "$out/$2.png")"
-  osascript -e "tell application \"$1\" to close every window" > /dev/null 2>&1; sleep 1
 }
 page Safari 01-warm "$local/plain.html" 15
-page Safari 02-plain "$local/plain.html"
-page Safari 03-example https://example.com
-page Safari 04-apple https://www.apple.com
-page Safari 05-github https://github.com/Harsha0912/recall
-page Safari 06-recall "$site"
-page Safari 07-recall-privacy "$site/privacy"
-page Safari 08-gl "$local/gl.html"
-for v in full nosky missinggl lostgl noscript noblur nofixed nocss nothing; do page Safari "09-$v" "$local/$v/"; done
-page Safari 10-recall-again "$site" 25
-open -na "Google Chrome" --args --no-first-run --no-default-browser-check about:blank; sleep 6
-page "Google Chrome" 11-chrome-recall "$site" 12
-page "Google Chrome" 12-chrome-gl "$local/gl.html" 8
+page Safari 02-recall "$site"
+page Safari 03-gl "$local/gl.html"
+for v in full nosky missinggl lostgl noscript noblur nofixed nocss; do page Safari "04-$v" "$local/$v/"; done
+page "Google Chrome" 05-chrome-recall "$site" 20
+page "Google Chrome" 06-chrome-missinggl "$local/missinggl/"
 kill "$server"; exit 0

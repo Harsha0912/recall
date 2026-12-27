@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26, xcode-27]
+        mac: [macos-15]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +27,7 @@ jobs:
           sparse-checkout: blank
       - run: bash blank/look.sh "$RUNNER_TEMP/look"
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         with:
           name: look-${{ matrix.mac }}
           path: ${{ runner.temp }}/look
