@@ -1978,7 +1978,12 @@ struct AskToolTests {
         #expect(open.times == ["2026-12-18T15:00:00Z", "2026-12-19T15:00:00Z"])
         #expect(!open.weak && open.results.first?["wording"] == "proposal")
         #expect(open.results.last?["weak"] == .bool(true))
-        #expect(open.note.contains("None of these results states a decision"))
+        #expect(open.results.last?["wording"] == "decision")
+        #expect(
+            open.note.contains("Every result that states a decision is marked weak")
+                && open.note.contains("do not confirm what was chosen")
+        )
+        #expect(!open.note.contains("None of these results states a decision"))
         #expect(!open.note.contains("key word"))
         try day.speech("2026-12-17T15:00:00Z", "we decided on the harbor ferry for the island trip")
         let settled = try await day.ask(question)
@@ -1986,6 +1991,29 @@ struct AskToolTests {
         #expect(settled.results.first?["wording"] == "decision" && !settled.weak)
         #expect(settled.results.last?["weak"] == .bool(true))
         #expect(settled.times.last == "2026-12-19T15:00:00Z")
+    }
+
+    @Test(arguments: [
+        ("We decided the budget is five thousand.", "decision", true),
+        ("We rejected the budget.", "declined", true),
+        ("We decided on the revised budget.", "correction", true),
+        ("Correction: the budget is five thousand.", "correction", true),
+        ("The budget was revised.", "correction", false),
+        ("Maybe raise the budget?", "proposal", false),
+        ("The budget is pending.", "undecided", false),
+    ])
+    func theDecisionWarningFitsTheLabelsShown(text: String, label: String, settled: Bool)
+        async throws
+    {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-20T15:00:00Z", text, speaker: nil)
+        let reply = try await day.ask("What did Priya decide about the budget?")
+        let top = try #require(reply.results.first)
+        #expect(top["wording"] == .string(label) && top["weak"] == .bool(true))
+        #expect(reply.note.contains("Every result that states a decision is marked") == settled)
+        #expect(reply.note.contains("None of these results states a decision") == !settled)
+        #expect(reply.note.contains("Items worded proposal or undecided show"))
     }
 
     @Test func meaningHitsBelowTheModelFloorNeverCountAsStrong() async throws {
