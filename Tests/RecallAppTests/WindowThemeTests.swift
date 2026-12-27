@@ -14,7 +14,10 @@ private func bytes(of image: CGImage) throws -> [UInt8] {
 }
 
 extension GlassLook {
-    fileprivate static var sample: GlassLook { WindowTheme.deepWater.look! }
+    fileprivate static var sample: GlassLook {
+        guard let look = WindowTheme.deepWater.look else { preconditionFailure("No look") }
+        return look
+    }
 }
 
 private struct EarlierWindow: ViewModifier {
