@@ -1012,9 +1012,13 @@ That keeps your history. To delete it, move the folder from step 3 to the Trash.
 for key in database-key media-key google-refresh-token; do
   security delete-generic-password -s io.github.harsha0912.recall -a "$key"
 done
+while key="$(security find-generic-password -s io.github.harsha0912.recall 2>/dev/null |
+    sed -n 's/^ *"acct"<blob>="\(remote-authorization-[0-9A-Fa-f-]*\)"$/\1/p')" &&
+  [ -n "$key" ] &&
+  security delete-generic-password -s io.github.harsha0912.recall -a "$key"; do :; done
 ```
 
-These keys open every Recall history on this Mac, so only delete them if you want none of them. A key that was never made gives a "could not be found" message, which is fine. A Time Machine backup can hold both the history and its keys, so delete those backups too if you want everything gone.
+The first part deletes the keys that open every Recall history on this Mac, so only run this if you want none of them. The second part deletes what Cloud AI Apps saved for its connections. If something is left, search for Recall in Keychain Access and delete only items that say `io.github.harsha0912.recall` under Where. A key that was never made gives a "could not be found" message, which is fine. A Time Machine backup can hold both the history and its keys, so delete those backups too if you want everything gone.
 
 ### A copy built from source
 
@@ -1024,7 +1028,7 @@ scripts/uninstall.sh
 
 If this history was ever restored from a backup or onto another Mac, or came from a copied data folder, first read the warning and step 1 under "A downloaded copy". Then, if you turned on Back Up Everything, turn it off in Settings and wait until it is off.
 
-It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (the data folder) and Recall's Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
+It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (Recall's files in the data folder) and Recall's Keychain keys. Anything but `yes` keeps them. Before it deletes any history, it looks through the folder. If it finds files it doesn't know, or the folder is a link, it stops before it removes anything and says why. It does the same if both `~/Library/Application Support/Recall` and `~/Recall` may hold a history and you haven't named one with `RECALL_DATA_DIR`, or if another Recall is running. **It can't rule out every mistake:** files of yours inside Recall's own subfolders can go too, and it can't see a history in a third folder. If that one uses the same keys, it can't be opened after they're gone. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with. If you set `RECALL_KEYCHAIN_SERVICE` to delete a test history, set `RECALL_DATA_DIR` to its folder too. Otherwise `--delete-data` stops before it removes anything, and so does a run in a terminal that would otherwise ask. If `RECALL_DATA_DIR` or `HOME` is set but empty, or `--prefix` or `--bin-dir` has no folder after it, the script stops and changes nothing. Uninstalling a test history also quits and removes the Recall.app in `--prefix`.
 
 Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can't be opened. A Time Machine backup can hold both.
 
