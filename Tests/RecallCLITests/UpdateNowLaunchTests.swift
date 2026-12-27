@@ -183,11 +183,19 @@ func updateNowFindsItsOwnBundleHoweverItIsLaunched(style: String) async throws {
     let fixture = try await LaunchFixture()
     defer { fixture.remove() }
     try fixture.writeStatus()
+    let library = fixture.data.appendingPathComponent("recall.db")
+    let libraryBytes = Data("library bytes the command must leave alone".utf8)
+    try libraryBytes.write(to: library)
 
     let result = try await fixture.follow(style)
 
     #expect(result.out == UpdateNowClient.nothingToFollow + "\n")
     #expect(result.code == 1)
+    #expect(try Data(contentsOf: library) == libraryBytes)
+    #expect(
+        try FileManager.default.contentsOfDirectory(atPath: fixture.data.path)
+            .filter { $0.hasPrefix("recall.db") } == ["recall.db"]
+    )
     #expect(
         !FileManager.default.fileExists(
             atPath: UpdateNowBox(dataDirectory: fixture.data).folder.path
