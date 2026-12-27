@@ -1,0 +1,497 @@
+import AppKit
+import ApplicationServices
+
+setvbuf(stdout, nil, _IOLBF, 0)
+let settings = ProcessInfo.processInfo.environment
+let volume = settings["WALK_VOLUME"] ?? "Recall"
+let folder = settings["WALK_DIR"] ?? "/tmp"
+let mode = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "film"
+let installed = "/Applications/Recall.app"
+
+func event(_ kind: String, _ text: String = "") {
+    print("EVT\t\(String(format: "%.2f", Date().timeIntervalSince1970))\t\(kind)\t\(text)")
+}
+func say(_ text: String) { print("LOG\t\(text)") }
+
+func attribute(_ e: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    return AXUIElementCopyAttributeValue(e, name as CFString, &value) == .success ? value : nil
+}
+func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
+    guard let v = attribute(e, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    return unsafeBitCast(v, to: AXUIElement.self)
+}
+func kids(_ e: AXUIElement, _ name: String = "AXChildren") -> [AXUIElement] { attribute(e, name) as? [AXUIElement] ?? [] }
+func role(_ e: AXUIElement) -> String { attribute(e, "AXRole") as? String ?? "?" }
+func identifier(_ e: AXUIElement) -> String { attribute(e, "AXIdentifier") as? String ?? "" }
+func words(_ e: AXUIElement) -> [String] {
+    ["AXTitle", "AXDescription", "AXValue", "AXLabel"].compactMap { attribute(e, $0) as? String }.filter { !$0.isEmpty }
+}
+func frame(_ e: AXUIElement) -> CGRect? {
+    guard let p = attribute(e, "AXPosition"), let s = attribute(e, "AXSize") else { return nil }
+    var point = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &point); AXValueGetValue(s as! AXValue, .cgSize, &size)
+    return size.width > 0 && size.height > 0 ? CGRect(origin: point, size: size) : nil
+}
+func collect(_ roots: [AXUIElement], _ yes: (AXUIElement) -> Bool) -> [AXUIElement] {
+    var queue = roots, i = 0, hits: [AXUIElement] = []
+    let end = Date().addingTimeInterval(4)
+    while i < queue.count, i < 4000, Date() < end {
+        if yes(queue[i]) { hits.append(queue[i]) }
+        queue += kids(queue[i]); i += 1
+    }
+    return hits
+}
+func app(_ pid: pid_t) -> AXUIElement {
+    let e = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(e, 3)
+    return e
+}
+func windows(_ pid: pid_t) -> [AXUIElement] { kids(app(pid), "AXWindows") }
+func running(_ bundle: String) -> NSRunningApplication? {
+    NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first { !$0.isTerminated }
+}
+func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+@discardableResult func wait(_ limit: Double, _ done: () -> Bool) -> Bool {
+    let end = Date().addingTimeInterval(limit)
+    while Date() < end { if done() { return true }; spin(0.25) }
+    return done()
+}
+func patient(_ text: String, _ limit: Double, _ done: () -> Bool) -> Bool {
+    event("wait", text); let ok = wait(limit, done); event("go"); return ok
+}
+@discardableResult func tool(_ path: String, _ args: [String]) -> Int32 {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = args
+    p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return -1 }
+    let end = Date().addingTimeInterval(60)
+    while p.isRunning, Date() < end { spin(0.05) }
+    if p.isRunning { p.terminate(); return -2 }
+    return p.terminationStatus
+}
+func picture(_ name: String) { tool("/usr/sbin/screencapture", ["-x", "\(folder)/pics/\(name).png"]) }
+
+var pointer = CGPoint(x: 640, y: 560)
+func post(_ type: CGEventType, _ at: CGPoint, clicks: Int64 = 1) {
+    let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
+    e?.flags = []
+    e?.setIntegerValueField(.mouseEventClickState, value: clicks)
+    e?.post(tap: .cghidEventTap)
+}
+func glide(_ to: CGPoint, _ seconds: Double = 0.7, _ type: CGEventType = .mouseMoved) {
+    let from = pointer, steps = max(6, Int(seconds * 40))
+    for i in 1...steps {
+        let t = Double(i) / Double(steps), k = t * t * (3 - 2 * t)
+        pointer = CGPoint(x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k)
+        post(type, pointer); spin(seconds / Double(steps))
+    }
+}
+func click(_ at: CGPoint, times: Int = 1) {
+    glide(at); spin(0.35)
+    for n in 1...times { post(.leftMouseDown, at, clicks: Int64(n)); spin(0.07); post(.leftMouseUp, at, clicks: Int64(n)); spin(0.09) }
+}
+func drag(_ from: CGPoint, _ to: CGPoint) {
+    glide(from); spin(0.4)
+    post(.leftMouseDown, from); spin(0.35)
+    glide(CGPoint(x: from.x + 12, y: from.y - 6), 0.3, .leftMouseDragged)
+    glide(to, 1.6, .leftMouseDragged); spin(0.8)
+    post(.leftMouseDragged, to); spin(0.1)
+    post(.leftMouseUp, to); spin(0.4)
+}
+func center(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
+@discardableResult func press(_ e: AXUIElement) -> Bool {
+    guard let f = frame(e) else { return AXUIElementPerformAction(e, "AXPress" as CFString) == .success }
+    click(center(f)); return true
+}
+let codes: [Character: CGKeyCode] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+    "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29, "o": 31, "u": 32,
+    "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, " ": 49, ".": 47,
+]
+func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+        e?.flags = flags; e?.post(tap: .cghidEventTap); spin(0.03)
+    }
+}
+func type(_ text: String, _ pace: Double = 0.05) {
+    for c in text {
+        let small = Character(c.lowercased())
+        guard let code = codes[small] else { continue }
+        key(code, c == small ? [] : .maskShift); spin(pace)
+    }
+}
+
+struct Pane { let owner: String, pid: pid_t, title: String, layer: Int, frame: CGRect }
+func panes() -> [Pane] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { w in
+        guard let b = w["kCGWindowBounds"] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), let pid = w["kCGWindowOwnerPID"] as? pid_t else { return nil }
+        let program = NSRunningApplication(processIdentifier: pid)?.executableURL?.lastPathComponent
+        return Pane(owner: program ?? w["kCGWindowOwnerName"] as? String ?? "?", pid: pid, title: w["kCGWindowName"] as? String ?? "", layer: w["kCGWindowLayer"] as? Int ?? 0, frame: r)
+    }
+}
+func survey(_ at: String) {
+    say("WINDOWS \(at): " + panes().filter { $0.layer != 25 && $0.layer != 24 && $0.owner != "Dock" }.map { "\($0.owner)|\($0.title)|\($0.layer)|\(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: " ; "))
+}
+let asking = ["UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent"]
+let guarding = ["SecurityAgent", "coreautha", "LocalAuthenticationRemoteService", "coreauthd", "authorizationhost"]
+func shown(_ owners: [String]) -> Pane? { panes().first { p in owners.contains { p.owner.hasPrefix($0) } && p.frame.width > 150 && p.frame.height > 80 } }
+func buttons(_ pid: pid_t, _ yes: (String) -> Bool) -> [AXUIElement] {
+    collect(windows(pid)) { role($0) == "AXButton" && words($0).contains(where: yes) }
+}
+func tree(_ pid: pid_t, _ name: String) {
+    say("TREE \(name): " + collect(windows(pid)) { !words($0).isEmpty }.prefix(70).map { "\(role($0).dropFirst(2)):\(words($0)[0].prefix(50))" }.joined(separator: " | "))
+}
+
+let settingsApp = "com.apple.systempreferences"
+func recallPid() -> pid_t? {
+    NSRunningApplication.runningApplications(withBundleIdentifier: "io.github.harsha0912.recall").first { !$0.isTerminated && $0.bundleURL?.path == installed }?.processIdentifier
+}
+func recallHas(_ yes: (AXUIElement) -> Bool) -> AXUIElement? { recallPid().flatMap { collect(windows($0), yes).first } }
+func recallButton(_ label: String) -> AXUIElement? { recallHas { role($0) == "AXButton" && words($0).contains { $0.hasPrefix(label) } } }
+func enabled(_ e: AXUIElement) -> Bool { attribute(e, "AXEnabled") as? Bool ?? true }
+func welcome() -> AXUIElement? { recallPid().flatMap { windows($0).first { words($0).contains { $0 == "Welcome to Recall" || $0 == "Recall" } } } }
+func allowed(_ permission: String) -> Bool { recallHas { words($0).contains { $0.hasPrefix("\(permission): Allowed") } } != nil }
+func show(_ window: AXUIElement?) {
+    guard let window else { return }
+    AXUIElementPerformAction(window, "AXRaise" as CFString)
+    if let pid = recallPid(), NSWorkspace.shared.frontmostApplication?.processIdentifier != pid, let f = frame(window) {
+        click(CGPoint(x: f.midX + 60, y: f.minY + 13))
+    }
+    spin(0.5)
+}
+func settingsPane() -> Pane? {
+    guard let pid = running(settingsApp)?.processIdentifier else { return nil }
+    return panes().filter { $0.pid == pid && $0.layer == 0 }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+}
+func closeSettings() {
+    guard let pid = running(settingsApp)?.processIdentifier else { return }
+    if let w = windows(pid).first, let b = element(w, "AXCloseButton") { press(b) }
+    if !wait(3, { settingsPane() == nil }) { running(settingsApp)?.terminate(); wait(4) { settingsPane() == nil } }
+}
+
+func isSecret(_ e: AXUIElement) -> Bool { role(e) == "AXSecureTextField" || attribute(e, "AXSubrole") as? String == "AXSecureTextField" }
+func passwordPid() -> pid_t? {
+    if let q = shown(guarding) { return q.pid }
+    guard let pid = running(settingsApp)?.processIdentifier else { return nil }
+    return collect(windows(pid), isSecret).isEmpty ? nil : pid
+}
+func leavePassword() {
+    guard let asker = passwordPid() else { return }
+    event("password", "macOS asks for the Mac's password")
+    spin(3.5); picture("password-\(Int(Date().timeIntervalSince1970))"); survey("password"); tree(asker, "password")
+    if let cancel = buttons(asker, { $0 == "Cancel" }).first { press(cancel) } else { key(53) }
+    if !wait(3, { passwordPid() == nil }) { key(53); wait(3) { passwordPid() == nil } }
+}
+func allowByScript(_ service: String) {
+    event("note", "Nobody types a password here: a test script gives this access")
+    say("ALLOW \(service) exit \(tool("/bin/bash", ["\(folder)/allow.sh", service]))")
+    spin(2)
+}
+func reopenQuestion() -> AXUIElement? {
+    let owners = [running(settingsApp)?.processIdentifier].compactMap { $0 } + panes().filter { p in asking.contains { p.owner.hasPrefix($0) } }.map(\.pid)
+    for pid in owners { if let b = buttons(pid, { $0.hasPrefix("Quit") && $0.contains("Reopen") }).first { return b } }
+    return nil
+}
+func recallSwitch() -> AXUIElement? {
+    guard let pid = running(settingsApp)?.processIdentifier else { return nil }
+    let all = windows(pid)
+    if let direct = collect(all, { ["AXCheckBox", "AXSwitch"].contains(role($0)) && (words($0).contains { $0.hasPrefix("Recall") } || identifier($0).contains("Recall")) }).first { return direct }
+    guard let label = collect(all, { role($0) == "AXStaticText" && words($0).contains("Recall") }).compactMap(frame).first else { return nil }
+    return collect(all) { ["AXCheckBox", "AXSwitch"].contains(role($0)) }.first { e in frame(e).map { abs($0.midY - label.midY) < 14 && $0.minX > label.minX } ?? false }
+}
+func isOn(_ e: AXUIElement) -> Bool { (attribute(e, "AXValue") as? NSNumber)?.boolValue ?? false }
+
+func dropPlace(_ s: Pane) -> CGPoint {
+    let known = ["bash", "provisioner", "hosted-compute-agent", "osascript"]
+    if let row = collect(windows(s.pid), { e in role(e) == "AXStaticText" && words(e).contains { w in known.contains { w.hasPrefix($0) } } }).compactMap(frame).first {
+        return CGPoint(x: s.frame.minX + s.frame.width * 0.66, y: row.midY)
+    }
+    return CGPoint(x: s.frame.minX + s.frame.width * 0.66, y: s.frame.minY + 170)
+}
+func give(_ permission: String, _ service: String, done: () -> Bool) {
+    guard let ask = recallButton("\(permission): Allow") else { event("miss", "No button for \(permission)"); return allowByScript(service) }
+    press(ask)
+    guard patient("System Settings opens", 25, { settingsPane() != nil }) else { event("miss", "System Settings didn't open"); return allowByScript(service) }
+    let tile = { recallHas { e in words(e).contains { $0.hasSuffix("drag into the list") } }.flatMap(frame) }
+    wait(12) { tile() != nil }; spin(2.5)
+    survey("\(permission) settings"); if let p = settingsPane() { tree(p.pid, "\(permission) settings") }
+    picture("\(permission.prefix(6))-panel")
+    if let from = tile(), let s = settingsPane() {
+        let to = dropPlace(s)
+        say("DRAG from \(center(from)) to \(to)"); drag(center(from), to)
+    } else { event("miss", "Recall's drag panel wasn't there") }
+    wait(8) { passwordPid() != nil || reopenQuestion() != nil || done() }
+    let locked = passwordPid() != nil
+    if locked { leavePassword(); spin(1) }
+    if !locked, let button = recallSwitch(), !isOn(button) { press(button); wait(5) { passwordPid() != nil }; if passwordPid() != nil { leavePassword() } }
+    survey("\(permission) after the drag"); if let p = settingsPane() { tree(p.pid, "\(permission) after the drag") }
+    if reopenQuestion() == nil, !done(), !(recallSwitch().map(isOn) ?? false) { allowByScript(service) }
+    picture("\(permission.prefix(6))-given")
+}
+@discardableResult func answerAllow(_ limit: Double, _ look: Double) -> Bool {
+    guard wait(limit, { shown(asking) != nil }), let q = shown(asking) else { return false }
+    spin(look); survey("question"); tree(q.pid, "question"); picture("question-\(Int(Date().timeIntervalSince1970))")
+    guard let yes = buttons(q.pid, { $0.hasPrefix("Allow") || $0 == "OK" }).first else { say("QUESTION no Allow button"); return false }
+    press(yes)
+    if !wait(3, { shown(asking) == nil }) { say("QUESTION mouse click didn't work"); AXUIElementPerformAction(yes, "AXPress" as CFString); wait(3) { shown(asking) == nil } }
+    say("QUESTION answered \(shown(asking) == nil)")
+    return shown(asking) == nil
+}
+func finderItem(_ names: [String], in title: String) -> CGRect? {
+    guard let pid = running("com.apple.finder")?.processIdentifier else { return nil }
+    let place = windows(pid).filter { words($0).contains { $0.hasPrefix(title) } }
+    let hits = collect(place) { e in words(e).contains { names.contains($0) } || names.contains(attribute(e, "AXFilename") as? String ?? "") }
+    let best = hits.first { role($0) == "AXImage" } ?? hits.first { ["AXTextField", "AXStaticText", "AXCell", "AXGroup"].contains(role($0)) }
+    return best.flatMap(frame)
+}
+func finderWindow(_ title: String) -> CGRect? {
+    guard let pid = running("com.apple.finder")?.processIdentifier else { return nil }
+    return windows(pid).first { words($0).contains { $0.hasPrefix(title) } }.flatMap(frame)
+}
+func menuBarItem() -> AXUIElement? { recallPid().flatMap { element(app($0), "AXExtrasMenuBar") }.flatMap { kids($0).first } }
+
+if mode == "clear" {
+    print("TRUST AX \(AXIsProcessTrusted()) SCREEN \(CGPreflightScreenCaptureAccess())")
+    survey("before"); answerAllow(3, 0.2); survey("after"); exit(0)
+}
+
+func stepInstall() {
+    event("step", "1 Open the download")
+    tool("/usr/bin/open", [NSHomeDirectory() + "/Downloads"]); wait(8) { finderItem(["Recall.dmg", "Recall"], in: "Downloads") != nil }; spin(1.5)
+    if let f = finderItem(["Recall.dmg", "Recall"], in: "Downloads") { click(center(f), times: 2) } else { say("FINDER no Recall.dmg"); survey("downloads") }
+    if !patient("The disk image opens", 20, { finderWindow(volume) != nil }) {
+        event("note", "A script opened the disk image"); tool("/usr/bin/open", [NSHomeDirectory() + "/Downloads/Recall.dmg"]); wait(20) { finderWindow(volume) != nil }
+    }
+    spin(3); picture("disk")
+    event("step", "1 Drag Recall into Applications")
+    if let w = finderWindow(volume) {
+        let a = finderItem(["Recall.app", "Recall"], in: volume).map(center) ?? CGPoint(x: w.minX + 180, y: w.minY + 242)
+        let b = finderItem(["Applications"], in: volume).map(center) ?? CGPoint(x: w.minX + 480, y: w.minY + 242)
+        say("INSTALL drag \(a) to \(b) window \(w)")
+        drag(a, b)
+    }
+    let whole = { tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", installed]) == 0 }
+    if !patient("Copying", 45, whole) {
+        event("note", "The drag didn't work, a script copied Recall"); picture("drag-failed"); survey("drag failed")
+        tool("/usr/bin/ditto", ["/Volumes/\(volume)/Recall.app", installed])
+    }
+    spin(1.5)
+}
+func opening(_ limit: Double) -> Bool { wait(limit) { shown(asking) != nil || welcome() != nil || menuBarItem() != nil } }
+func openFromApplications(_ name: String) {
+    tool("/usr/bin/open", ["-R", installed]); wait(8) { finderItem(["Recall.app", "Recall"], in: "Applications") != nil }; spin(1.5)
+    if let f = finderItem(["Recall.app", "Recall"], in: "Applications") { click(center(f), times: 2) } else { say("FINDER no Recall in Applications"); survey("applications") }
+    if !opening(25) {
+        event("note", "The double-click didn't open Recall, a script did"); picture("\(name)-not-opened")
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = [installed]; try? p.run()
+        _ = opening(30)
+    }
+}
+func answerDownloadQuestion(_ name: String) -> Bool {
+    guard wait(6, { shown(["CoreServicesUIAgent"]) != nil }), let q = shown(["CoreServicesUIAgent"]) else { return false }
+    spin(1); survey(name); tree(q.pid, name); picture(name)
+    let text = collect(windows(q.pid)) { role($0) == "AXStaticText" }.flatMap(words).joined(separator: " / ")
+    event("question", text)
+    guard let yes = buttons(q.pid, { $0 == "Open" }).first else { event("miss", "macOS's question has no Open button"); return true }
+    press(yes)
+    if !wait(4, { shown(["CoreServicesUIAgent"]) == nil }) { AXUIElementPerformAction(yes, "AXPress" as CFString); wait(4) { shown(["CoreServicesUIAgent"]) == nil } }
+    return true
+}
+func stepOpen() {
+    event("step", "Open Recall from Applications, the first time")
+    openFromApplications("first-open")
+    if !answerDownloadQuestion("first-open-question") { event("note", "macOS asked nothing at the first start") }
+    if !wait(40, { welcome() != nil }) { event("miss", "The welcome window didn't come"); survey("no welcome"); picture("no-welcome") }
+}
+let safari = "com.apple.Safari"
+func safariPid() -> pid_t? { running(safari)?.processIdentifier }
+func links(_ yes: (AXUIElement) -> Bool) -> [AXUIElement] { safariPid().map { collect(windows($0)) { role($0) == "AXLink" && yes($0) } } ?? [] }
+func address(_ e: AXUIElement) -> String { (attribute(e, "AXURL") as? URL)?.absoluteString ?? (attribute(e, "AXURL") as? NSURL)?.absoluteString ?? "" }
+func pageShown(_ e: AXUIElement) -> CGRect? {
+    guard let f = frame(e), let w = safariPid().flatMap({ windows($0).first }).flatMap(frame) else { return nil }
+    return f.minY > w.minY + 60 && f.maxY < w.maxY - 10 && f.width > 20 ? f : nil
+}
+func downloaded() -> Bool {
+    let place = NSHomeDirectory() + "/Downloads"
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: place)) ?? []
+    return names.contains("Recall.dmg") && !names.contains { $0.hasSuffix(".download") }
+}
+func safariQuestion() -> AXUIElement? { safariPid().flatMap { p in collect(windows(p)) { role($0) == "AXButton" && words($0).contains("Allow") }.first } }
+func stepWeb() {
+    event("step", "Open recall-memory.com in Safari")
+    tool("/usr/bin/open", ["-a", "Safari", "https://recall-memory.com"])
+    if !wait(60, { !links { words($0).contains("Download for Mac") || !address($0).isEmpty && address($0).hasSuffix("#install") }.isEmpty }) { event("miss", "The website's links weren't found"); survey("site"); if let p = safariPid() { tree(p, "site") } }
+    spin(4); picture("site")
+    let direct = { links { address($0).hasSuffix("/Recall.dmg") }.first }
+    let top = links { address($0).hasSuffix("#install") && words($0).contains("Download for Mac") }.first ?? links { address($0).hasSuffix("#install") }.first
+    if let top { press(top); spin(4); picture("after-top-button"); event("top", "Top button pressed: download started \(downloaded()), direct link in sight \(direct().flatMap(pageShown) != nil)") } else { event("miss", "No top download button") }
+    guard let link = direct() else { event("miss", "No direct download link"); return }
+    event("link", address(link))
+    if pageShown(link) == nil { event("note", "A script scrolled to the download button"); AXUIElementPerformAction(link, "AXScrollToVisible" as CFString); spin(2) }
+    picture("download-button")
+    if let f = pageShown(link) { click(center(f)) } else { event("note", "A script pressed the download button"); AXUIElementPerformAction(link, "AXPress" as CFString) }
+    wait(8) { safariQuestion() != nil || downloaded() }
+    if let yes = safariQuestion() {
+        picture("safari-question"); event("question", "Safari asks whether to allow downloads"); press(yes)
+        if !wait(4, { safariQuestion() == nil }) { AXUIElementPerformAction(yes, "AXPress" as CFString) }
+    }
+    let ok = patient("Downloading", 120, downloaded)
+    spin(3); picture("downloaded"); survey("downloaded")
+    event(ok ? "good" : "miss", ok ? "Recall.dmg is in Downloads" : "The download didn't arrive")
+}
+func stepWelcome() {
+    event("step", "2 The welcome window")
+    show(welcome()); survey("welcome"); if let p = recallPid() { tree(p, "welcome") }
+    picture("welcome")
+    if let w = welcome().flatMap(frame) { glide(CGPoint(x: w.midX, y: w.midY), 0.8) }
+    spin(7)
+}
+func stepAccessibility() {
+    event("step", "3 Allow Accessibility")
+    give("Accessibility", "kTCCServiceAccessibility", done: { allowed("Accessibility") })
+    wait(4) { allowed("Accessibility") }
+    spin(1.5); closeSettings(); show(welcome()); spin(2)
+    picture("accessibility-done")
+}
+func restart() {
+    event("note", "A script quit Recall and opened it again")
+    if let p = recallPid() { NSRunningApplication(processIdentifier: p)?.terminate(); wait(15) { recallPid() == nil } }
+    tool("/usr/bin/open", [installed]); _ = patient("Recall opens again", 30, { welcome() != nil })
+}
+func stepScreen() {
+    event("step", "4 Allow screen recording")
+    let before = recallPid()
+    give("Screen & System Audio Recording", "kTCCServiceScreenCapture", done: { allowed("Screen & System Audio Recording") })
+    wait(5) { reopenQuestion() != nil }
+    if let again = reopenQuestion() {
+        event("reopen", "macOS asks to quit and reopen Recall"); spin(3); picture("quit-reopen"); press(again)
+        if !wait(4, { reopenQuestion() == nil }) { AXUIElementPerformAction(again, "AXPress" as CFString) }
+        _ = patient("Recall opens again", 25, { recallPid() != nil && recallPid() != before && welcome() != nil })
+    }
+    if !allowed("Screen & System Audio Recording"), recallPid() == nil || recallPid() == before {
+        restart()
+    }
+    spin(2); picture("open-again"); survey("open again"); closeSettings(); show(welcome()); spin(4)
+    if !allowed("Accessibility") { event("miss", "Accessibility isn't shown as allowed") }
+    if !allowed("Screen & System Audio Recording") { event("miss", "Screen recording isn't shown as allowed") }
+}
+func stepMicrophone() {
+    event("step", "5 Allow the microphone")
+    guard let ask = recallButton("Microphone: ") else { event("miss", "No microphone button"); return }
+    press(ask)
+    if !answerAllow(12, 3) { event("miss", "The microphone question wasn't answered") }
+    if !wait(5, { allowed("Microphone") }) { allowByScript("kTCCServiceMicrophone"); restart(); show(welcome()) }
+    spin(1.5)
+    if !allowed("Microphone") { event("miss", "The microphone isn't shown as allowed") }
+    picture("three-permissions")
+}
+func stepRest() {
+    event("step", "6 The rest of the welcome window")
+    show(welcome())
+    guard let w = welcome().flatMap(frame) else { event("miss", "No welcome window"); return }
+    glide(CGPoint(x: w.midX, y: w.midY)); spin(1)
+    for _ in 0..<30 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -14, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); spin(0.06) }
+    spin(5); picture("welcome-end")
+}
+func stepStart() {
+    event("step", "7 Start recording")
+    guard let start = recallButton("Start recording") else { event("miss", "No Start recording button"); picture("no-start"); return }
+    press(start)
+    let asked = answerAllow(12, 4)
+    event(asked ? "answered" : "note", asked ? "macOS asked about the private window picker" : "macOS didn't ask about the private window picker")
+    if !wait(5, { recallButton("Open search") != nil }) { event("miss", "The last page didn't come") }
+    show(welcome()); spin(5); picture("started")
+    if let done = recallButton("Done") { press(done) }
+    spin(1)
+}
+func stepNote() {
+    event("step", "8 Write a note")
+    answerAllow(0.5, 3)
+    let file = NSHomeDirectory() + "/Documents/Note.txt"
+    try? "\n".write(toFile: file, atomically: true, encoding: .utf8)
+    tool("/usr/bin/open", ["-a", "TextEdit", file]); wait(12) { running("com.apple.TextEdit").map { !windows($0.processIdentifier).isEmpty } ?? false }; spin(1)
+    if let p = running("com.apple.TextEdit")?.processIdentifier {
+        if let area = collect(windows(p), { role($0) == "AXTextArea" }).first {
+            if let f = frame(area) { click(CGPoint(x: f.midX, y: f.minY + 40)) }
+            type("The purple harbor lantern is number 4417.", 0.06); spin(0.5)
+            if !words(area).contains(where: { $0.contains("4417") }) {
+                event("note", "A script put the text in"); AXUIElementSetAttributeValue(area, "AXValue" as CFString, "The purple harbor lantern is number 4417." as CFString)
+            }
+        } else { event("miss", "TextEdit has no text area") }
+    }
+    picture("note"); event("wait", "Recall saves the note"); spin(14); event("go")
+}
+func panelOpen() -> Bool { recallHas { identifier($0) == "recall.search.query" } != nil }
+func found() -> AXUIElement? { recallHas { identifier($0).hasPrefix("recall.search.row.") && words($0).contains { $0.contains("4417") || $0.contains("lantern") } } }
+func stepSearch() {
+    event("step", "9 Option-F and the first search")
+    answerAllow(0.5, 3)
+    key(3, .maskAlternate)
+    if !wait(5, panelOpen) { event("note", "Option-F didn't open search, the menu did"); picture("no-search"); openMenu(); pick("Search Recall") ; wait(6, panelOpen) }
+    spin(1); type("purple harbor", 0.09)
+    var hit = patient("The search answers", 30, { found() != nil })
+    if !hit { picture("not-found"); key(0, .maskCommand); type("purple harbor", 0.09); hit = patient("Searching again", 45, { found() != nil }) }
+    if let p = recallPid() { tree(p, "search") }
+    spin(3); picture("found")
+    event("step", "10 Open the memory")
+    let opened = { recallHas { words($0).contains("Back to search results") } != nil }
+    if let row = found() ?? recallHas({ identifier($0) == "recall.search.row.0" }) { press(row) } else { event("miss", "Nothing was found") }
+    if !wait(4, opened) { key(36); wait(4, opened) }
+    if !opened() { event("miss", "The memory didn't open") } else { event("good", "The first words were found and opened") }
+    spin(6); picture("memory"); if let p = recallPid() { tree(p, "memory") }
+    for _ in 0..<4 where panelOpen() || opened() { key(53); spin(0.8) }
+}
+func openMenu() {
+    guard let item = menuBarItem(), let f = frame(item) else { event("miss", "Recall isn't in the menu bar"); return }
+    click(center(f)); spin(0.8)
+}
+func rows() -> [AXUIElement] { menuBarItem().flatMap { kids($0).first }.map { kids($0) } ?? [] }
+func pick(_ title: String) { if let row = rows().first(where: { words($0).contains { $0.hasPrefix(title) } }) { press(row) } }
+func stepMenu() {
+    event("step", "11 The Recall menu")
+    openMenu()
+    let shownRows = rows().compactMap(frame).filter { $0.width > 40 }
+    say("MENU \(rows().compactMap { words($0).first }.joined(separator: " | "))")
+    if shownRows.isEmpty { event("miss", "The menu didn't open") }
+    picture("menu")
+    for r in shownRows.prefix(9) { glide(CGPoint(x: r.minX + 70, y: r.midY), 0.35); spin(0.45) }
+    spin(3); key(53); spin(1.5)
+}
+func menuWords(_ name: String) {
+    openMenu(); let all = rows().compactMap { words($0).first }
+    say("MENU \(name): \(all.joined(separator: " | "))"); event("menu", "\(name): \(all.prefix(3).joined(separator: " | "))")
+    if all.isEmpty { event("miss", "The menu didn't open: \(name)") }
+    picture("menu-\(name)"); key(53); spin(1)
+}
+func stepPaused() { event("step", "The menu before Start recording"); menuWords("before-start"); show(welcome()) }
+func stepAgain() {
+    event("step", "Quit Recall from its menu")
+    openMenu()
+    if rows().contains(where: { words($0).contains { $0 == "Quit Recall" } }) { pick("Quit Recall") } else { event("miss", "No Quit Recall in the menu"); key(53) }
+    if !patient("Recall quits", 40, { recallPid() == nil }) { event("miss", "Recall didn't quit"); survey("quit"); picture("not-quit"); return }
+    spin(2)
+    event("step", "Open Recall again")
+    openFromApplications("second-open")
+    if answerDownloadQuestion("second-open-question") { event("miss", "macOS asked a second time") }
+    if !wait(40, { menuBarItem() != nil }) { event("miss", "Recall isn't back in the menu bar") }
+    if answerAllow(6, 2) { event("question", "macOS asked something again after the second start") }
+    spin(8); survey("second start"); picture("second-start"); if let p = recallPid() { tree(p, "second start") }
+    menuWords("second-start")
+    key(3, .maskAlternate)
+    if !wait(6, panelOpen) { event("note", "Option-F didn't open search after the second start"); openMenu(); pick("Search Recall"); wait(6, panelOpen) }
+    spin(1); type("purple harbor", 0.09)
+    let kept = wait(30) { found() != nil }
+    event(kept ? "good" : "miss", kept ? "The first words are still found after the second start" : "The first words aren't found after the second start"); picture("found-again")
+    for _ in 0..<3 where panelOpen() { key(53); spin(0.8) }
+}
+glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
+let plans: [String: [() -> Void]] = [
+    "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
+    "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart],
+    "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
+]
+guard let plan = plans[mode] else { print("no such mode"); exit(2) }
+for step in plan { step() }
+event("end", mode)
