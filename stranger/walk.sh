@@ -25,7 +25,7 @@ defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false
 caffeinate -dimsu & 
 version=""
 drive() { WALK_DIR="$p" WALK_VOLUME="Recall $version" limit "$2" "$p/drive" "$1" > "$p/now.txt" 2>&1; local code=$?; cat "$p/now.txt" >> "$p/driver.txt"
-  grep -E $'^EVT\t[0-9.]+\t(step|note|miss|good|top|link|question|password|reopen|answered|menu)\t' "$p/now.txt" | cut -f3- | cut -c1-260 | clean | tee -a "$log"
+  grep -E $'^EVT\t[0-9.]+\t(step|note|miss|good|top|link|question|password|reopen|answered|menu|order)\t' "$p/now.txt" | cut -f3- | cut -c1-260 | clean | tee -a "$log"
   [ $code = 0 ] || fault "the driver ended with $code at: $1"; bad=$((bad+$(grep -c $'\tmiss\t' "$p/now.txt"))); }
 status() { python3 -I - "$history" "$1" <<'S' | tee -a "$log"
 import json, os, sys
@@ -42,6 +42,7 @@ limit 40 "$p/drive" clear >> "$p/driver.txt" 2>&1
 
 say "== 1 WEBSITE AND DOWNLOAD"; drive web 300; dmg="$HOME/Downloads/Recall.dmg"
 if [ ! -s "$dmg" ]; then ls -la "$HOME/Downloads" | tee -a "$log"; say "STOP nothing was downloaded"; exit 5; fi
+swiftc -O "$here/look.swift" -o "$p/look" 2>/dev/null; for x in site after-top-button; do say "PAGE $x: $("$p/look" "$p/pics/$x.png" 2>&1)"; done
 say "== 2 THE FILE"
 release=$(curl -fsS ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} https://api.github.com/repos/Harsha0912/recall/releases/latest) || release='{}'
 expected=$(python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(r.get("tag_name"), next((a["digest"].split(":")[1] for a in r.get("assets",[]) if a["name"]=="Recall.dmg"), "unknown"))' <<< "$release")

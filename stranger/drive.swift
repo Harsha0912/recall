@@ -152,7 +152,7 @@ func recallHas(_ yes: (AXUIElement) -> Bool) -> AXUIElement? { recallPid().flatM
 func recallButton(_ label: String) -> AXUIElement? { recallHas { role($0) == "AXButton" && words($0).contains { $0.hasPrefix(label) } } }
 func enabled(_ e: AXUIElement) -> Bool { attribute(e, "AXEnabled") as? Bool ?? true }
 func welcome() -> AXUIElement? { recallPid().flatMap { windows($0).first { words($0).contains { $0 == "Welcome to Recall" || $0 == "Recall" } } } }
-func allowed(_ permission: String) -> Bool { recallHas { words($0).contains { $0.hasPrefix("\(permission): Allowed") } } != nil }
+func allowed(_ permission: String) -> Bool { recallHas { words($0).contains { $0.hasPrefix("\(permission): Granted") } } != nil }
 func show(_ window: AXUIElement?) {
     guard let window else { return }
     AXUIElementPerformAction(window, "AXRaise" as CFString)
@@ -271,6 +271,9 @@ func stepInstall() {
         let b = finderItem(["Applications"], in: volume).map(center) ?? CGPoint(x: w.minX + 480, y: w.minY + 242)
         say("INSTALL drag \(a) to \(b) window \(w)")
         drag(a, b)
+        for n in 2...3 where !wait(6, { FileManager.default.fileExists(atPath: installed) }) {
+            event("note", "The drag didn't start, try \(n)"); picture("drag-\(n - 1)-failed"); drag(a, b)
+        }
     }
     let whole = { tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", installed]) == 0 }
     if !patient("Copying", 45, whole) {
@@ -293,7 +296,7 @@ func answerDownloadQuestion(_ name: String) -> Bool {
     guard wait(6, { shown(["CoreServicesUIAgent"]) != nil }), let q = shown(["CoreServicesUIAgent"]) else { return false }
     spin(1); survey(name); tree(q.pid, name); picture(name)
     let text = collect(windows(q.pid)) { role($0) == "AXStaticText" }.flatMap(words).joined(separator: " / ")
-    event("question", text)
+    say("QUESTION TEXT \(text)"); event("question", "macOS asks whether to open Recall, checked by Apple \(text.contains("Apple checked it for malicious software and none was detected"))")
     guard let yes = buttons(q.pid, { $0 == "Open" }).first else { event("miss", "macOS's question has no Open button"); return true }
     press(yes)
     if !wait(4, { shown(["CoreServicesUIAgent"]) == nil }) { AXUIElementPerformAction(yes, "AXPress" as CFString); wait(4) { shown(["CoreServicesUIAgent"]) == nil } }
@@ -380,8 +383,13 @@ func stepScreen() {
 func stepMicrophone() {
     event("step", "5 Allow the microphone")
     guard let ask = recallButton("Microphone: ") else { event("miss", "No microphone button"); return }
+    let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
     press(ask)
-    if !answerAllow(12, 3) { event("miss", "The microphone question wasn't answered") }
+    if !answerAllow(12, 3) {
+        event("note", "No microphone question after the first press, \(front) was in front"); survey("no microphone question"); picture("no-microphone-question")
+        if let again = recallButton("Microphone: ") { press(again) }
+        if !answerAllow(12, 3) { event("miss", "No microphone question after two presses"); picture("no-microphone-question-2") }
+    }
     if !wait(5, { allowed("Microphone") }) { allowByScript("kTCCServiceMicrophone"); restart(); show(welcome()) }
     spin(1.5)
     if !allowed("Microphone") { event("miss", "The microphone isn't shown as allowed") }
@@ -399,7 +407,13 @@ func stepStart() {
     event("step", "7 Start recording")
     guard let start = recallButton("Start recording") else { event("miss", "No Start recording button"); picture("no-start"); return }
     press(start)
+    survey("right after Start recording")
     let asked = answerAllow(12, 4)
+    for n in 1...3 {
+        spin(n == 1 ? 0.5 : 2)
+        let all = panes().filter { $0.layer == 0 && $0.frame.width > 200 }
+        event("order", "\(n): \(all.prefix(3).map(\.owner).joined(separator: ", ")), in front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")"); picture("untouched-\(n)")
+    }
     event(asked ? "answered" : "note", asked ? "macOS asked about the private window picker" : "macOS didn't ask about the private window picker")
     if !wait(5, { recallButton("Open search") != nil }) { event("miss", "The last page didn't come") }
     show(welcome()); spin(5); picture("started")
