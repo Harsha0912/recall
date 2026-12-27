@@ -283,7 +283,9 @@ Click the menu bar icon and pick **Pause Recording**, press Control-Option-Comma
 
 Pause does not go back further than that. Older speech that is still waiting, for example while the speech model downloads, stays and gets its words later. A clip that began more than a minute before the pause keeps only the part from before that minute, or goes completely if Recall cannot cut it. A clip that is already being transcribed when you pause finishes and stays, and audio and frames saved before the pause stay. Opening Replay starts saving recent speech and frames sooner (see "Replay"), so more of the moments just before a pause may already be saved when you pause. Pause does not delete them. To remove them, use **Delete Recent** or `recall delete`.
 
-The timed pauses under **Pause For** and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
+The timed pauses under **Pause For** and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose.
+
+Quitting Recall from its menu stops everything too, once it has quit. From 1.0.10 on, if **Delete Recent** is still running, Recall waits for it before it quits, and goes on recording until then. If the delete fails or takes too long, Recall can stay open. Then it tells you, and goes on recording until you quit again. If you don't want that, choose **Pause Recording** before you quit.
 
 ```sh
 recall pause                 # stop all recording
