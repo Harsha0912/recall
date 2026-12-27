@@ -527,6 +527,8 @@ Screen video stops if the recording disk has less than 5 GB free or Recall canno
 
 Settings live in `config.json` in the data folder. `recall config path` prints where it goes, and `recall config show` prints every setting in effect. Every key is optional. Quit and reopen Recall after editing.
 
+**Change only what you need, and keep the rest of your file.** Don't copy the whole example over it. That would replace your own lists, and its limits can delete older recordings.
+
 ```json
 {
   "excludedBundleIDs": ["com.example.MyBankApp"],
@@ -1084,7 +1086,7 @@ These runs were measured when the heavy tier recorded at full resolution (1.0). 
 
 ### CPU, memory, battery and disk
 
-**Not measured yet:** the signed download on a small Mac, and what Recall does to battery life on any Mac. The numbers here are from older versions, on December 12 and 13, 2026. They count only Recall's own process. macOS also works for Recall, for example to capture the screen, and that comes on top.
+**Not measured yet:** the signed download on a small Mac, and what Recall does to battery life on any Mac. Most numbers here are from older versions, on December 12 and 13, 2026. They count only Recall's own process. macOS also works for Recall, for example to capture the screen, and that comes on top.
 
 On macOS 27, macOS's own screen recorder can use far more of the processor while Recall records, most of all while you browse. On the one Mac we measured, it kept a full core busy for 4 to 5 minutes at a time.
 
@@ -1097,7 +1099,7 @@ Measured on the M2 Air. CPU is a 3-minute `sample` per row on build 60dd935, as 
 
 ### Compared with Screenpipe
 
-Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, with the build named where we have it. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
+Unless a row says otherwise, Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, with the build named where we have it. Screenpipe's come from [its README](https://github.com/screenpipe/screenpipe), read on December 13, 2026; they are its own estimates, not our measurements.
 
 | | Recall | Screenpipe |
 | --- | --- | --- |
@@ -1105,7 +1107,7 @@ Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, wi
 | 20-question benchmark of everyday questions | 18 of 20 right on 60dd935, one of them borderline. Both misses passed on a re-run (e83ec2d) after a fix and a test setup correction | Not published |
 | Disk per 8-hour workday | About 110 MB with text, vectors, video and audio, projected from about 7 recorded hours on one test-heavy day. Text and vectors were about 1.2 MB an hour of that | Not published |
 | CPU while idle | Recall's own process only, older version, without the microphone: About 1.3% of one core after PR 300 (4ec0299, down from about 2.3%). Still being cut toward 1%, and a run with the microphone on is pending | About 5 to 20% while capturing |
-| Memory while idle | Older version: 27 to 45 MB, no growth; up to 295 MB right after speech (e83ec2d) | About 0.5 to 3 GB for capture |
+| Memory while idle | Older version: 27 to 45 MB, up to 295 MB right after speech (e83ec2d). On another Mac, with nobody using it for at least 10 minutes: 217 to 275 MB with 1.0.5, rising slowly over about 5 hours, and 237 to 427 MB with 1.0.3 and 1.0.4 | About 0.5 to 3 GB for capture |
 | Telemetry | None | PostHog and Sentry on by default, can be turned off |
 | Encryption at rest | Always: SQLCipher database and encrypted media files, keys in the Keychain | Optional |
 | Password prompts and password managers | Never recorded: the macOS password prompt and 23 password-manager and 2FA bundle IDs (about 15 apps) are left out of text and video | Password filters and a PII model |
@@ -1202,7 +1204,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - A secret visible on screen in an app that is not excluded ends up in the video. Text redaction cannot scrub pixels. Blurring text that Vision reads and the redactor flags cost 77 ms per frame in fast mode and 324 ms in accurate mode, which we did not adopt (DECISIONS.md). Add the app to `excludedBundleIDs`, or pause first.
 - When a window's text keeps growing, for example a chat reply being written, Recall updates the last moment instead of saving a copy every 2 seconds. Only the latest version of that moment is kept.
 - With visual recording on, Recall can use on-device OCR when Accessibility provides too little text. A static image may be missed. Check `recall status` for OCR activity.
-- The 5-minute video file in progress lives in memory, never on disk, so a crash loses up to 5 minutes of video.
+- The video file in progress lives in memory, never on disk, so a crash loses up to about 5 minutes of video, or more if the screen hardly changed.
 - When you connect or disconnect a display, the video of every display stops for a few seconds and then starts again with the new setup.
 - **Without a display, Recall can't record the Mac's sound.** On a Mac with no screen connected, such as a Mac mini, that includes the other people on a call. The microphone can still be recorded, but after the Mac sleeps, Recall records nothing until a display is on.
 - `recall delete` cannot be sure the app dropped what it holds in memory if the app does not answer within 3 seconds. "Delete recent history" says what to do then.
