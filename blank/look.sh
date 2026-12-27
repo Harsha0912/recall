@@ -10,6 +10,16 @@ curl -fsS "$site/" -o "$p/www/full/index.html"
 make() { cp -R "$p/www/full" "$p/www/$1"; }
 make nosky; sed -i '' '/src="sky.js"/d' "$p/www/nosky/index.html"
 make noscript; sed -i '' '/<script defer/d' "$p/www/noscript/index.html"
+make missinggl; make lostgl
+/usr/bin/python3 -I - "$p/www" <<'P'
+import sys
+root = sys.argv[1]
+wrap = "<script>const real=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(kind,...rest){%s};</script>"
+for name, body in (("missinggl", "return String(kind).startsWith('webgl')?null:real.call(this,kind,...rest)"),
+                   ("lostgl", "const g=real.call(this,kind,...rest);if(g&&String(kind).startsWith('webgl'))setTimeout(()=>g.getExtension('WEBGL_lose_context')?.loseContext(),4000);return g")):
+    path = f"{root}/{name}/index.html"; text = open(path).read(); assert text.count("<head>") == 1
+    open(path, "w").write(text.replace("<head>", "<head>" + wrap % body))
+P
 make noblur; sed -i '' -E 's/(-webkit-)?backdrop-filter:[^;}]*;?//g' "$p/www/noblur/site.css"
 make nofixed; sed -i '' -E 's/position: ?(fixed|sticky)/position: absolute/g' "$p/www/nofixed/site.css"
 make nocss; sed -i '' '/rel="stylesheet"/d' "$p/www/nocss/index.html"
@@ -30,8 +40,9 @@ page Safari 05-github https://github.com/Harsha0912/recall
 page Safari 06-recall "$site"
 page Safari 07-recall-privacy "$site/privacy"
 page Safari 08-gl "$local/gl.html"
-for v in full nosky noscript noblur nofixed nocss nothing; do page Safari "09-$v" "$local/$v/"; done
+for v in full nosky missinggl lostgl noscript noblur nofixed nocss nothing; do page Safari "09-$v" "$local/$v/"; done
 page Safari 10-recall-again "$site" 25
 open -na "Google Chrome" --args --no-first-run --no-default-browser-check about:blank; sleep 6
 page "Google Chrome" 11-chrome-recall "$site" 12
+page "Google Chrome" 12-chrome-gl "$local/gl.html" 8
 kill "$server"; exit 0
