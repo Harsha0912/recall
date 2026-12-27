@@ -10,20 +10,23 @@ package struct ClaudeSharing: Sendable {
 
     package init() {}
 
-    func current(in directory: URL, keeping: @Sendable () -> Bool) throws -> ShareFilter? {
+    func current(in directory: URL, keeping: @Sendable () -> Bool) throws
+        -> (filter: ShareFilter?, excerpt: Bool)
+    {
         try lastFilter.withLock { previous in
-            let current = try ConfigFile.claudeFilter(in: directory)
+            let settings = try ConfigFile.sharingSettings(in: directory)
+            let current = settings?.filter
             guard keeping() else {
                 var passing = current ?? previous
                 passing?.windowCopies = nil
-                return passing
+                return (passing, false)
             }
             if let current {
                 previous = current
             } else {
                 previous?.windowCopies = nil
             }
-            return previous
+            return (previous, settings?.excerpt == true)
         }
     }
 }
@@ -34,6 +37,7 @@ public struct RecallQueries: Sendable {
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
+    private(set) var permitsScreenExcerpt = false
     private var followsSharing = false
     private let sharing = ClaudeSharing()
     let frameCache = DecryptedSegmentCache()
@@ -59,10 +63,11 @@ public struct RecallQueries: Sendable {
         do {
             var current = self
             current.followsSharing = true
-            let filter = try (session ?? sharing).current(in: dataDirectory) {
+            let settings = try (session ?? sharing).current(in: dataDirectory) {
                 database.isInPlace
             }
-            if let filter { return current.hiding(filter) }
+            current.permitsScreenExcerpt = settings.excerpt
+            if let filter = settings.filter { return current.hiding(filter) }
             var launched = database.sharingRules
             guard launched.windowCopies != nil else { return current }
             launched.windowCopies = nil

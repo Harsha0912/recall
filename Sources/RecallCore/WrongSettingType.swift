@@ -22,7 +22,8 @@ extension UserSettings.CodingKeys {
         case .excludedHosts, .claudeHiddenHosts: Self.sites
         case .aiHiddenIntervals:
             "a list of timed hides, each with a bundleID in quotes, a start and a later end, both as numbers"
-        case .recordPrivateWindows, .recordUnverifiedBrowserAudio: "true or false"
+        case .recordPrivateWindows, .recordUnverifiedBrowserAudio, .mcpScreenExcerpt:
+            "true or false"
         case .captureIntervalSeconds: "a number"
         case .transcriptionTier: "\"auto\", \"light\" or \"heavy\""
         case .visualRecord, .audio, .storage, .server, .hotKeys:

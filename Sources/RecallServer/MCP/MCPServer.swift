@@ -11,6 +11,13 @@ public struct MCPServer: Sendable {
     }
 
     private let mode: Mode
+    private var localStdio = false
+
+    package func forLocalStdio() -> Self {
+        var local = self
+        local.localStdio = true
+        return local
+    }
     private let visual: VisualChannel?
     let activity: MCPActivity?
     private let pendingClient = OSAllocatedUnfairLock(initialState: Optional<String>.none)
@@ -221,7 +228,8 @@ public struct MCPServer: Sendable {
             do {
                 let current = MCPTools(
                     queries: try tools.queries?.refreshingClaudeFilter(),
-                    dataFolder: tools.dataFolder
+                    dataFolder: tools.dataFolder,
+                    directContextRequest: localStdio && request.method == "tools/call"
                 )
                 return historyAnswer(to: request, tools: current)
             } catch {

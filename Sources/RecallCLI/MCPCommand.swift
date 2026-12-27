@@ -55,6 +55,9 @@ struct MCPCommand: AsyncParsableCommand {
             )
             return
         }
-        await MCPStdio.run(MCPServer(queries: queries, activity: activity), drain: drain)
+        await MCPStdio.run(
+            MCPServer(queries: queries, activity: activity).forLocalStdio(),
+            drain: drain
+        )
     }
 }
