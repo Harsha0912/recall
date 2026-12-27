@@ -495,16 +495,18 @@ func stepMenu() {
 func stepDirect() {
     event("step", "Press only the top button")
     tool("/usr/bin/open", ["-a", "Safari", settings["WALK_SITE"] ?? ""])
-    let top = { links { address($0).hasSuffix("#install") && words($0).contains("Download for Mac") }.first }
+    let label = settings["WALK_BUTTON"] == "right" ? "Download" : "Download for Mac"
+    let top = { links { words($0).contains(label) }.first }
     if !wait(60, { top() != nil }) { event("miss", "No top button"); survey("direct"); return }
-    spin(5); picture("direct-1-before")
+    spin(5); picture("direct-1-before-" + (settings["WALK_BUTTON"] ?? "big"))
     if let button = top() { press(button) }
-    wait(10) { safariQuestion() != nil || downloaded() }; spin(1); picture("direct-2-pressed")
+    wait(10) { safariQuestion() != nil || downloaded() }; spin(1); picture("direct-2-pressed-" + (settings["WALK_BUTTON"] ?? "big"))
     if let yes = safariQuestion() { event("question", "Safari asks whether to allow downloads"); press(yes); if !wait(4, { safariQuestion() == nil }) { AXUIElementPerformAction(yes, "AXPress" as CFString) } }
-    let ok = wait(120, downloaded); spin(2); picture("direct-3-after")
+    let ok = wait(120, downloaded); spin(2); picture("direct-3-after-" + (settings["WALK_BUTTON"] ?? "big"))
     event(ok ? "good" : "miss", ok ? "One press downloaded Recall.dmg" : "The download didn't arrive")
-    let link = links { address($0).hasSuffix("/Recall.dmg") }.first
-    event("order", "The steps are in sight: \(link.flatMap(pageShown) != nil)")
+    let link = links { address($0).hasSuffix("/Recall.dmg") && words($0).contains("Download for Mac") }.last
+    let steps = link.flatMap(pageShown) != nil
+    event(steps ? "good" : "miss", "The steps are in sight: \(steps)")
 }
 func menuWords(_ name: String) {
     openMenu(); let all = rows().compactMap { words($0).first }

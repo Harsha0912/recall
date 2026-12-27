@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recall privacy policy</title>
+  <meta name="theme-color" content="#070d20">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" type="image/png" href="/media/favicon.png">
+  <link rel="apple-touch-icon" href="/media/touch.png">
+  <link rel="preload" href="/fonts/caslon.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/site.css">
+  <style>
+    :root { scroll-padding-top: 1.5rem; }
+    .dawn { height: clamp(9rem, 20vw, 13rem); background: linear-gradient(#070d20, #151d4a 26%, #4b3a80 46%, #c9577a 62%, #ff8b63 73%, #ffd9bd 86%, var(--day)); }
+    .dawn img { width: min(43rem, 100% - 2 * var(--gut)); height: 3rem; margin-inline: auto; object-fit: contain; object-position: left; position: relative; top: 1.6rem; }
+    main { width: min(43rem, 100% - 2 * var(--gut)); margin: 0 auto; padding: 1.4rem 0 clamp(4rem, 9vw, 7rem); font-size: 1.125rem; line-height: 1.62; color: var(--text); overflow-wrap: break-word; }
+    h1 { font-size: clamp(3rem, 9vw, 5rem); line-height: 1; color: var(--ink); }
+    h1 + p { margin-top: 1rem; color: var(--quiet); }
+    section { margin-top: clamp(2.6rem, 6vw, 3.6rem); }
+    section h2 { font-size: clamp(1.95rem, 5vw, 2.6rem); line-height: 1.08; color: var(--ink); margin-bottom: 1rem; }
+    section > * + p, section > * + ul { margin-top: 1.05rem; }
+    section h2 + * { margin-top: 0; }
+    section li { position: relative; padding-left: 1.4rem; }
+    section li + li { margin-top: .7rem; }
+    section li::before { content: ""; position: absolute; left: .1rem; top: .62em; width: .5rem; height: .5rem; border-radius: 50%; background: var(--coral); }
+    section:first-of-type { padding: clamp(1.4rem, 5vw, 2.2rem); background: #fff; border-radius: 1.4rem; box-shadow: 0 0 0 1px var(--line), 0 24px 50px -34px #0e1c3f80; }
+    strong, .link { color: var(--ink); }
+    code { background: #0e1c3f12; padding: .12em .38em; border-radius: .35em; color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div class="dawn" aria-hidden="true"><img src="/media/recall.png" width="256" height="256" alt=""></div>
+  <main>
+    <h1>Privacy policy</h1>
+      <p>For the Recall app for Mac. Last changed: December 25, 2026.</p>
+    <section>
+      <h2>In short</h2>
+      <ul>
+        <li>Your history is stored on your Mac, encrypted.</li>
+        <li>The people who make Recall don't receive it. Recall has no account, no ads and no usage tracking.</li>
+        <li>Your history leaves your Mac only if you choose something that sends it, such as a Google Drive option, an AI app or an export.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>What Recall keeps on your Mac</h2>
+      <p>Depending on your settings and the permissions you give: text and pictures from your screen, sound from your Mac and microphone, the words spoken in it, and the names and addresses of the apps, windows and web pages you used. You can pause recording, leave out apps and websites, change how long things are kept, and delete parts of your history. No filter is perfect, so pause Recall when something must not be recorded.</p>
+    </section>
+    <section>
+      <h2 id="drive">Google Drive</h2>
+      <p><strong>It's off until you turn it on.</strong> You sign in on Google's own page. Recall never sees your Google password. The backup is experimental: keep your old Mac until you've checked the new one. Before you restore, pause recording on the old Mac, choose Back Up Now and wait until the last complete backup is from after you paused. Then turn off Open at Login and quit Recall. If it keeps running, it can delete recordings the new Mac still needs.</p>
+      <p><strong>What Recall may access.</strong> One permission, called <code>drive.appdata</code>. It covers only a hidden folder that belongs to Recall in your Drive. Recall can't see, change or delete your other files with it.</p>
+      <p><strong>What is sent when you turn on the full backup:</strong></p>
+      <ul>
+        <li>your history: screen text, spoken words, app and window names, web addresses and the search index</li>
+        <li>video and sound recordings</li>
+        <li>some of your Recall settings, such as limits, shortcuts and the apps and websites you left out</li>
+        <li>the keys that open all this, locked with your recovery code</li>
+      </ul>
+      <p>Two things stay on your Mac: browser video that Recall saved without knowing the page's address, and recordings from an earlier history whose database went missing.</p>
+      <p><strong>Encryption.</strong> Your history, recordings, settings and keys are encrypted on your Mac before they're sent. Google can see that Recall stores files, how many, their sizes, their names, and when they're sent or deleted. The names of recordings contain their date and whether they're video or sound. Other names contain random numbers that tell your histories apart.</p>
+      <p><strong>Your recovery code.</strong> Recall shows it once and keeps no copy. Without it, nobody can open the backup on a new Mac, and nobody can reset it. Someone who has both the code and access to your Google account can open the backup. Keep the code somewhere safe and private.</p>
+      <p><strong>What Recall uses it for.</strong> Only to store your backup, check it, play recordings from it, restore it and delete it. The files go directly between your Mac and Google. The people who make Recall can't see them. Google shows us totals, such as how many requests all copies of Recall make, but not what's in them.</p>
+      <p><strong>On your Mac,</strong> Recall keeps the Google sign-in in your Keychain and Google's ID for the account you chose, so that it doesn't use the wrong account. It also asks Google for that account's email address, to show you which one you chose, and for how much room is left. It doesn't save the address itself. Like anything on your screen, the address can be in your history, for example from Google's sign-in page.</p>
+    </section>
+    <section>
+      <h2>Deleting</h2>
+      <ul>
+        <li><strong>Part of your history:</strong> delete it in Recall. While the backup is on, Recall also tells the backup, so that a restore doesn't bring it back. This needs a connection to Google Drive, signed in to the same account. If you lose the Mac before that has happened, a restore can bring back what you deleted. An older backup can still hold it: the one you restored this history from, until you remove it, or one you left in your Drive.</li>
+        <li><strong>By a limit:</strong> what your time or storage limits delete, Recall also removes from this Mac's backup when it next updates it. Your time limits also apply to recordings that are only in the backup, as on a restored Mac. An older backup can still hold what was deleted.</li>
+        <li><strong>The whole backup:</strong> turn it off in Settings &gt; Storage. Recall then removes this Mac's backup from your Drive, including its video and sound. It asks first if a recording is only there. If Recall can't remove it, it says so. You can try again, or turn the backup off and leave the encrypted copy there, or what is still left of it. Recall then can't remove it later. Turning it off also signs Recall out of Google, unless an older backup still needs the sign-in. Google can still list Recall as a connected app until you remove it there.</li>
+        <li><strong>A lost history:</strong> If Recall ever has to start a new history on your Mac, the backup of the earlier one stays in your Drive. Recall says so and doesn't remove it by itself.</li>
+        <li><strong>Without Recall:</strong> in Google Drive on the web, open Settings &gt; Manage apps, find Recall, and choose Options &gt; Disconnect from Drive. This takes away Recall's access. <a class="link" href="https://developers.google.com/workspace/drive/api/guides/appdata">Google says</a> that an app's hidden folder is deleted when you uninstall the app from your Drive, and that you can also delete the folder yourself. The surest way to remove this Mac's backup is to turn it off in Recall first.</li>
+      </ul>
+      <p><strong>Expect to lose the backup if you disconnect Recall in Google Drive or delete its hidden folder.</strong> When the folder is deleted, every backup in it is gone, and so is every recording that was only there. Recall can't bring them back.</p>
+      <p>Deleting the Recall app or its data folder from your Mac doesn't delete anything from Google Drive. To remove that copy too, turn the backup off first and wait until it's off.</p>
+    </section>
+    <section>
+      <h2>More than one Mac</h2>
+      <p>All Macs that use Recall with the same Google account share the same hidden folder. When you turn the backup off, Recall removes only what that Mac stored there. <strong>Deleting the hidden folder removes everything, from every Mac.</strong></p>
+      <p>After you restore a history onto a new Mac, the new Mac plays recordings from the old Mac's backup. If you turn on the backup there too, it makes its own copies. If you remove the old backup before those are finished, the recordings that were only there are gone. Recall removes the older backup only when you choose that. So wait until the new Mac says that it has its own complete backup, and check the new Mac first.</p>
+    </section>
+    <section>
+      <h2>AI apps you connect</h2>
+      <p>If you connect an AI app, it can ask Recall for parts of your history. It can send them to the company that runs its model. That company's privacy policy applies there. You can disconnect the app at any time, but Recall can't take back what it already received.</p>
+    </section>
+    <section>
+      <h2>Other connections</h2>
+      <p>Recall downloads its speech and search models from Hugging Face. Versions that update themselves ask GitHub whether there's a new version. These services can see your internet address, as with any download. Your history isn't part of these requests.</p>
+    </section>
+    <section>
+      <h2>Google's rules</h2>
+      <p>Recall's use of information received from Google APIs follows the <a class="link" href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements. We don't sell it, use it for ads, or use it to train AI models.</p>
+    </section>
+    <section>
+      <h2>Changes and questions</h2>
+      <p>If this policy changes, the new text and its date appear here. If Recall ever wants to use your Google data in a new way, it asks you first.</p>
+      <p>Questions: ask on <a class="link" href="https://github.com/Harsha0912/recall/issues">GitHub</a>. Issues there are public, so please don't post anything private there.</p>
+      <p><a class="link" href="https://recall-memory.com">Recall</a></p>
+    </section>
+  </main>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a70793620bce16c0',t:'MTc5ODM2NjY0OA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a70793620bce16c0',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>

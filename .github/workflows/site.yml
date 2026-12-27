@@ -1,0 +1,40 @@
+name: The new page before it goes live
+
+on:
+  push:
+    branches: [test/site-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-check
+  cancel-in-progress: false
+
+jobs:
+  look:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mac: macos-15, kind: mac}
+          - {mac: xcode-27, kind: phone}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            site-check
+            stranger
+      - run: bash site-check/site.sh "$RUNNER_TEMP/look" ${{ matrix.kind }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: site-${{ matrix.mac }}
+          path: ${{ runner.temp }}/look
+          retention-days: 3
