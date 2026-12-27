@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd); out=$1; mkdir -p "$out"; p=$(mktemp -d /pri
 echo "MAC macOS $(sw_vers -productVersion), Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString), graphics: $(system_profiler SPDisplaysDataType | grep -E 'Chipset|Metal' | tr -s ' ' | tr '\n' ' '), reduce motion $(defaults read com.apple.universalaccess reduceMotion 2>/dev/null), reduce transparency $(defaults read com.apple.universalaccess reduceTransparency 2>/dev/null)"
 swiftc -O "$here/look.swift" -o "$p/look" || exit 4
 site=https://recall-memory.com; mkdir -p "$p/www/full/fonts" "$p/www/full/media"
-for f in site.css sky.js demo.js site.js days.js fonts/caslon.woff2 fonts/instrument.woff2 media/recall.png media/recall-film.jpg media/favicon.png; do curl -fsS "$site/$f" -o "$p/www/full/$f" || echo "missing $f"; done
+for f in site.css sky.js demo.js site.js days.js fonts/caslon.woff2 fonts/instrument.woff2 media/recall.png media/recall-film.jpg media/year.jpg media/favicon.png; do curl -fsS "$site/$f" -o "$p/www/full/$f" || echo "missing $f"; done
 curl -fsS "$site/" -o "$p/www/full/index.html"
 make() { cp -R "$p/www/full" "$p/www/$1"; }
 make nosky; sed -i '' '/src="sky.js"/d' "$p/www/nosky/index.html"
