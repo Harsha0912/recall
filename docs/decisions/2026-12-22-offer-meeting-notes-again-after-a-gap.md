@@ -2,7 +2,7 @@
 
 December 22, 2026
 
-This replaces two rules: in [Consent for one meeting](meeting-consent.md), that uncertainty and a return from confirmed to possible keep a call without an offer until the app goes quiet; and in [the meeting decision](meeting-notes-and-automatic-call-mode.md), that a dismissed call stays suppressed in every case.
+This replaces two rules: in [Consent for one meeting](2026-12-19-meeting-consent.md), that uncertainty and a return from confirmed to possible keep a call without an offer until the app goes quiet; and in [the meeting decision](2026-12-19-meeting-notes-and-automatic-call-mode.md), that a dismissed call stays suppressed in every case.
 
 ## What went wrong
 

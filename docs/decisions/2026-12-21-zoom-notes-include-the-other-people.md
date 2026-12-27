@@ -1,6 +1,6 @@
 # Add Zoom's own sound once an accepted call is confirmed
 
-This replaces the Zoom rules in [Consent for one meeting](meeting-consent.md) and [Meeting presence sources](meeting-presence-sources.md). It also replaces what [Review a completed meeting locally](meeting-notes-review.md) and [Keep the meeting decision separate from manual Call Mode](meeting-notes-and-automatic-call-mode.md) say about Zoom using only the microphone. They kept Zoom to microphone notes because it has no call signal of its own.
+This replaces the Zoom rules in [Consent for one meeting](2026-12-19-meeting-consent.md) and [Meeting presence sources](2026-12-19-meeting-presence-sources.md). It also replaces what [Review a completed meeting locally](2026-12-19-meeting-notes-review.md) and [Keep the meeting decision separate from manual Call Mode](2026-12-19-meeting-notes-and-automatic-call-mode.md) say about Zoom using only the microphone. They kept Zoom to microphone notes because it has no call signal of its own.
 
 ## The signal
 

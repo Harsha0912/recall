@@ -8,7 +8,7 @@ Pause, stop, lock and sleep invalidate the capture generation before either stre
 
 Only previously buffered manual audio may drain during a stop, lock or sleep. Its authorization ends when the drain finishes, even across a quick unlock. A saved pause revokes the open manual chunk as soon as a survey sees it, even before the recorder receives the change. Ending call mode alone still permits the buffered tail to drain.
 
-Apply the [meeting storage checks](meeting-audio-storage.md) to manual system audio as well. Check for pause after acquiring the write lock, after inserting the row and before sending it for transcription. If the database stays busy, recheck before keeping a manual recovery record. A pause during commit can still leave a row visible until cleanup. Cleanup can fail, and audio already sent for transcription cannot be recalled.
+Apply the [meeting storage checks](2026-12-19-meeting-audio-storage.md) to manual system audio as well. Check for pause after acquiring the write lock, after inserting the row and before sending it for transcription. If the database stays busy, recheck before keeping a manual recovery record. A pause during commit can still leave a row visible until cleanup. Cleanup can fail, and audio already sent for transcription cannot be recalled.
 
 Check cancellation inside the recorder actor before a delayed retry clears the pending task. A pause, stop or change of consent can cancel that retry while it waits to enter the actor.
 

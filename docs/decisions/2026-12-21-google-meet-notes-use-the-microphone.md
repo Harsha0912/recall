@@ -1,6 +1,6 @@
 # Offer notes for a live Google Meet call, microphone only
 
-Meeting notes now work for Google Meet in Chrome and Safari. For these two browsers, this replaces what [Meeting presence sources](meeting-presence-sources.md) says about leaving out browsers, not reading pages, not tying helpers to their app and not remembering an earlier answer.
+Meeting notes now work for Google Meet in Chrome and Safari. For these two browsers, this replaces what [Meeting presence sources](2026-12-19-meeting-presence-sources.md) says about leaving out browsers, not reading pages, not tying helpers to their app and not remembering an earlier answer.
 
 ## What is recorded
 
