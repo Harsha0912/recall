@@ -1,0 +1,50 @@
+name: Google Meet calls, two versions in turns
+
+on:
+  push:
+    branches: [test/meet-turns]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meet-turns
+  cancel-in-progress: false
+
+jobs:
+  call:
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {kind: stops, mac: macos-26, job: 1, first: 104}
+          - {kind: stops, mac: macos-26, job: 2, first: A}
+          - {kind: stops, mac: macos-26, job: 3, first: 104}
+          - {kind: stops, mac: macos-26, job: 4, first: A}
+          - {kind: stops, mac: macos-26, job: 5, first: 104}
+          - {kind: stops, mac: macos-26, job: 6, first: A}
+          - {kind: stops, mac: xcode-27, job: 1, first: 104}
+          - {kind: stops, mac: xcode-27, job: 2, first: A}
+          - {kind: stops, mac: xcode-27, job: 3, first: 104}
+          - {kind: stops, mac: xcode-27, job: 4, first: A}
+          - {kind: no-yes, mac: macos-26, job: 1, first: 104}
+          - {kind: no-yes, mac: macos-26, job: 2, first: A}
+          - {kind: no-yes, mac: xcode-27, job: 1, first: 104}
+          - {kind: no-yes, mac: xcode-27, job: 2, first: A}
+    env:
+      RECALL_CLOUD_JOB: "1"
+      ANY_CALL_EVIDENCE: ${{ github.workspace }}/evidence
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash calls/job.sh ${{ matrix.kind }} ${{ matrix.first }} b761719dd5e1de045a3cfd50abfc4f0b36f8e087 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.kind }}-${{ matrix.mac }}-${{ matrix.job }}
+          path: evidence
+          if-no-files-found: warn
+          retention-days: 7

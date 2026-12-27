@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Made-up calendar - Saturday</title>
+<style>body{font:18px system-ui;margin:40px}section{border-left:4px solid #47a;padding:8px 16px;margin:16px 0}button{font:inherit}</style>
+<h1>Saturday</h1>
+<section>
+<h2>Paper order</h2>
+<p>10:00 to 10:30 AM</p>
+<p><a href="https://app.zoom.us/wc/90000000001/join">https://app.zoom.us/wc/90000000001/join</a></p>
+<button>Join</button>
+</section>
+<section>
+<h2>Fence repair</h2>
+<p>11:00 to 11:30 AM</p>
+<p><a href="https://meet.google.com/abc-defg-hij">https://meet.google.com/abc-defg-hij</a></p>
+<button>Join</button>
+<button>Leave event</button>
+</section>
+<script>
+const log = (event, more = {}) =>
+  fetch("/made-up/log", { method: "POST", body: JSON.stringify({ at: Date.now() / 1000, event, ...more }) }).catch(() => {})
+fetch("/made-up/setup.json", { cache: "no-store" }).then(reply => reply.json()).then(async setup => {
+  if (setup.microphone) window.dictation = await navigator.mediaDevices.getUserMedia({ audio: true })
+  log("shown", { microphone: Boolean(window.dictation) })
+}).catch(error => log("page failed", { error: String(error) }))
+</script>
+</html>
