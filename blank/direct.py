@@ -12,6 +12,9 @@ NEW = '''
   if (!/Mac/.test(navigator.platform) || navigator.maxTouchPoints > 1) return;
   $(".hero a.btn.solid").addEventListener("click", (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (location.hash !== "#install") history.pushState(null, "", "#install");
+    $("#install").scrollIntoView();
     $("#install a.btn.sun").click();
   });
 })();
