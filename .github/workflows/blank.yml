@@ -1,0 +1,34 @@
+name: Does the website draw
+
+on:
+  push:
+    branches: [test/blank]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blank
+  cancel-in-progress: false
+
+jobs:
+  look:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: blank
+      - run: bash blank/look.sh "$RUNNER_TEMP/look"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: look-${{ matrix.mac }}
+          path: ${{ runner.temp }}/look
+          retention-days: 3
