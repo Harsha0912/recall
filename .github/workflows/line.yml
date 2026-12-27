@@ -1,0 +1,37 @@
+name: The website on a phone
+
+on:
+  push:
+    branches: [test/phone-line]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-line
+  cancel-in-progress: false
+
+jobs:
+  look:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mac: macos-15, kind: mac}
+          - {mac: macos-26, kind: phone}
+          - {mac: xcode-27, kind: phone}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: blank
+      - run: bash blank/line.sh "$RUNNER_TEMP/look" ${{ matrix.kind }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: line-${{ matrix.mac }}
+          path: ${{ runner.temp }}/look
+          retention-days: 3
