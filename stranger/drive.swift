@@ -98,6 +98,24 @@ func drag(_ from: CGPoint, _ to: CGPoint) {
     post(.leftMouseDragged, to); spin(0.1)
     post(.leftMouseUp, to); spin(0.4)
 }
+func handDrag(_ from: CGPoint, _ to: CGPoint, hold: Double) {
+    let source = CGEventSource(stateID: .hidSystemState)
+    func send(_ type: CGEventType, _ at: CGPoint, _ last: CGPoint) {
+        let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
+        e?.setIntegerValueField(.mouseEventClickState, value: 1)
+        e?.setDoubleValueField(.mouseEventPressure, value: type == .leftMouseUp ? 0 : 1)
+        e?.setIntegerValueField(.mouseEventDeltaX, value: Int64(at.x - last.x)); e?.setIntegerValueField(.mouseEventDeltaY, value: Int64(at.y - last.y))
+        e?.post(tap: .cghidEventTap)
+    }
+    glide(from); spin(0.6); send(.leftMouseDown, from, from); spin(hold)
+    var last = from; let steps = 90
+    for i in 1...steps {
+        let t = Double(i) / Double(steps), at = CGPoint(x: (from.x + (to.x - from.x) * t).rounded(), y: (from.y + (to.y - from.y) * t).rounded())
+        send(.leftMouseDragged, at, last); last = at; spin(0.03)
+    }
+    for _ in 0..<10 { send(.leftMouseDragged, to, to); spin(0.1) }
+    send(.leftMouseUp, to, to); pointer = to; spin(0.5)
+}
 func center(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
 @discardableResult func press(_ e: AXUIElement) -> Bool {
     guard let f = frame(e) else { return AXUIElementPerformAction(e, "AXPress" as CFString) == .success }
@@ -272,12 +290,13 @@ func stepInstall() {
         say("INSTALL drag \(a) to \(b) window \(w)")
         drag(a, b)
         for n in 2...3 where !wait(6, { FileManager.default.fileExists(atPath: installed) }) {
-            event("note", "The drag didn't start, try \(n)"); picture("drag-\(n - 1)-failed"); drag(a, b)
+            event("note", "The drag didn't start, try \(n)"); picture("drag-\(n - 1)-failed"); handDrag(a, b, hold: n == 2 ? 0.1 : 1.2)
         }
     }
+    if FileManager.default.fileExists(atPath: installed) { event("good", "Recall was dragged into Applications") }
     let whole = { tool("/usr/bin/codesign", ["--verify", "--deep", "--strict", installed]) == 0 }
     if !patient("Copying", 45, whole) {
-        event("note", "The drag didn't work, a script copied Recall"); picture("drag-failed"); survey("drag failed")
+        event("note", "No drag worked, a script copied Recall"); picture("drag-failed"); survey("drag failed")
         tool("/usr/bin/ditto", ["/Volumes/\(volume)/Recall.app", installed])
     }
     spin(1.5)
