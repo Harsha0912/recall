@@ -527,6 +527,8 @@ Screen video stops if the recording disk has less than 5 GB free or Recall canno
 
 Settings live in `config.json` in the data folder. `recall config path` prints where it goes, and `recall config show` prints every setting in effect. Every key is optional. Quit and reopen Recall after editing.
 
+**Change only what you need, and keep the rest of your file.** Don't copy the whole example over it. That would replace your own lists, and its limits can delete older recordings.
+
 ```json
 {
   "excludedBundleIDs": ["com.example.MyBankApp"],
