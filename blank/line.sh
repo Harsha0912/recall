@@ -32,11 +32,11 @@ xcrun simctl list -j > "$p/list.json"
 python3 -I - "$p/list.json" > "$p/phones.txt" <<'P'
 import json, sys
 d = json.load(open(sys.argv[1]))
-runtime = max((r for r in d["runtimes"] if r.get("isAvailable") and r["platform"] == "iOS"), key=lambda r: [int(x) for x in r["version"].split(".")])
+systems = sorted((r for r in d["runtimes"] if r.get("isAvailable") and "SimRuntime.iOS-" in r["identifier"]), key=lambda r: [int(x) for x in r["version"].split(".")], reverse=True)
 kinds = {t["name"]: t["identifier"] for t in d["devicetypes"]}
-able = {t["identifier"] for t in runtime.get("supportedDeviceTypes", [])}
-for name in ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)"):
-    if kinds.get(name) in able: print(kinds[name], runtime["identifier"], name.split("(")[0].strip().replace(" ", "-") + "-iOS-" + runtime["version"], sep="|")
+for name in ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)", "iPhone Duo"):
+    r = next((r for r in systems if kinds.get(name) in {t["identifier"] for t in r.get("supportedDeviceTypes", [])}), None)
+    if r: print(kinds[name], r["identifier"], name.split("(")[0].strip().replace(" ", "-") + "-iOS-" + r["version"], sep="|")
 P
 cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 
