@@ -7,7 +7,7 @@ import urllib.request
 
 API = "https://api.github.com/"
 WORKFLOW = ".github/workflows/ci.yml"
-PARTS = {"main-and-app", "quick-and-serial", "build-lint-test"}
+PARTS = {"quick", "build", "tests (a)", "tests (b)", "tests (c)", "tests (d)", "build-lint-test"}
 
 
 def fetch(path, token=None):

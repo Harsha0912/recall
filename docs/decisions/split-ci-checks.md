@@ -1,6 +1,6 @@
 # CI runs on two Macs with one result
 
-December 21, 2026
+December 21, 2026. Since December 24 CI [builds once and tests on four Macs](2026-12-24-build-once-and-test-on-four-macs.md).
 
 One check took about 18 minutes, and almost all of it was one step: a build, then four test groups in a row.
 

@@ -64,6 +64,34 @@ for test_name in "${serial_cases[@]}"; do
 done
 legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
 app='^RecallAppTests\.'
+sound='^RecallAudioTests\.'
+zoom=''
+for test_name in "${serial_cases[@]}"; do
+  if [[ "$test_name" == timelineZoom* ]]; then
+    zoom="$zoom${zoom:+|}$test_name"
+  fi
+done
+zoom="$app($zoom)\\("
+run=''
+only=''
+never=''
+
+division() {
+  local each=$1 others="$probes|$legacy"
+  "$each" a zoom serial "$zoom" ''
+  "$each" a main main '' "$others|$app"
+  "$each" b app-1 app "${app}[MSVu]" "$others"
+  "$each" b sound-1 serial "${sound}[a]" ''
+  "$each" c app-2 app "${app}[^MSVu]" "$others"
+  "$each" c sound-2 serial "${sound}[CPs]" ''
+  "$each" d sound-3 serial "${sound}[^CPas]" ''
+  "$each" d other serial "$probes" "$sound|$zoom"
+  "$each" d older legacy "$legacy" ''
+}
+
+print_run() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$@"
+}
 
 print_groups() {
   printf "probes='%s'\nlegacy='%s'\napp='%s'\n" "$probes" "$legacy" "$app"
@@ -74,6 +102,7 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_ci_parts.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
@@ -131,41 +160,65 @@ show_a_freeze() {
   done
 }
 
+swift_test() {
+  if [[ -n "$run" ]]; then
+    set -- --xunit-output "$RUNNER_TEMP/$run.xml" "$@"
+  fi
+  swift test --skip-build "$@"
+}
+
 main_group() {
   local -x SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=8
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     show_a_freeze "$$" &
     trap "kill $! 2> /dev/null || true" EXIT
   fi
-  log="$RUNNER_TEMP/swift-tests.log"
-  swift test --skip-build --skip "$probes|$legacy|$app" 2>&1 | tee "$log"
+  log="$RUNNER_TEMP/${run:-swift-tests}.log"
+  swift_test ${only:+--filter "$only"} --skip "${never:-$probes|$legacy|$app}" 2>&1 | tee "$log"
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
+}
+
+serial_lines() {
+  echo 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed'
+  echo 'Test updateProcessHealthRejectsCallBeforeStop() passed'
+  echo 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed'
+  echo 'Test turningOffWaitsForADeletionThatIsStillRunning(undone:) with 2 test cases passed'
+  printf 'Test %s() passed\n' "${serial_cases[@]}"
+  printf 'Suite %s passed\n' "${image_suites[@]}"
+}
+
+legacy_lines() {
+  echo 'Test exactFrameRejectsInconsistentClocks() passed'
+  echo 'Test exactFrameMarkersSurviveFractionalMillisecondOffsets() passed'
+  echo 'Test exactImageUsesVerifiedSampleTime(scale:) with 2 test cases passed'
+  echo 'Test legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() passed'
+  echo 'Test originalWriterRecoversEachFractionalFrameByOrdinal() passed'
+  echo 'Suite LegacyFrameTests passed'
+}
+
+need_lines() {
+  local line
+  while IFS= read -r line; do
+    grep -F "$line" "$log"
+  done
 }
 
 serial_group() {
   log="$RUNNER_TEMP/process-and-audio-tests.log"
   swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
-  grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
-  grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
-  grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
-  grep -F 'Test turningOffWaitsForADeletionThatIsStillRunning(undone:) with 2 test cases passed' "$log"
-  for test_name in "${serial_cases[@]}"; do
-    grep -F "Test $test_name() passed" "$log"
-  done
-  for suite in "${image_suites[@]}"; do
-    grep -F "Suite $suite passed" "$log"
-  done
+  serial_lines | need_lines
+}
+
+one_at_a_time() {
+  log="$RUNNER_TEMP/$run.log"
+  swift_test --no-parallel --filter "$only" ${never:+--skip "$never"} 2>&1 | tee "$log"
+  grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
 }
 
 legacy_group() {
   log="$RUNNER_TEMP/legacy-frame-tests.log"
   swift test --skip-build --no-parallel --filter "$legacy" 2>&1 | tee "$log"
-  grep -F 'Test exactFrameRejectsInconsistentClocks() passed' "$log"
-  grep -F 'Test exactFrameMarkersSurviveFractionalMillisecondOffsets() passed' "$log"
-  grep -F 'Test exactImageUsesVerifiedSampleTime(scale:) with 2 test cases passed' "$log"
-  grep -F 'Test legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() passed' "$log"
-  grep -F 'Test originalWriterRecoversEachFractionalFrameByOrdinal() passed' "$log"
-  grep -F 'Suite LegacyFrameTests passed' "$log"
+  legacy_lines | need_lines
 }
 
 show_an_early_end() {
@@ -198,16 +251,38 @@ show_an_early_end() {
 
 app_group() {
   local began trace result=(0 0)
-  log="$RUNNER_TEMP/app-tests.log"
+  log="$RUNNER_TEMP/${run:-app-tests}.log"
   began="$(mktemp "$RUNNER_TEMP/app-tests-began.XXXXXX")"
   trace="$began.exit"
-  RECALL_EXIT_TRACE="$trace" swift test --skip-build --no-parallel --filter "$app" \
-    --skip "$probes|$legacy" 2>&1 | tee "$log" || result=("${PIPESTATUS[@]}")
+  RECALL_EXIT_TRACE="$trace" swift_test --no-parallel --filter "${only:-$app}" \
+    --skip "${never:-$probes|$legacy}" 2>&1 | tee "$log" || result=("${PIPESTATUS[@]}")
   if ! grep -Eq 'Test run with [0-9]+ tests? .*(passed|failed)' "$log"; then
     (show_an_early_end "${result[0]}" "$began" "$trace") || true
   fi
   (( result[0] == 0 && result[1] == 0 )) || return 1
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
+}
+
+run_here() {
+  [[ "$1" == "$mac" ]] || return 0
+  run=$2
+  only=$4
+  never=$5
+  case "$3" in
+    main) main_group ;;
+    app) app_group ;;
+    *) one_at_a_time ;;
+  esac
+  found=true
+}
+
+run_mac() {
+  local mac=$1 found=false
+  division run_here
+  if [[ "$found" != true ]]; then
+    echo "ci.sh: no tests for Mac $mac" >&2
+    exit 64
+  fi
 }
 
 mcp() {
@@ -217,6 +292,11 @@ mcp() {
 run_part() {
   case "$1" in
     groups) print_groups ;;
+    division) division print_run ;;
+    lines)
+      serial_lines
+      legacy_lines
+      ;;
     quick) quick ;;
     build) build ;;
     main) main_group ;;
@@ -224,6 +304,7 @@ run_part() {
     legacy) legacy_group ;;
     app) app_group ;;
     mcp) mcp ;;
+    mac-*) run_mac "${1#mac-}" ;;
     tests)
       build
       main_group
@@ -239,7 +320,7 @@ run_part() {
 }
 
 if (( $# == 0 )); then
-  echo "usage: scripts/ci.sh groups|quick|build|main|serial|legacy|app|mcp|tests ..." >&2
+  echo "usage: scripts/ci.sh groups|division|lines|quick|build|main|serial|legacy|app|mcp|mac-<letter>|tests ..." >&2
   exit 64
 fi
 for part in "$@"; do
