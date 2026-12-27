@@ -5,7 +5,7 @@ on:
     branches: [test/night-try]
 
 concurrency:
-  group: more-turns-${{ github.ref }}
+  group: big-turns-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -18,18 +18,42 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - mac: 1
+            seed: 114
+            order: old new
+          - mac: 2
+            seed: 214
+            order: new old
           - mac: 3
-            seed: 313
-            order: old new new old
+            seed: 314
+            order: old new
           - mac: 4
-            seed: 413
-            order: new old old new
+            seed: 414
+            order: new old
           - mac: 5
-            seed: 513
-            order: old new new old
+            seed: 514
+            order: old new
           - mac: 6
-            seed: 613
-            order: new old old new
+            seed: 614
+            order: new old
+          - mac: 7
+            seed: 714
+            order: old new
+          - mac: 8
+            seed: 814
+            order: new old
+          - mac: 9
+            seed: 914
+            order: old new
+          - mac: 10
+            seed: 1014
+            order: new old
+          - mac: 11
+            seed: 1114
+            order: old new
+          - mac: 12
+            seed: 1214
+            order: new old
     name: turns-${{ matrix.mac }}
     runs-on: macos-26
     timeout-minutes: 120
@@ -41,13 +65,13 @@ jobs:
         with:
           name: app-use
           path: zips/old
-          run-id: 51662951845
+          run-id: 51844705177
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
           name: app-use
           path: zips/new
-          run-id: 51844705177
+          run-id: 52025045629
           github-token: ${{ github.token }}
       - name: Take turns
         timeout-minutes: 110
