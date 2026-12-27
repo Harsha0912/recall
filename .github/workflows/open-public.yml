@@ -1,0 +1,44 @@
+name: Open the public download
+on:
+  push:
+    branches: [test/open-public]
+permissions: {}
+jobs:
+  open:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Download, check, open
+        env:
+          VERSION: "1.0.4"
+          COMMIT: "b761719dd5e1de045a3cfd50abfc4f0b36f8e087"
+          DMG: "b9b31f702a36852a9801d74cb84422be06bddb958ef19608564f6fc8577538fe"
+        run: |
+          set -euo pipefail
+          sw_vers
+          mkdir -p out mount "$HOME/Applications"
+          curl -fsSL --retry 3 -o Recall.dmg https://github.com/Harsha0912/recall/releases/latest/download/Recall.dmg
+          [ "$(shasum -a 256 Recall.dmg | cut -d' ' -f1)" = "$DMG" ] || { echo "WRONG file"; exit 1; }
+          xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" Recall.dmg
+          spctl --assess --type open --context context:primary-signature Recall.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mount" Recall.dmg >/dev/null
+          APP="$HOME/Applications/Recall.app"
+          ditto mount/Recall.app "$APP"
+          hdiutil detach mount >/dev/null
+          spctl --assess --type execute "$APP"
+          codesign --verify --deep --strict "$APP"
+          P="$APP/Contents/Info.plist"
+          [ "$(plutil -extract CFBundleShortVersionString raw "$P")" = "$VERSION" ]
+          [ "$(plutil -extract RecallRevision raw "$P")" = "$COMMIT" ]
+          xattr -dr com.apple.quarantine "$APP"
+          open "$APP"
+          sleep 10
+          pid=$(pgrep -f "^$APP/Contents/MacOS/RecallApp") || { echo "Recall isn't open"; exit 1; }
+          sleep 45
+          screencapture -x out/screen.png || echo "no picture"
+          kill -0 "$pid" || { echo "Recall ended by itself"; exit 1; }
+          if ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i recall; then echo "crash report"; exit 1; fi
+          echo "OPEN after 55 s: $VERSION, process $pid"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: screen, path: out, if-no-files-found: ignore, retention-days: 3}
