@@ -481,7 +481,7 @@ The search page is a few static files that the local server serves, and the JSON
 The scripts and app pieces that put Recall on a Mac and start it.
 
 - `scripts/install.sh` copies a built Recall.app into `--prefix` (default `~/Applications`) and links `Contents/MacOS/recall` into `--bin-dir` (default `~/.local/bin`). It copies to `Recall.app.new` and swaps, so a failed copy leaves the old app in place.
-- `scripts/uninstall.sh` quits the app, runs the bundled `recall login-item disable`, removes the app and the link, and deletes the data folder and Keychain keys only when asked. `RECALL_DATA_DIR` and `RECALL_KEYCHAIN_SERVICE` point it somewhere else, and `--dry-run` only prints.
+- `scripts/uninstall.sh` quits the app, runs the bundled `recall login-item disable`, removes the app and the link, and deletes the data folder and Keychain keys only when asked. `RECALL_DATA_DIR` and `RECALL_KEYCHAIN_SERVICE` point it somewhere else, and `--dry-run` only prints. When it's asked to delete data, it stops before it changes anything if the folder isn't clearly Recall's own, if both usual folders may hold a history and none is named, or if another Recall is running. An empty `RECALL_DATA_DIR` or `HOME` always stops it. The rules are in `docs/decisions/2026-12-27-uninstall-deletes-only-what-recall-made.md`. A new file in the data folder needs its name in `is_recalls_own`.
 - `scripts/lib/app-process.sh` finds, quits and opens the Recall.app at one exact path. It matches the process by its binary path and quits it by process ID through `NSRunningApplication.terminate`, so a Recall running from another folder is never touched.
 - `LoginItem` (RecallKit) turns Start at login on and off through the `LoginItemService` protocol. `SystemLoginItemService` is the real one on `SMAppService.mainApp`; tests use a fake. Both the menu and `recall login-item` use it.
 - `LoginItemMenuItem.make()` (RecallApp) builds the "Start at login" menu item with its checkmark.
@@ -536,7 +536,7 @@ The code has no comments. These are the facts the comments held that names and t
 - SQLite treats a negative LIMIT as no limit, so the range queries bind -1 when there is none.
 - `frame(nearest:)` runs one indexed lookup on each side of the time instead of sorting every frame. Meaning search filters run in SQL while vectors stream past one by one; for transcripts the time filter applies to the segment start.
 - `purgeVideo` deletes rows in one transaction, then files. A file that cannot be removed has no row left, so nothing shows it and `MediaSweep` removes it later. If it counts as an earlier history's, as it can after a restore, it stays until its time limit. `deleteRecords` counts frames before and after, because they go by cascade.
-- An empty `RECALL_KEYCHAIN_SERVICE` counts as unset. Deleting a Keychain key makes the data unreadable for good, so only uninstall does it, together with the data.
+- An empty `RECALL_KEYCHAIN_SERVICE` counts as unset, except in `scripts/uninstall.sh`, which stops before deleting data if no folder is set either. Deleting a Keychain key makes the data unreadable for good, so only uninstall does it, together with the data.
 
 ### Audio
 
