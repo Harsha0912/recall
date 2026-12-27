@@ -7,7 +7,7 @@
   "fonts/caslon-italic.woff2": "0ed32be8630f77a296ad7491a5f8082624852c8099444cc9cc8b55ac3810a125",
   "fonts/caslon.woff2": "af9ae47522fdb82ed918753940b92b5a49c0a443661090e125e184f23270a84b",
   "fonts/instrument.woff2": "19f8ec3200550a11859c7e52d7378354bf71bc6dd0441fdde79b9a660513f5e4",
-  "index.html": "35b7bf8ddaeb643a3d8ac816e8fbf7afb9492540203634bc5ebbddd023458b6a",
+  "index.html": "0f6dc47d82d1a4fbf570c4a88d35b09e6f5eab2566672507d74fab481e737623",
   "media/coast.jpg": "684eb5fc50ead8236286a98ae31819a9a86c34a2af9f0957a66a28a21d6fb635",
   "media/example-week.pdf": "84fdad5b2d32b4333ac3a22f96b290f709fff5fba6e8a1d2909c362a58f03410",
   "media/favicon.png": "fc9a4d1307c4d0f79dad579a650e3e8cd87c4e9df04d6af12d5c2e1503b8bf10",
@@ -50,16 +50,14 @@
   "media/share.jpg": "ad0c25c225606944f8a9c5c6ea678f029919e773a69782aa8ccc5976e6195bc6",
   "media/touch.png": "0f148f9f3b0de8c5618a3f53fdcc7799400490f6f06f1d75fb082b73393cd77a",
   "media/year.jpg": "1febc382aea05e62508c404ef3e9697e82a24c28ded3be65435922e01700e541",
-  "privacy.html": "81f7a6f7cb4821f3db21728ebf6cd963f555be773ef2b91af2b34c64011c4397",
+  "privacy.html": "ceef076960a9510eeefc5eb92d19d8924aa1c4b9d9289b2ca2ac27329123fc34",
   "recall-skills.zip": "5f767693a7567b4d1b8192d4332650e8bd56be162a8aed6510a0625b36b647a4",
-  "site.css": "4afcf582f78fbc030b8e7f8c7b7c6b1d23849000a986a16174b70379df50dbf1",
-  "site.js": "d031848721f2b67cd8431e869b4ab92abe170645176a6b8cc3e8e9a6a0e1f71b",
+  "site.css": "fdc202d9dea3556cc85fe669422c79d622f1ade448699fd8a48c551917392857",
+  "site.js": "8b1fdc645a9557aae1540b6a5450bc06dc137fa500f0e20640a84f882a50b610",
   "sky.js": "e901a1fa8cdf1dca77a9e65107148801325cd9f924124c43f0d1665f84ee0d3c"
  },
  "fresh": [
   "index.html",
-  "privacy.html",
-  "site.css",
-  "site.js"
+  "privacy.html"
  ]
 }

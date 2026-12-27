@@ -10,7 +10,8 @@ while IFS= read -r f; do
   curl -fsS "$live/$from" -o "$p/www/new/$f" < /dev/null || echo "MISS live file $f"
 done < "$p/live.txt"
 python3 -I "$here/files.py" verify "$here/pack" "$p/www/new" || bad=1
-cp -R "$p/www/new" "$p/www/nogl"
+cp -R "$p/www/new" "$p/www/nogl"; cp -R "$p/www/new" "$p/www/today"
+curl -fsS "$live/" -o "$p/www/today/index.html"; for f in site.css site.js; do curl -fsS "$live/$f" -o "$p/www/today/$f"; done
 python3 -I - "$p/www/nogl/index.html" <<'P'
 import sys
 path = sys.argv[1]; text = open(path).read(); assert text.count("<head>") == 1
@@ -23,7 +24,8 @@ if [ "$kind" = mac ]; then
   echo "MAC macOS $(sw_vers -productVersion)"
   swiftc -swift-version 5 -O "$here/../stranger/drive.swift" -o "$p/drive" 2> "$p/swift.txt" || { grep error: "$p/swift.txt"; exit 4; }
   want=$(gh api repos/Harsha0912/recall/releases/latest -q '.assets[]|select(.name=="Recall.dmg").digest'); echo "RELEASE $(gh api repos/Harsha0912/recall/releases/latest -q .tag_name) $want"
-  for button in big right; do
+  buttons="big right"; [ ! -e "$here/pack/today-only" ] || { buttons=""; echo "Today's page, so no download test"; }
+  for button in $buttons; do
     [ ! -e "$HOME/Downloads/Recall.dmg" ] || { echo "MISS an old file is there"; bad=1; }
     WALK_DIR="$out" WALK_SITE="$local/new/" WALK_BUTTON=$button perl -e 'alarm shift; exec @ARGV' 240 "$p/drive" direct > "$p/driver-$button.txt" 2>&1 < /dev/null || bad=1
     grep -E '^EVT' "$p/driver-$button.txt" | cut -f3- | sed "s/^/$button	/"; grep -q '	miss	' "$p/driver-$button.txt" && bad=1
@@ -59,25 +61,27 @@ for name in ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)"):
 P
 cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 one() {
-  local id=$1 name=$2 seen=0 line
-  xcrun simctl launch --console-pty "$id" example.line "$local/new/" > "$p/app.txt" 2>&1 < /dev/null &
+  local id=$1 name=$2 v=$3 seen=0 line; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
+  xcrun simctl launch --console-pty "$id" example.line "$local/$v/" > "$p/app.txt" 2>&1 < /dev/null &
   for _ in $(seq 300); do
     while IFS= read -r line; do
-      seen=$((seen + 1)); echo "$name: $line"
+      seen=$((seen + 1)); echo "$name $v: $line"
       case "$line" in
         *"APP MISS"*) bad=1 ;;
-        *"APP shot "*) sleep 2; xcrun simctl io "$id" screenshot "$out/pics/$name-$(echo "$line" | tr -d '\r' | awk '{print $3}').png" > /dev/null 2>&1 < /dev/null ;;
+        *"APP shot "*) sleep 2; xcrun simctl io "$id" screenshot "$out/pics/$name-$v-$(echo "$line" | tr -d '\r' | awk '{print $3}').png" > /dev/null 2>&1 < /dev/null ;;
         *"APP end"*) return 0 ;;
       esac
     done < <(grep -a '^APP' "$p/app.txt" | tail -n +$((seen + 1)))
     sleep 0.5
   done
-  echo "$name: MISS didn't end"; return 1
+  echo "$name $v: MISS didn't end"; return 1
 }
 while IFS='|' read -r type runtime name; do
   id=$(xcrun simctl create "walk-$name" "$type" "$runtime" < /dev/null) || { bad=1; continue; }
   xcrun simctl boot "$id" < /dev/null; xcrun simctl bootstatus "$id" -b > /dev/null < /dev/null; sleep 20
-  xcrun simctl install "$id" "$p/InApp.app" < /dev/null; one "$id" "$name" || bad=1
+  xcrun simctl install "$id" "$p/InApp.app" < /dev/null; before=$bad; bad=0; one "$id" "$name" new || bad=1
+  if [ "$bad" = 1 ] && [ ! -e "$here/pack/today-only" ]; then echo "$name: a fault, so today's page for comparison"; one "$id" "$name" today; bad=1; fi
+  [ "$before" = 0 ] || bad=1
   xcrun simctl openurl "$id" "$local/new/" < /dev/null; sleep 30
   xcrun simctl io "$id" screenshot "$out/pics/$name-safari.png" > /dev/null 2>&1 < /dev/null
   xcrun simctl shutdown "$id" < /dev/null

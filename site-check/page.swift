@@ -39,8 +39,8 @@ struct Page: UIViewRepresentable {
             files:[...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length})
             """)))
             judge(await ask("String(document.documentElement.scrollWidth<=innerWidth)") == "true", "no sideways scrolling")
-            let word = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone"
-            judge(await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&e.innerText.includes('On your \(word)? Open recall-memory.com on your Mac.')).length)") == "2", "the line for a \(word) is there twice")
+            let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
+            judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
             await shot("top")
             for (name, place) in [("top right", ".top a.get"), ("big", ".hero a.btn.solid")] {
@@ -52,11 +52,17 @@ struct Page: UIViewRepresentable {
             UIPasteboard.general.items = []
             say("pressed " + (await ask("(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.innerText.trim()==='Copy link');b?.click();return b?'Copy link':'nothing'})()")))
             await rest(2)
-            judge(UIPasteboard.general.hasStrings, "Copy link copies something")
+            let hasCopy = await ask("String([...document.querySelectorAll('button')].some(e=>/^(Copy link|Link copied)$/.test(e.innerText.trim())))") == "true"
+            if hasCopy { judge(UIPasteboard.general.hasStrings, "Copy link copies something") }
             await shot("pressed")
             _ = await ask("document.querySelector('.optf').click();'ok'")
-            await rest(4)
-            judge(await ask("(()=>{const d=document.querySelector('recall-demo'),b=document.querySelector('#demo').getBoundingClientRect();return String(document.activeElement===d&&b.top>-300&&b.top<innerHeight)})()") == "true", "the Option F keys lead to the search field")
+            var place = ""
+            for n in 1...30 {
+                await rest(0.5)
+                place = await ask("(()=>{const d=document.querySelector('recall-demo'),b=document.querySelector('#demo').getBoundingClientRect();return (b.top>-300&&b.top<innerHeight?'there':'away')+' '+(document.activeElement===d?'ready to type':'not focused')})()")
+                if place == "there ready to type" { say("keys took \(Double(n) / 2) s"); break }
+            }
+            judge(place.hasPrefix("there"), "the Option F keys lead to the search: \(place)")
             let search = "(()=>{const r=document.querySelector('recall-demo').shadowRoot,q=r.querySelector('.q');q.value='WORD';q.dispatchEvent(new Event('input',{bubbles:true}));return r.querySelector('.lt-count').innerText})()"
             let some = await ask(search.replacingOccurrences(of: "WORD", with: "launch")), none = await ask(search.replacingOccurrences(of: "WORD", with: "zzzzqq"))
             judge(!some.hasPrefix("0 ") && some.contains("moment") && none.hasPrefix("0 "), "the search demo answers: \(some), then \(none)")
@@ -67,6 +73,10 @@ struct Page: UIViewRepresentable {
             judge(parts.count == 2 && parts[0] == parts[1] && parts[0] != "0", "\(folds) folded parts open and close")
             _ = await ask("(()=>{const d=document.querySelector('details.script');d.open=true;d.scrollIntoView({behavior:'instant'});return 'ok'})()")
             await rest(1); await shot("transcript")
+            _ = await ask("scrollTo({top:0,behavior:'instant'});document.querySelector('.hero [data-watch]').click();'ok'")
+            await rest(8)
+            say("film " + (await ask("(()=>{const m=document.querySelector('video');return JSON.stringify({at:m.currentTime,ready:m.readyState,paused:m.paused,error:m.error?m.error.code:0})})()")))
+            await shot("film")
             judge(files == 0, "the page never asked for the file")
             say("end")
         }

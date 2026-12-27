@@ -21,7 +21,6 @@
   <link rel="preload" href="fonts/caslon.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site.css">
-  <script>if (/iPhone|iPod|iPad|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && (/Mac/.test(navigator.platform) || (/Linux/.test(navigator.platform) && matchMedia("(hover: none) and (pointer: coarse)").matches)))) document.documentElement.classList.add("handheld");</script>
   <noscript><style>.dive { height: auto !important; padding: 5rem 0; } .dive .hold { position: static !important; height: auto !important; display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 2.4rem; padding: 0 var(--gut); } .dive .stop { position: static !important; opacity: 1 !important; text-align: left; color: #fff !important; padding: 0; } .dive .stop h2 { font-size: 2.6rem; } .dive canvas, .marks, .found, .bars, .readout, .ears { display: none !important; } .weekdata { position: static; width: auto; height: auto; clip-path: none; white-space: normal; overflow: auto; } .weekdata :is(th, td) { padding: .4rem .7rem .4rem 0; text-align: left; } .screen .start { display: none; }</style></noscript>
   <script defer src="sky.js"></script>
   <script defer src="demo.js"></script>
@@ -57,7 +56,6 @@
           <a class="btn solid" href="#install">Download for Mac</a>
           <a class="btn glass" href="#film-section" data-watch><svg viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M2 2.8Q2 .8 4 1.9L14.2 8Q16 9 14.2 10L4 16.1Q2 17.2 2 15Z"/></svg>Watch the film <small>2:00</small></a>
         </div>
-        <p class="handy">On your <span class="device">phone</span>? Open <b>recall-memory.com</b> on your Mac.</p>
         <p class="fine">Free and open source, for Apple Silicon</p>
       </div>
       <div class="legend"><span><b class="spot">A year of days.</b> <span class="spot-note">Each stripe is one, midnight to midnight.</span></span><span>Illustration, sample year</span></div>
@@ -512,8 +510,6 @@ yesterday
           <div>
             <h2 id="install-title">Keep today.</h2>
             <p class="big"><strong>Recall</strong> is free and open source. Signed, and checked by Apple. It can update itself.</p>
-            <p class="handy">On your <span class="device">phone</span>? Open <b>recall-memory.com</b> on your Mac.</p>
-            <button class="btn sun copylink" type="button">Copy link</button><span class="sr copied" role="status"></span>
             <a class="btn sun" href="https://github.com/Harsha0912/recall/releases/latest/download/Recall.dmg">Download for Mac</a>
             <p class="fine">For Apple Silicon Macs with macOS 14 or later. Search by meaning needs macOS 15.</p>
             <p class="fine"><strong>On macOS 27.3 or later,</strong> Recall shows you the exact steps. Choose <strong>Override System Protections</strong>, not the blue <strong>Choose Apps</strong>, so Recall can read every app.</p>
@@ -596,5 +592,5 @@ yesterday
       <a class="link" href="https://recall-memory.com/privacy">Privacy policy</a>
     </div>
   </footer>
-</body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a708338a6ed3bc3e',t:'MTc5ODM3MzIwOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a708338a6ed3bc3e',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
