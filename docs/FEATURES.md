@@ -28,7 +28,7 @@ Your history stays on the Mac by default. Recall encrypts the database and media
 | --- | --- |
 | Database | SQLCipher, encrypted with a random 256-bit key in your login Keychain |
 | Audio and video files | Encrypted with a second Keychain key before they touch the disk |
-| Password managers, Keychain Access, some banking and health sites | Excluded by default. Add your own in **Settings… > Never Recorded** |
+| Password managers, Keychain Access, some banking and health sites | Recall tries to leave them out by default. Add your own in **Settings… > Never Recorded** |
 | Private browser windows | Recall checks window titles. It can miss a private window. Only Chrome Incognito was checked on a real Mac. Edge and Brave were checked once on a cloud Mac |
 | Browser page whose address Recall cannot read | Skipped, because it cannot be checked against blocked sites |
 | Password fields | Recall tries to exclude them. Visible text in a video frame can still reveal private information |
