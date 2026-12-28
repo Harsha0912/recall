@@ -14,7 +14,7 @@ RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$w/build.log" 2>&1 || { echo "APP
 wait "$pages" || { echo "PAGES NOT BUILT"; grep error "$w/pages.log" | head -20; exit 11; }
 echo "APP BUILT after $(($(date +%s) - began)) s, version $(plutil -extract CFBundleShortVersionString raw build/Recall.app/Contents/Info.plist)"
 [ $((last - $(date +%s))) -gt 900 ] || { echo "NO TIME LEFT"; exit 14; }
-/usr/bin/python3 -B "$w/probe.py" "$w" "$PWD/build/Recall.app" "$last" "$RUN"
+/usr/bin/python3 -B "$w/probe.py" "$w" "$PWD/build/Recall.app" "$last" "$((RUN + 1))"
 echo "PROBE EXIT $?"
 exit 0
 }

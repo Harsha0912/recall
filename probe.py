@@ -187,7 +187,7 @@ first = call("search", q=pages[0][2], limit=20)
 say("SEARCH FIELDS", sorted(first), [sorted(one) for one in (first.get("results") or [])[:1]])
 sums = collections.defaultdict(collections.Counter)
 for index, kind, name, version, question in pages:
-    named = version in json.dumps(call("search", q=name, limit=20)) and version in json.dumps(call("ask", q=f"Which version of {name} did I just see?"))
+    named = place(call("search", q=name, limit=20), name)[0] > 0 and place(call("ask", q=f"Which version of {name} did I just see?"), name)[0] > 0
     five, twenty, words = call("ask", q=question), call("ask", q=question, limit=20), call("search", q=question, limit=20)
     meaning = call("search", q=question, mode="meaning", limit=20)
     at = {key: place(reply, name) for key, reply in (("five", five), ("twenty", twenty), ("meaning", meaning), ("search", words))}
