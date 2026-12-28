@@ -124,6 +124,9 @@ func serve() {
             let place = CGEvent(source: nil)?.location ?? .zero
             answer = "\(Int(place.x)) \(Int(place.y))"
         case "count": answer = "\(windows().count)"
+        case "title":
+            let front = windows().first { $0["kCGWindowLayer"] as? Int == 0 }
+            answer = (front?["kCGWindowName"] as? String ?? "").replacingOccurrences(of: "\n", with: " ")
         default: answer = "unknown"
         }
         print(answer)

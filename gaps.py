@@ -1,4 +1,4 @@
-import collections, datetime, http.server, json, os, pathlib, re, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
+import collections, datetime, http.server, json, os, pathlib, plistlib, re, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 if os.environ.get("RECALL_CLOUD_JOB") != "1" or subprocess.run(["/usr/sbin/sysctl", "-n", "kern.hv_vmm_present"], capture_output=True, text=True).stdout.strip() != "1":
     sys.exit("Only for cloud Macs. Nothing was opened.")
@@ -195,9 +195,23 @@ def terminal(kind, copies=1):
         time.sleep(1.5)
 
 
+def hide_program_name():
+    close("Terminal")
+    time.sleep(1)
+    asked = subprocess.run(["/usr/bin/defaults", "export", SHELL, "-"], capture_output=True)
+    settings = plistlib.loads(asked.stdout)
+    profile = settings.get("Default Window Settings", "Basic")
+    mine = settings.setdefault("Window Settings", {}).setdefault(profile, {"name": profile, "type": "Window Settings"})
+    before = {k: v for k, v in mine.items() if k.endswith("Title")}
+    mine.update({"ShowActiveProcessInTitle": False, "ShowActiveProcessArgumentsInTitle": False})
+    done = subprocess.run(["/usr/bin/defaults", "import", SHELL, "-"], input=plistlib.dumps(settings), capture_output=True)
+    say("PROFILE", profile, before, "changed", done.returncode)
+
+
 class Block:
     def __init__(self, name, seconds):
         self.name, self.seconds, self.marks = name, seconds, []
+        self.titles = collections.Counter()
 
     def left(self):
         return self.end - time.time()
@@ -236,12 +250,21 @@ class Block:
         terminal(self.way.rstrip("0123456789"), int(re.search(r"\d+$", self.way)[0]) if self.way[-1].isdigit() else 1)
         hands("focus " + SHELL)
 
+    def before_plain(self, hands):
+        hide_program_name()
+        self.before_title(hands)
+
+    def do_plain(self, hands):
+        self.do_title(hands)
+
     def do_title(self, hands):
+        step = 0
         while self.left() > 0:
-            hands("move 400 400")
-            self.rest(5)
-            hands("move 410 405")
-            self.rest(5)
+            if step % 20 == 0:
+                hands(f"move {400 + step // 20 % 2 * 10} 400")
+            self.titles[hands("title")] += 1
+            self.rest(0.25)
+            step += 1
 
     def load(self, hands, on):
         if self.way == "busy" and on:
@@ -628,6 +651,8 @@ def report(block, recall, lines, pace):
         "marks": len(seen), "missing": [m for m, ok in seen.items() if not ok][:12], "missing_count": sum(not ok for ok in seen.values()),
         "drops": dict(total), "slow_filter": [len(slow), max(slow, default=0)],
     }))
+    if block.titles:
+        say(f"  TITLES {len(block.titles)} different, most often", json.dumps(block.titles.most_common(5), ensure_ascii=False)[:380])
     if trouble:
         say("  TROUBLE", json.dumps(trouble)[:400])
     for length, at, number in sorted(gaps, reverse=True)[:8]:
@@ -691,6 +716,7 @@ PLANS = {
     "single": [("single", 400), ("single", 400), ("single", 400)],
     "calm": [("calm", 900)],
     "counting": [("page.steady", 60), ("page.every2", 80), ("page.every5", 100), ("page.every10", 120), ("page.every20", 160), ("page.every60", 200)],
+    "names": [("title.fixed", 60), ("title.agent", 90), ("title.shell", 90), ("title.claudetools", 90), ("title.codextools", 90), ("plain.fixed", 60), ("plain.agent", 90), ("plain.shell", 90), ("plain.claudetools", 90), ("plain.codextools", 90)],
     "coding": [("title.fixed", 60), ("title.claude", 90), ("title.claudetools", 90), ("title.codex", 90), ("title.codextools", 90), ("title.codexwait", 60), ("title.cursor", 60), ("title.fixed", 60)],
     "load": [("switch.fast", 90), ("switch.busy", 120), ("switch.crowd", 120), ("page.count", 60), ("page.blink", 60), ("away", 150), ("title.fixed", 60)],
 }
