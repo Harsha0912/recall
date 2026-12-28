@@ -6,7 +6,7 @@ Runs the real Recall app on a throwaway cloud Mac with made-up data and looks fo
 
 1. Builds `Recall.app` from the checkout, with its own test ID, data folder, Keychain service and port.
 2. Opens a small clock window that changes every second, then TextEdit, Terminal and Safari or Chrome with a page from a server on the same Mac.
-3. Presses "Start recording" in Recall, moves the pointer, types and switches windows for up to 15 minutes.
+3. Presses "Start recording" in Recall, moves the pointer, types and switches windows for up to 20 minutes.
 4. Asks Recall's own local server for the times of the saved pictures and for the words, prints the numbers, and quits everything it opened.
 
 It uses no account, sends nothing anywhere and changes nothing in the repository.

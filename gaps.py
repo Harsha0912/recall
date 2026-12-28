@@ -34,6 +34,9 @@ class Pages(http.server.BaseHTTPRequestHandler):
         name = urllib.parse.urlparse(self.path).path.strip("/") or "start"
         lines = "".join(f"<p>Paragraph {i} of {name} about gardens, budgets and travel plans.</p>" for i in range(60))
         spin = "<script>let n=0;setInterval(()=>{document.title='(' + (++n) + ') messages'},500)</script>" if name.startswith("count") else ""
+        every = re.match(r"every(\d+)", name)
+        if every:
+            spin = f"<script>let n=0;setInterval(()=>{{document.title='(' + (++n) + ') messages'}},{int(every[1]) * 1000})</script>"
         words = "<script>let n=0;setInterval(()=>{document.title=['Inbox','New message from Ana','Inbox, one unread'][++n%3]},1500)</script>" if name.startswith("blink") else ""
         tips = "".join(f"<button title='Tip {i} for {name}' style='margin:12px;padding:14px'>Button {i}</button>" for i in range(12))
         body = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>body{{font:16px system-ui;margin:2em}}</style><h1>{name}</h1>{tips}{lines}{spin}{words}".encode()
@@ -136,8 +139,36 @@ for step, sign in enumerate(itertools.cycle("\u280b\u2819\u2839\u2838\u283c\u283
 """
 
 
+CODING = """import subprocess, sys, time
+kind = sys.argv[1]
+began = time.time()
+shown, line, tool = "", -1, -1
+while True:
+    now = time.time() - began
+    if kind.startswith("claude"):
+        title = "\u25d0\u25d1"[int(now / 0.96) % 2] + " Fix login bug"
+    elif kind.startswith("codexwait"):
+        title = "[ " + "!."[int(now) % 2] + " ] Action Required | Fix login bug | myproject"
+    elif kind.startswith("codex"):
+        title = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f"[int(now / 0.1) % 10] + " Fix login bug | myproject"
+    else:
+        title = "Chat - \u23f3 Working " + ["\u00b7\u00b7\u00b7", ".\u00b7\u00b7", "..\u00b7", "..."][int(now / 0.2) % 4]
+    if title != shown:
+        print(f"\x1b]0;{title}\x07", end="", flush=True)
+        shown = title
+    if int(now / 2) != line:
+        line = int(now / 2)
+        print(f"step {line} {kind}mark{line} edited another file", flush=True)
+    if kind.endswith("tools") and int(now / 8) != tool:
+        tool = int(now / 8)
+        subprocess.Popen(["/bin/bash", "-c", "/usr/bin/git --version; /bin/sleep 1; /usr/bin/true"], stdout=subprocess.DEVNULL)
+    time.sleep(0.05)
+"""
+
+
 def terminal(kind, copies=1):
     (work / "agent.py").write_text(AGENT)
+    (work / "coding.py").write_text(CODING)
     close("Terminal")
     time.sleep(1)
     for copy in range(copies):
@@ -155,6 +186,7 @@ def terminal(kind, copies=1):
             "fifteenth": "S=('Reading files' 'Running tests' 'Editing search' 'Thinking hard'); [ $((i % 10)) != 0 ] || " + title("${S[$((i / 150 % 4))]}"),
             "shell": "[ $((i % 20)) != 0 ] || /usr/bin/git --version >/dev/null; [ $((i % 40)) != 20 ] || /usr/bin/python3 -c 'import time; time.sleep(0.8)'",
             "agent": f"exec /usr/bin/python3 -u {work}/agent.py",
+            **{one: f"exec /usr/bin/python3 -u {work}/coding.py {one}" for one in ("claude", "claudetools", "codex", "codextools", "codexwait", "cursor")},
             "programs": "[ $((i % 2)) = 1 ] || /usr/bin/git --version >/dev/null; [ $((i % 3)) = 1 ] || /usr/bin/python3 -c 'import time; time.sleep(0.15)'",
         }[kind]
         script.write_text(f"#!/bin/bash\ni=0\nwhile true; do\n  {spin}\n  [ $((i % 20)) != 0 ] || echo \"step $((i / 20)) {kind}mark{copy}x$((i / 20)) compiled another file\"\n  i=$((i + 1))\n  sleep 0.1\ndone\n")
@@ -387,6 +419,127 @@ class Block:
             self.rest(13)
         self.steps = len(self.changes)
 
+    def go(self, hands, mark):
+        hands("key 37 cmd")
+        hands("type " + BASE.removeprefix("http://") + "/" + mark)
+        hands("key 36")
+        self.marks.append(mark)
+
+    def did(self, what):
+        self.events.append((time.time(), what))
+
+    def before_single(self, hands):
+        self.before_switch(hands)
+        hands("focus " + WEB)
+        hands("move 700 600")
+
+    def do_single(self, hands):
+        self.events = []
+
+        def tab():
+            hands("key 17 cmd")
+            time.sleep(1)
+            self.go(hands, f"singletab{int(time.time()) % 100000}z")
+
+        def menu(line):
+            hands(line)
+            time.sleep(2)
+            hands("key 53")
+
+        def suggest():
+            hands("key 37 cmd")
+            hands("type gard")
+            time.sleep(2)
+            hands("key 53")
+            hands("key 53")
+
+        def tip():
+            hands("move 130 232")
+            time.sleep(3)
+            hands("move 700 600")
+
+        steps = [
+            ("nothing", lambda: None),
+            ("page in the same tab", lambda: self.go(hands, f"singlepage{int(time.time()) % 100000}z")),
+            ("new tab", tab),
+            ("close tab", lambda: hands("key 13 cmd")),
+            ("right click menu", lambda: menu("menu 500 450")),
+            ("menu bar menu", lambda: menu("click 130 12")),
+            ("tooltip", tip),
+            ("address suggestion", suggest),
+            ("switch to editor", lambda: hands("focus " + EDITOR)),
+            ("switch to browser", lambda: hands("focus " + WEB)),
+            ("minimize", lambda: hands("key 46 cmd")),
+            ("bring back", browse),
+            ("into full screen", lambda: hands("key 3 cmd ctrl")),
+            ("out of full screen", lambda: hands("key 3 cmd ctrl")),
+        ]
+        for what, act in steps:
+            if self.left() < 28:
+                break
+            self.did(what)
+            began = time.time()
+            act()
+            time.sleep(max(0, min(28 - (time.time() - began), self.left())))
+        self.steps = len(self.events)
+
+    def before_calm(self, hands):
+        self.before_switch(hands)
+        hands("focus " + WEB)
+
+    def do_calm(self, hands):
+        self.events, self.visits = [], []
+
+        def read(seconds):
+            until = time.time() + min(seconds, max(0, self.left()))
+            step = 0
+            while time.time() < until - 1:
+                hands(f"move {600 + step * 13 % 90} {500 + step * 29 % 120}")
+                if step % 2:
+                    hands("scroll -4")
+                step += 1
+                time.sleep(max(0, min(5, until - time.time())))
+
+        def visit(what, act, seconds, kind):
+            if self.left() < seconds + 3:
+                return
+            began = time.time()
+            self.did(what)
+            act()
+            self.visits.append((began, time.time() + (1 if kind == "page" else 0), kind))
+            read(seconds - (time.time() - began))
+
+        def tab():
+            hands("focus " + WEB)
+            hands("key 17 cmd")
+            time.sleep(1)
+            self.go(hands, f"calmtab{len(self.events):03d}z")
+
+        def write():
+            hands("focus " + EDITOR)
+            time.sleep(2)
+            for part in range(3):
+                mark = f"calmnote{len(self.events):03d}p{part}z"
+                hands(f"type The plan for spring needs {mark} before Friday. ")
+                self.marks.append(mark)
+                time.sleep(3)
+
+        def menu():
+            hands("menu 500 450")
+            time.sleep(1.5)
+            hands("key 53")
+
+        while self.left() > 60:
+            visit("new tab", tab, 40, "page")
+            visit("menu", menu, 15, "page")
+            visit("page in the same tab", lambda: self.go(hands, f"calmpage{len(self.events):03d}z"), 30, "page")
+            visit("switch to editor", write, 35, "app")
+            visit("switch to browser and new tab", tab, 35, "page")
+            visit("switch to terminal", lambda: hands("focus " + SHELL), 20, "app")
+            visit("switch to browser", lambda: hands("focus " + WEB), 15, "page")
+            visit("close tab", lambda: hands("key 13 cmd"), 15, "page")
+        self.steps = len(self.events)
+
     def do_away(self, hands):
         pass
 
@@ -480,6 +633,20 @@ def report(block, recall, lines, pace):
             blind.append(leaving - max(shown, default=ready))
         blind.sort()
         say(f"  SWITCHES {len(blind)} seconds without a picture before leaving: middle {blind[len(blind) // 2]:.1f}, worst {blind[-1]:.1f}, over 2 s {sum(b > 2 for b in blind)}; never in a picture: {unseen['page']} of {unseen['pages']} pages, {unseen['app']} of {unseen['apps']} other visits")
+    events = getattr(block, "events", [])
+    lost = collections.defaultdict(list)
+    for number, (at, what) in enumerate(events):
+        until = min(events[number + 1][0] if number + 1 < len(events) else block.end, block.end)
+        inside = [one for one in saved if at <= one + 0.5 < until]
+        points = [at, *(one + 0.5 for one in inside), until]
+        longest = max(b - a for a, b in zip(points, points[1:]))
+        missing = max(0, until - at - len(inside) / pace)
+        lost[what].append((round(missing, 1), round(longest, 1)))
+        if block.kind == "single":
+            say(f"  EVENT {what} | seconds {until - at:.1f} | lost {missing:.1f} | longest gap {longest:.1f} | {dict(drops(lines, at, until))}")
+    if block.kind == "calm":
+        for what, values in lost.items():
+            say(f"  AFTER {what} | times {len(values)} | lost each {[v[0] for v in values]} | longest gap {[v[1] for v in values]}")
     for change, what in getattr(block, "changes", []):
         after = [round(min((at - change for at in of[one] if at > change), default=-1), 1) for one in screens]
         say(f"  CHANGE {what} at +{change - block.start:.0f}, first picture after it by screen {after}")
@@ -511,6 +678,10 @@ PLANS = {
     "pace": [("switch.2", 60), ("switch.4", 100), ("switch.7", 140), ("switch.12", 180), ("switch.30", 215)],
     "slowtitles": [("title.fixed", 75), ("title.third", 90), ("title.sixth", 90), ("title.fifteenth", 120), ("title.shell", 90), ("title.agent", 90), ("title.dots", 45), ("title.slash", 45), ("title.words", 60)],
     "two": [("title.fixed", 60), ("switch", 100), ("tips", 80), ("apps", 70), ("title.programs", 60), ("size", 120), ("plug", 160), ("title.fixed", 45)],
+    "single": [("single", 400), ("single", 400), ("single", 400)],
+    "calm": [("calm", 900)],
+    "counting": [("page.steady", 60), ("page.every2", 80), ("page.every5", 100), ("page.every10", 120), ("page.every20", 160), ("page.every60", 200)],
+    "coding": [("title.fixed", 60), ("title.claude", 90), ("title.claudetools", 90), ("title.codex", 90), ("title.codextools", 90), ("title.codexwait", 60), ("title.cursor", 60), ("title.fixed", 60)],
     "load": [("switch.fast", 90), ("switch.busy", 120), ("switch.crowd", 120), ("page.count", 60), ("page.blink", 60), ("away", 150), ("title.fixed", 60)],
 }
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
@@ -518,8 +689,10 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_address[1]}"
 name, _, given = plan.partition("@")
 pace = float(given or 1)
-if name == "chrome":
+if name.endswith("chrome"):
     WEB = "com.google.Chrome"
+if name not in PLANS:
+    name = name[:-6]
 (work / "note.txt").write_text("Planning notes\n\n")
 say(subprocess.run([HANDS, "access"], capture_output=True, text=True).stdout.strip())
 say("APPS", ", ".join(p.stem for p in pathlib.Path("/Applications").glob("*.app"))[:400])
