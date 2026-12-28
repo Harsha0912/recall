@@ -221,6 +221,7 @@ class Memory:
 
 class Stage:
     def __init__(self, display):
+        self.switches = []
         self.shown, self.boards, self.place, self.turn = None, {}, (900.0, 60.0), 0
         self.mouse = Talker("mouse", BOARD, "mouse")
         for remark in PLAN["remarks"]:
@@ -243,6 +244,7 @@ class Stage:
             return
         self.tell(remark, "show")
         self.shown = key
+        self.switches.append(round(time.time(), 1))
         if before:
             self.boards[before].ask("hide")
         for _ in range(5):
@@ -418,7 +420,7 @@ def fetch_picture(remark, moment, name):
         found = run(BOARD, "pointer", file, x + 1, y, sound["width"])[1].split()
         if len(found) > 1:
             entry["dark"] = round(float(found[1]), 3)
-            entry["pointer"] = entry["dark"] >= 0.15
+            entry["pointer"] = entry["dark"] >= 0.07
             if name == "said" and len(found) > 4:
                 remark["drawn"] = found[4]
     if remark["page"] in pages and abs(entry["taken"] - remark["began"]) <= 3:
@@ -520,7 +522,7 @@ def hear_hello(memory):
     while "system recording" not in lines("Audio") and time.time() - began < 90:
         time.sleep(1)
     say("  SOUND", lines("Audio"), f"after {time.time() - began:.0f} s")
-    for way in ("app", "app", "afplay", "afplay"):
+    for way in ("app", "app", "app", "app", "afplay", "afplay"):
         sound["way"] = way
         start, stop = play("hello")
         while time.time() - stop < 40:
@@ -618,7 +620,7 @@ def main():
         words = remark["words"][-1]["answer"]["entries"] if remark.get("words") else []
         asked = (remark.get("frames_asked") or {}).get("said", [{}])[-1]
         say(f"  {remark['id']} words after {remark.get('words_after')} screen after {remark.get('screen_after')} picture after {remark.get('said_after')} | off {round(asked['taken'] - remark['began'], 1) if asked.get('taken') else asked.get('error')} pages {asked.get('pages')} dark {asked.get('dark')} | {' '.join(entry['text'] for entry in words)[:170]!r}")
-    result = {"run": f"grok-{SAMPLING}-{TURN}", "steady": SAMPLING == "on", "macos": run("/usr/bin/sw_vers", "-productVersion")[1], "monitors": 1, "voice": voice, "way": "the Mac's own sound, Call Mode, " + sound["way"], "zero": zero, "first": first, "cut": cut, "problems": problems, "remarks": shaped, "pictures": {"main": [round(one, 1) for one in pictures]}, "dropped": dropped}
+    result = {"run": f"grok-{SAMPLING}-{TURN}", "steady": SAMPLING == "on", "macos": run("/usr/bin/sw_vers", "-productVersion")[1], "monitors": 1, "voice": voice, "way": "the Mac's own sound, Call Mode, " + sound["way"], "zero": zero, "first": first, "cut": cut, "problems": problems, "remarks": shaped, "pictures": {"main": [round(one, 1) for one in pictures]}, "dropped": dropped, "switches": stage.switches}
     for remark in PLAN["remarks"]:
         for row in remark.get("drawn", "").split("/"):
             if row:
