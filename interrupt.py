@@ -6,6 +6,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 SOURCE = pathlib.Path.cwd()
 OUT = pathlib.Path(os.environ["OUT"])
 PLAN = sys.argv[1]
+PUBLIC = os.environ.get("GITHUB_ACTIONS") == "true"
 LAST = float(sys.argv[2]) * 60
 APP, STAGE, DATA = OUT / "Recall.app", OUT / "Stage.app/Contents/MacOS/stage", OUT / "data"
 CLI = str(APP / "Contents/MacOS/recall")
@@ -361,8 +362,23 @@ def judge(first):
     good = {row[0]: has(row, words) for row in rows}
     base = [row for row in rows if first <= row[1] and row[2] < scenes[0][2] - 2]
     share = sum(good[row[0]] for row in base) / max(1, len(base))
-    say(f"BASE {share:.0%} of {len(base)} sentences, {len(found.get('clips', []))} clips, {len(words)} texts, {len(found.get('moments', []))} screen texts, {len(frames)} pictures, {len(found.get('video', []))} videos")
-    say("RUN COUNTS" if share >= 0.9 else "RUN DOESN'T COUNT")
+    if not PUBLIC:
+        say(f"BASE {share:.0%} of {len(base)} sentences, {len(found.get('clips', []))} clips, {len(words)} texts, {len(found.get('moments', []))} screen texts, {len(frames)} pictures, {len(found.get('video', []))} videos")
+    silent = [each for each in scenes if (each[1] == "pause" and "short" not in each[0]) or "display" in each[0]]
+    kept = []
+    for name, _, off, on in silent:
+        kept += [(name, "sentence", round(r[1] - off, 1)) for r in rows if r[1] >= off + 4 and r[2] <= on - 4 and good[r[0]]]
+        kept += [(name, "sound", round(a - off, 1), round(b - off, 1)) for a, b in found.get("clips", []) if min(b, on) - max(a, off) > 3]
+        kept += [(name, "picture", round(at - off, 1)) for at in frames if off + 3 < at < on - 1]
+        kept += [(name, "screen text", round(at - off, 1)) for at, _, _ in found.get("moments", []) if off + 3 < at < on - 1]
+    if share < 0.9 or (PUBLIC and kept):
+        say("RUN DOESN'T COUNT")
+        if PUBLIC:
+            return
+    else:
+        say("RUN COUNTS")
+    if not PUBLIC:
+        say("KEPT while it should be silent:", kept[:12] or "nothing")
 
     def wrong(number, name, text):
         nonlocal bad
@@ -372,7 +388,7 @@ def judge(first):
     for index, (name, kind, off, on) in enumerate(scenes):
         start = scenes[index - 1][3] + 12 if index else first
         until = scenes[index + 1][2] if index + 1 < len(scenes) else end - 45
-        line = "".join(("+" if good[r[0]] else "-") if r[2] <= off or r[1] >= on else ("o" if good[r[0]] else ".") for r in rows if start <= r[1] and r[2] < until)
+        line = "".join(("+" if good[r[0]] else "-") if r[2] <= off or r[1] >= on else ("o" if good[r[0]] and not (PUBLIC and (name, kind, off, on) in silent) else ".") for r in rows if start <= r[1] and r[2] < until)
         before = [r for r in rows if start <= r[1] and r[2] <= off]
         lost = [off - r[2] for r in before if not good[r[0]]]
         after = [r for r in rows if r[1] >= on and r[2] < until]
@@ -411,10 +427,11 @@ def judge(first):
         if len(run) >= 3:
             wrong(6, "status", f"says recording from {run[0][1] - first:.0f} to {run[-1][2] - first:.0f} s, {len(run)} sentences in a row are missing")
         run = []
-    say("SOUND saved:", " ".join(f"{a - first:.0f}-{b - first:.0f}" for a, b in found.get("clips", []))[:900])
-    say("PICTURE gaps over 10 s:", " ".join(f"{a - first:.0f}-{b - first:.0f}" for a, b in zip(frames, frames[1:]) if b - a > 10)[:500])
-    say("SCREEN TEXT gaps over 15 s:", " ".join(f"{a - first:.0f}-{b - first:.0f}" for a, b in zip(texts, texts[1:]) if b - a > 15)[:500])
-    say("SCENES at", " ".join(f"{name}:{off - first:.0f}-{on - first:.0f}" for name, _, off, on in scenes)[:600])
+    if not PUBLIC:
+        say("SOUND saved:", " ".join(f"{a - first:.0f}-{b - first:.0f}" for a, b in found.get("clips", []))[:900])
+        say("PICTURE gaps over 10 s:", " ".join(f"{a - first:.0f}-{b - first:.0f}" for a, b in zip(frames, frames[1:]) if b - a > 10)[:500])
+        say("SCREEN TEXT gaps over 15 s:", " ".join(f"{a - first:.0f}-{b - first:.0f}" for a, b in zip(texts, texts[1:]) if b - a > 15)[:500])
+        say("SCENES at", " ".join(f"{name}:{off - first:.0f}-{on - first:.0f}" for name, _, off, on in scenes)[:600])
     say("BAD in all", bad)
 
 
@@ -484,7 +501,10 @@ def main():
     except subprocess.TimeoutExpired:
         os.killpg(watcher.pid, signal.SIGTERM)
         say("WATCHER cut off")
-    say((OUT / "watch.txt").read_text(errors="replace")[-9000:])
+    watched = (OUT / "watch.txt").read_text(errors="replace")
+    if PUBLIC:
+        watched = "\n".join(line for line in watched.splitlines() if line.startswith(("REPORTS", "FREEZES", "WATCH")))
+    say(watched[-9000:])
     awake.kill()
     say("INTERRUPT FINISHED")
 
