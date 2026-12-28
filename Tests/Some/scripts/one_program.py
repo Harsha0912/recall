@@ -277,7 +277,7 @@ if __name__ == "__main__" and sys.argv[1:] == ["--keep"]:
 ''',
     ),
     'own_program_check.py': (
-        'cf533db827d3597eb8cb79587f57aba63672ce69125bfb7b1a39e2b7a03aec64',
+        '973f12dab6461e14aa745371d2e82b7a9fa0c25c7d271409de8f7bb410fda174',
         r'''import os
 import signal
 import subprocess
@@ -295,9 +295,11 @@ TICKS = """trap 'echo ended >> "$1.end"; exit 0' TERM
 while :; do echo >> "$1"; /bin/sleep 0.05; done"""
 DEAF = "trap '' TERM; while :; do echo >> \"$1\"; /bin/sleep 0.05; done"
 RUNNER = """
-import json, sys, time
+import json, os, sys, time
 from own_program import OwnProgram
 own = OwnProgram(["/bin/bash", "-c", sys.argv[1], "ticks", sys.argv[2]], 60)
+while not os.path.exists(sys.argv[2]):
+    time.sleep(0.05)
 print(own.keeper.pid, json.dumps(own.program), sep="\\n", flush=True)
 if sys.argv[3] == "hold":
     own.hold(5, while_held=lambda: print("held", flush=True))
@@ -332,6 +334,11 @@ def moves(file, seconds=0.6):
     before = size(file)
     time.sleep(seconds)
     return size(file) > before
+
+
+def goes_on(file, seconds=10):
+    before = size(file)
+    return until(lambda: size(file) > before, seconds)
 
 
 def until(wanted, seconds=20):
@@ -377,7 +384,7 @@ def normal_way():
     ))
     check("normal: a held program stands still", seen == [True, False])
     check("normal: it's no longer halted", not is_halted(own.program))
-    check("normal: it goes on by itself", moves(file))
+    check("normal: it goes on by itself", goes_on(file))
     check("normal: closing ends it", own.close() and not is_same(own.program))
     check("normal: it ended the friendly way", size(file + ".end") > 0)
     try:
@@ -398,7 +405,9 @@ def script_ends(ending, state):
     if state == "hold":
         runner.stdout.readline()
         time.sleep(0.3)
-        check(f"{name}: held before", is_same(program) and not moves(place(name)))
+        check(f"{name}: held before", is_halted(program) and not moves(place(name)))
+    begun = time.monotonic()
+    ticks = size(place(name))
     runner.send_signal(ending)
     if ending == signal.SIGSTOP:
         check(f"{name}: goes on although the script hangs",
@@ -407,6 +416,8 @@ def script_ends(ending, state):
     runner.wait()
     check(f"{name}: goes on and is closed", until(lambda: not is_same(program)))
     check(f"{name}: it ran again before its end", size(place(name) + ".end") > 0)
+    print(f"{name}: gone after {time.monotonic() - begun:.1f} seconds, "
+          f"{ticks} lines before and {size(place(name)) - ticks} after", flush=True)
 
 
 def both_end():
@@ -436,7 +447,7 @@ def keeper_ends():
     except NotOurs:
         check("keeper killed: nothing stays halted", until(lambda: not is_halted(own.program), 5))
     closed = own.close()
-    check("keeper killed: the script says rightly whether it still runs", closed != moves(file))
+    check("keeper killed: the script says rightly whether it still runs", closed != goes_on(file, 3))
     end_by_force(own.program)
 
 
@@ -453,7 +464,7 @@ def without_keeper():
         own_program.os.kill = real
     check("without its keeper it's only woken, never closed",
           sent == [(own.program["number"], signal.SIGCONT)])
-    check("and the script says that it still runs", not closed and moves(file))
+    check("and the script says that it still runs", not closed and goes_on(file))
     end_by_force(own.program)
 
 
@@ -475,6 +486,7 @@ def wrong_number(beside):
     finally:
         own_program.os.kill = real
     keeper = Keeper(loop("mixed"))
+    until(lambda: size(place("mixed")) > 0)
     own = keeper.program
     try:
         for name, changed in (
@@ -488,7 +500,7 @@ def wrong_number(beside):
                 keeper.hold(1)
                 check(f"the keeper refuses another {name}", False)
             except NotOurs:
-                check(f"the keeper refuses another {name}", moves(place("mixed")))
+                check(f"the keeper refuses another {name}", goes_on(place("mixed")))
         keeper.program = own
         for seconds in (0, -1, 60):
             try:
@@ -559,6 +571,21 @@ def ends_itself():
         check("a program that ended itself is never held", own.close())
 
 
+def ended_early():
+    silent = {}
+    for moment in ("at once", "after its first line"):
+        silent[moment] = 0
+        for turn in range(10):
+            file = place(f"early {moment} {turn}")
+            child = subprocess.Popen(["/bin/bash", "-c", TICKS, "ticks", file])
+            if moment != "at once":
+                until(lambda: size(file) > 0)
+            child.send_signal(signal.SIGTERM)
+            child.wait()
+            silent[moment] += size(file + ".end") == 0
+    print("asked to end, but without a word, of 10 each:", silent, flush=True)
+
+
 def guarded(work):
     try:
         work()
@@ -582,6 +609,7 @@ try:
     guarded(lambda: wrong_number(neighbor))
     guarded(collected_number)
     guarded(without_keeper)
+    ended_early()
     parts = [
         normal_way, keeper_ends, other_ends, time_limit, ends_itself, not_recognized,
         script_ends_at_once, both_end,
@@ -596,7 +624,7 @@ try:
     for thread in threads:
         thread.join()
     check("the program beside them was never halted", halts == [])
-    check("the program beside them still runs", moves(beside) and neighbor.is_running)
+    check("the program beside them still runs", goes_on(beside) and neighbor.is_running)
 finally:
     done.set()
     watcher.join()
