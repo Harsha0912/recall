@@ -35,7 +35,7 @@ Everything Recall deletes by date or for space: the age limits, the storage limi
 
 Recall checks and saves the date 10 minutes after it opens, then once an hour. While it waits it checks every minute, and saves less often. After a restart, also one for a macOS update, it can't measure how long it was closed, so that time counts as a jump. A gap of up to 2 days is normal, and counts as waiting, also if the date is wrong by that much. A longer one is added to what the date is already ahead, also during a wait. So a wrong date by more than 2 days after a real weekend off can't pass as time that was waited.
 
-- **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened, also one from an earlier history that this database doesn't list. For those it uses the start of the recording, because a file copied without its dates only tells the day.
+- **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened, also one from an earlier history that this database doesn't list. For those it uses the start of the recording, because a file copied without its dates only tells the day. After a restore they count only if the database lists nothing.
 - **From a newer version:** it reads the fields it knows.
 - **Can't be saved:** it waits in memory and tries again. If Recall also restarts and has already recorded under the wrong date, it can't notice the jump any more.
 - **An older Recall ran in between:** the expected date is old, so there may be one wait too many.

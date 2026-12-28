@@ -7,7 +7,7 @@ Recall runs one privacy check of the listed apps and windows at a time. If a che
 Now Recall keeps trying while the call is still approved. This applies only when a start is refused because an older check is still running.
 
 - **Nothing is recorded while it waits.** Every try that gets through runs its own new privacy check, and Recall keeps only sound from after that check began.
-- **The approval is the call's own.** Waiting doesn't extend it. It still needs the meeting check to confirm the same app about once a second, and it still ends 2.5 seconds after the last confirmation.
+- **The approval is the call's own.** Waiting doesn't extend it. It still needs the meeting check to confirm the same app about once a second, and it still ends 2.5 seconds after the last confirmation. Since December 23, [an unclear moment](2026-12-23-keep-a-calls-sound-through-an-unclear-moment.md) in a Teams, Webex or Zoom call can extend it, to less than 7.5 seconds after the last confirmation.
 - **Privacy stops still win.** A pause, Stop, sleep, quit, missing permission, or the app closing ends the approval, so no later try can start. Every start for a call now looks for a saved pause first, even one the recorder hasn't been told about yet. A lock ends the approval too, even if the Mac is unlocked before the next try. An excluded app or a private window is caught by the new check.
 - **The menu says it's waiting** to record the app's sound, with the usual warning, instead of saying it's recording.
 - **The review says it's incomplete,** because the start of the call was missed.

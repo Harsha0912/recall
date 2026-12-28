@@ -34,9 +34,9 @@ A request that carries a launch ID is acted on only by the app with that launch 
 - When upgrading from an older copy for the first time, the installer still uses the AppKit request. Only an installed copy with this change and a matching build stamp can accept the new request. A build from a source ZIP has no stamp.
 - Any other `RecallApp` the user runs, such as a test copy, turns the new route off for that update.
 - Run by hand, `--app-pid` does not look for other running copies. The installer does.
-- If the command asks and the app does not quit within 60 seconds, nothing is replaced and the AppKit request is not sent as well. A missed request costs a rerun. A second request could reach an app that is already saving.
+- If the command asks and the app does not quit within 80 seconds, nothing is replaced and the AppKit request is not sent as well. A missed request costs a rerun. A second request could reach an app that is already saving.
 - The command uses the data folder from the installer's environment. If the running app uses another folder, the status does not match and the AppKit request is used.
-- Another `recall` command that writes a request in the same moment can replace the quit request. The installer then stops after 60 seconds as before.
+- Another `recall` command that writes a request in the same moment can replace the quit request. The installer then stops after 80 seconds.
 - Ad hoc signature checks confirm that the copy is intact, not who built it.
 - Unit tests and the install script tests use fake tools. The real proof is a run of the installer against a running test copy, through the sandboxed AppKit stand-in and a normal session.
 
