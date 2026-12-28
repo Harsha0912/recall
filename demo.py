@@ -522,10 +522,10 @@ def hear_hello(memory):
     while "system recording" not in lines("Audio") and time.time() - began < 90:
         time.sleep(1)
     say("  SOUND", lines("Audio"), f"after {time.time() - began:.0f} s")
-    for way in ("app", "app", "app", "app", "afplay", "afplay"):
+    for way in ("afplay",) * 6:
         sound["way"] = way
         start, stop = play("hello")
-        while time.time() - stop < 40:
+        while time.time() - stop < 30:
             try:
                 text = " ".join(entry["text"] for entry in memory.call("get_transcript", since=utc(start - 5), limit=50)["entries"])
                 if sum(plain(word) in plain(text) for word in ("morning", "test", "microphone")) >= 2:
@@ -622,10 +622,21 @@ def main():
         say(f"  {remark['id']} words after {remark.get('words_after')} screen after {remark.get('screen_after')} picture after {remark.get('said_after')} | off {round(asked['taken'] - remark['began'], 1) if asked.get('taken') else asked.get('error')} pages {asked.get('pages')} dark {asked.get('dark')} | {' '.join(entry['text'] for entry in words)[:170]!r}")
     result = {"run": f"grok-{SAMPLING}-{TURN}", "steady": SAMPLING == "on", "macos": run("/usr/bin/sw_vers", "-productVersion")[1], "monitors": 1, "voice": voice, "way": "the Mac's own sound, Call Mode, " + sound["way"], "zero": zero, "first": first, "cut": cut, "problems": problems, "remarks": shaped, "pictures": {"main": [round(one, 1) for one in pictures]}, "dropped": dropped, "switches": stage.switches}
     for remark in PLAN["remarks"]:
-        for row in remark.get("drawn", "").split("/"):
+        for row in remark.get("drawn", "").split("/")[4:14]:
             if row:
-                say(f"DRAWN {remark['id']} {row}")
+                say(f"DRAWN {remark['id']} {row[18:44]}")
+    result["holes"] = [[round(a, 1), round(b, 1)] for a, b in zip(pictures, pictures[1:]) if b - a > 3]
+    result["count"], result["pictures"] = len(pictures), {}
+    for one in shaped:
+        one["frames"] = {name: [asks[-1]] + [ask for ask in asks[:-1] if ask.get("page") == asks[-1].get("page") and ask.get("taken") == asks[-1].get("taken")][:1] for name, asks in one["frames"].items() if asks}
+        for lists in ("transcript", "timeline"):
+            for answer in one[lists]:
+                for entry in answer["answer"]["entries"]:
+                    entry["text"] = entry["text"][:200]
+                    if lists == "timeline":
+                        entry.pop("stream", None)
     text = json.dumps(result, separators=(",", ":"), default=str)
+    say("CHARACTERS", len(text))
     for at in range(0, len(text), 380):
         say("RUN|" + text[at:at + 380])
     say("QUIT ON PURPOSE", int(time.time()))

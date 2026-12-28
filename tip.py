@@ -24,6 +24,14 @@ def front():
     return run("/usr/bin/lsappinfo", "info", "-only", "name", run("/usr/bin/lsappinfo", "front")[1])[1].split("=")[-1].strip('" ')
 
 
+def busy(seconds):
+    until = time.time() + seconds
+    while time.time() < until:
+        busy.turn += 1
+        busy.mouse.ask(f"move {600 + busy.turn % 40} {400 + busy.turn % 30}")
+        time.sleep(min(0.5, max(0, until - time.time())))
+
+
 def go(name):
     run("/usr/bin/open", "-a", name)
     for _ in range(40):
@@ -45,8 +53,8 @@ def look(since, until):
     return [(entry.get("windowTitle") or "", unix(entry["startedAt"])) for entry in page["entries"] if entry.get("kind") == "screen"]
 
 
-def judge(case, since, arrived, until, note=""):
-    time.sleep(max(0, until + 4 - time.time()))
+def judge(case, since, arrived, until, note="", hands=True):
+    busy(max(0, until + 4 - time.time())) if hands else time.sleep(max(0, until + 4 - time.time()))
     seen = look(since, until)
     pages = [at for title, at in seen if "Garden Shop" in title]
     asked.append({"case": case, "since": since, "arrived": arrived, "until": until, "found": bool(pages)})
@@ -66,26 +74,27 @@ def main():
     time.sleep(20)
     say("OPENED front", front(), "saved so far", [(title, round(at - opened, 1)) for title, at in look(opened - 15, time.time())])
     say(demo.lines("Screen text"))
-    time.sleep(max(0, opened + 180 - time.time()))
+    busy.mouse, busy.turn = demo.Talker("mouse", demo.BOARD, "mouse"), 0
+    busy(max(0, opened + 75 - time.time()))
     for _ in range(3):
         since = time.time()
-        judge("1 nobody switches", since, None, since + 20)
-    for stay in (1, 3, 10, 3, 10, 1, 10, 1, 3):
+        judge("1 nobody switches, mouse moves", since, None, since + 15)
+    for stay in (1, 3, 5, 10, 3, 5, 1, 10, 5, 3, 1, 10, 3, 5, 3, 5):
         left = go("TextEdit")
         since = (left or time.time()) + 0.2
-        time.sleep(max(0, (left or time.time()) + stay - time.time()))
+        busy(max(0, (left or time.time()) + stay - time.time()))
         arrived = go("Google Chrome")
-        judge(f"2 TextEdit for {stay} s", since, arrived, (arrived or time.time()) + 15, f"really {arrived - left:.1f} s" if arrived and left else "SWITCH FAILED")
+        judge(f"2 TextEdit for {stay} s, mouse moves", since, arrived, (arrived or time.time()) + 15, f"really {arrived - left:.1f} s" if arrived and left else "SWITCH FAILED")
     for stay in (3, 10, 10):
         since, said = settings(app)
-        time.sleep(stay)
+        busy(stay)
         arrived = go("Google Chrome")
         judge(f"3 Recall's Settings for {stay} s", since, arrived, (arrived or time.time()) + 15, said)
     for _ in range(3):
         since = time.time()
         time.sleep(2)
         said = run(WORK / "watch-helper", "keys", "down,down,down,down,down,down")[1]
-        judge("4 scrolled a little", since, None, since + 20, f"{said} front {front()}")
+        judge("4 scrolled a little, mouse moves", since, None, since + 20, f"{said} front {front()}")
     say("ALL AGAIN AT THE END")
     for one in asked:
         pages = [at for title, at in look(one["since"], one["until"]) if "Garden Shop" in title]
