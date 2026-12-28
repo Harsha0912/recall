@@ -38,9 +38,12 @@ final class Stage: NSObject, NSApplicationDelegate {
 
     func turn() {
         var seed = UInt64(slide + 11)
+        let parts = "ba de fi go lu mo ne pa ri so tu va we zi ka lo me nu".split(separator: " ")
         let words = (0..<16).map { _ -> String in
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return nouns[Int((seed >> 33) % UInt64(nouns.count))]
+            (0..<3).map { _ -> String in
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return String(parts[Int((seed >> 33) % UInt64(parts.count))])
+            }.joined()
         }
         text?.string = "Slide \(1000 + slide) shows " + words.joined(separator: " ")
         print("SLIDE \(1000 + slide) \(Date().timeIntervalSince1970)")

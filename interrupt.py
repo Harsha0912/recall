@@ -15,15 +15,16 @@ SENTENCES = 230
 if subprocess.run(["/usr/sbin/sysctl", "-n", "kern.hv_vmm_present"], capture_output=True, text=True).stdout.strip() != "1" or os.environ.get("RECALL_CLOUD_JOB") != "1":
     sys.exit("Only for a throwaway cloud Mac.")
 
-LIMITS = """LIMITS, written before the first run
+LIMITS = """LIMITS, written before the first run. Rules 1, 2, 4 and 7 corrected after it, because the readme says: a pause throws away the open sound, clips of the last minute still waiting for words, and the video in progress; a lock turns Call Mode off
  a run counts only if at least 90% of the sentences before the first interruption are saved
- 1 pause, lock, quit, app swapped: a sentence that ended 5 s or more before it is missing = BAD
- 2 after resume or unlock the first new sentence starts later than 10 s, after opening again later than 20 s = BAD (5 s more allowed, because a sentence comes every 5 s)
+ recorded = the words are saved, or a saved clip covers the sentence. It's looked up right before each interruption and at the end
+ 1 lock, quit, app swapped: a sentence that ended 5 s or more before it is missing = BAD. Pause: only counted
+ 2 after resume or unlock (Call Mode switched on again) the first new sentence starts later than 10 s, after opening again later than 20 s = BAD (5 s more allowed, because a sentence comes every 5 s)
  3 crash (killed): a sentence that ended 35 s or more before it is missing = BAD; less is only counted
- 4 macOS's recorder or sound service restarted, second recorder, busy Mac, display off, full disk: not saving again 30 s after it's over = BAD
+ 4 macOS's recorder or sound service restarted, second recorder, busy Mac, display off, full disk: not saving again 30 s after it's over = BAD. The last 35 s before a pause or crash don't count
  5 a sentence missing during the second recorder or the busy Mac = BAD
  6 the status says recording while no sentence is saved for 15 s or more, outside 1 to 3 = BAD
- 7 no new screen text within 15 s, or no new picture within 20 s after going on = BAD"""
+ 7 no new screen text within 15 s, or no new picture within 20 s after going on = BAD. Pictures only if the video could be saved, so not before a pause or crash"""
 
 
 def say(*parts):
@@ -106,6 +107,7 @@ def voices():
 
 ENV = dict(os.environ, RECALL_DATA_DIR=str(DATA), RECALL_MODELS_DIR=str(OUT / "models"), RECALL_KEYCHAIN_SERVICE="cuttest.recall", RECALL_TEST_HOOKS="1")
 recall, menu, scenes = None, [], []
+kept_so_far = {}
 
 
 def command(*parts, limit=40):
@@ -186,6 +188,17 @@ def has(row, words):
     return sum(noun in near for noun in nouns(number)) >= 2
 
 
+def collect(start):
+    for key, rows in saved(start, time.time()).items():
+        known = kept_so_far.setdefault(key, [])
+        known.extend(row for row in rows if row not in known)
+
+
+def sources():
+    lines = [line.strip() for part in status().get("sources") or [] for line in part.splitlines()]
+    return " | ".join(line[:150] for line in lines if line.startswith(("Audio:", "system audio", "Visual record:")) and "surveys" not in line)[:380]
+
+
 def arrival(name, moment, limit=50):
     done = [row for row in spoken() if row[2] < moment - 0.3]
     if not done:
@@ -198,23 +211,24 @@ def arrival(name, moment, limit=50):
     say(f"ARRIVAL {name}: the last whole sentence (it ended {moment - row[2]:.1f} s before) can't be read after {limit} s")
 
 
-def scene(name, kind, during, after=42):
+def scene(name, kind, during, after=60):
     need = 110 + after
     if left() < need:
         return say("SKIPPED", name, "no time left")
     say(f"SCENE {name} at {time.time() - BEGAN:.0f} s, menu bar: {out(STAGE, 'menu', recall.pid, limit=15)[:160]}")
+    collect(BEGAN)
     off = time.time()
     on = during() or time.time()
     scenes.append((name, kind, off, on))
-    time.sleep(max(0, after - (time.time() - on)))
+    for wait in (6, 25, after - 2):
+        time.sleep(max(0, wait - (time.time() - on)))
+        say(f"   {time.time() - on:.0f} s after: {sources()}")
 
 
 def pause(seconds):
     def run():
         began = time.time()
         say("  ", command("pause")[:100].replace("\n", " "))
-        if seconds > 20:
-            arrival("pause", began, seconds)
         time.sleep(max(0, began + seconds - time.time()))
         now = time.time()
         command("resume")
@@ -237,6 +251,9 @@ def lock():
     time.sleep(10)
     now = time.time()
     say("  ", command("debug", "simulate", "unlock")[:150].replace("\n", " "))
+    time.sleep(1)
+    now = time.time()
+    say("  Call Mode on again:", command("call-mode", "on")[:120].replace("\n", " "))
     return now
 
 
@@ -344,7 +361,7 @@ def full_disk():
 
 
 PLANS = {
-    "stop": [("pause 35 s", "pause", pause(35)), ("restart", "open", restart), ("crash", "crash", crash), ("lock (simulated)", "pause", lock), ("6 short pauses", "pause", pause_often), ("app swapped", "open", swap), ("second crash", "crash", crash), ("pause 3 s", "pause", pause(3))],
+    "stop": [("restart", "open", restart), ("pause 20 s", "pause", pause(20)), ("lock (simulated)", "lock", lock), ("pause 3 s", "pause", pause(3)), ("crash", "crash", crash), ("6 short pauses", "pause", pause_often), ("app swapped", "open", swap), ("pause 10 s", "pause", pause(10)), ("second crash", "crash", crash), ("second restart", "open", restart)],
     "mac": [("second recorder 20 s", "beside", second_recorder), ("busy Mac 45 s", "beside", busy), ("full disk 35 s", "mac", full_disk), ("second recorder again", "beside", second_recorder), ("display off 10 s", "mac", display)],
     "service": [("macOS's recorder restarted", "mac", recorder_restart), ("macOS's sound service restarted", "mac", sound_restart), ("macOS's recorder restarted again", "mac", recorder_restart), ("restart", "open", restart), ("macOS's sound service restarted again", "mac", sound_restart)],
 }
@@ -354,20 +371,22 @@ if PLAN == "service" and os.environ.get("GITHUB_ACTIONS") != "true":
 
 def judge(first):
     end = time.time()
-    found = saved(first - 5, end)
+    collect(BEGAN)
+    found = {key: [row for row in rows if (row[1] if key in ("clips", "words", "video") else row[0] if key == "moments" else row) >= first - 5] for key, rows in kept_so_far.items()}
     words, bad = found.get("words", []), 0
     rows, shown, frames = spoken(), slides(), sorted(found.get("frames", []))
     seen = {m.group(1): at for at, text, _ in found.get("moments", []) if (m := re.search(r"Slide (\d{4})", text))}
     texts = sorted(at for name, at in shown if name in seen)
-    good = {row[0]: has(row, words) for row in rows}
+    covered = lambda row: any(a <= row[1] + 0.5 and b >= row[2] - 0.5 for a, b in found.get("clips", []))
+    good = {row[0]: has(row, words) or covered(row) for row in rows}
     base = [row for row in rows if first <= row[1] and row[2] < scenes[0][2] - 2]
     share = sum(good[row[0]] for row in base) / max(1, len(base))
     if not PUBLIC:
         say(f"BASE {share:.0%} of {len(base)} sentences, {len(found.get('clips', []))} clips, {len(words)} texts, {len(found.get('moments', []))} screen texts, {len(frames)} pictures, {len(found.get('video', []))} videos")
-    silent = [each for each in scenes if (each[1] == "pause" and "short" not in each[0]) or "display" in each[0]]
+    silent = [each for each in scenes if each[1] == "lock" or (each[1] == "pause" and "short" not in each[0]) or "display" in each[0]]
     kept = []
     for name, _, off, on in silent:
-        kept += [(name, "sentence", round(r[1] - off, 1)) for r in rows if r[1] >= off + 4 and r[2] <= on - 4 and good[r[0]]]
+        kept += [(name, "sentence", round(r[1] - off, 1)) for r in rows if r[1] >= off + 4 and r[2] <= on - 4 and has(r, words)]
         kept += [(name, "sound", round(a - off, 1), round(b - off, 1)) for a, b in found.get("clips", []) if min(b, on) - max(a, off) > 3]
         kept += [(name, "picture", round(at - off, 1)) for at in frames if off + 3 < at < on - 1]
         kept += [(name, "screen text", round(at - off, 1)) for at, _, _ in found.get("moments", []) if off + 3 < at < on - 1]
@@ -401,13 +420,13 @@ def judge(first):
         say(f"RESULT {name} | off {on - off:.1f} s | {line} | lost before: {[round(x, 1) for x in lost]} s before the end | speech again after {show(again)}, {len(gone)} of {len(after)} later ones missing | screen text again after {show(text)} | last picture {show(last_picture)} before, next {show(picture)} after")
         for at, state, message in [m for m in menu if off - 1 <= m[0] < until][:7]:
             say(f"   status {at - off:+.1f} s: {state} {message}")
-        limit = 35 if kind == "crash" else 5
+        limit = {"crash": 35, "pause": 999}.get(kind, 5)
         if any(x >= limit for x in lost):
             wrong(3 if kind == "crash" else 1, name, f"{sum(x >= limit for x in lost)} sentences lost that ended {limit} s or more before")
-        wait = {"pause": 10, "open": 20, "crash": 20}.get(kind, 30)
+        wait = {"pause": 10, "lock": 10, "open": 20, "crash": 20}.get(kind, 30)
         if again is None or again > wait + 5:
-            wrong(2 if kind in ("pause", "open", "crash") else 4, name, f"speech again after {show(again)}")
-        near = 0 if index + 1 == len(scenes) else 35 if scenes[index + 1][1] == "crash" else 5
+            wrong(2 if kind in ("pause", "lock", "open", "crash") else 4, name, f"speech again after {show(again)}")
+        near = 0 if index + 1 == len(scenes) else 35 if scenes[index + 1][1] in ("crash", "pause") else 5
         late = [r for r in gone if r[1] - on > wait + 5 and r[2] < until - near]
         if late:
             wrong(4, name, f"{len(late)} sentences missing later, {[round(r[1] - on) for r in late][:12]} s after")
@@ -415,10 +434,10 @@ def judge(first):
             wrong(5, name, f"{len(missing)} sentences missing meanwhile")
         if text is None or text > 15:
             wrong(7, name, f"screen text again after {show(text)}")
-        if picture is None or picture > 20:
+        if (index + 1 == len(scenes) or scenes[index + 1][1] not in ("crash", "pause")) and (picture is None or picture > 20):
             wrong(7, name, f"pictures again after {show(picture)}")
     states = [(at, state, menu[k + 1][0] if k + 1 < len(menu) else end) for k, (at, state, _) in enumerate(menu)]
-    calm = lambda row: not any(off - 5 <= row[2] and row[1] <= on + {"pause": 15, "open": 25, "crash": 25}.get(kind, 0) for _, kind, off, on in scenes)
+    calm = lambda row: not any(off - {"pause": 75, "crash": 35}.get(kind, 5) <= row[2] and row[1] <= on + {"pause": 15, "lock": 15, "open": 25, "crash": 25}.get(kind, 0) for _, kind, off, on in scenes)
     run = []
     for row in [r for r in rows if first <= r[1] and r[2] < end - 50] + [None]:
         if row and not good[row[0]] and calm(row) and any(state == "recording" and a <= row[1] and row[2] <= b for a, state, b in states):
@@ -495,7 +514,7 @@ def main():
     judge(first)
     stage.kill()
     log = (OUT / "app.log").read_text(errors="replace").strip()
-    say("APP LOG", log[-300:].replace("\n", " | ") if log else "empty")
+    say("APP LOG", len(log) if PUBLIC else log[-300:].replace("\n", " | "), "characters" if PUBLIC else "")
     try:
         watcher.wait(max(5, left()))
     except subprocess.TimeoutExpired:
