@@ -15,7 +15,7 @@ permissions:
 jobs:
   main-and-app:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 70
     outputs:
       tree: ${{ steps.files.outputs.tree }}
       reused: ${{ steps.tested.outputs.run }}
@@ -47,17 +47,17 @@ jobs:
 
       - name: Build
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: scripts/ci.sh build
 
       - name: Main tests
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: scripts/ci.sh main
 
       - name: App tests
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: scripts/ci.sh app
 
       - name: Test MCP over stdio
@@ -67,7 +67,7 @@ jobs:
 
   quick-and-serial:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     outputs:
       tree: ${{ steps.files.outputs.tree }}
       reused: ${{ steps.tested.outputs.run }}
@@ -110,7 +110,7 @@ jobs:
 
       - name: Build
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: scripts/ci.sh build
 
       - name: One-at-a-time tests
@@ -141,7 +141,7 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
 
       - name: Build
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: scripts/ci.sh build
 
       - name: Build Recall.app

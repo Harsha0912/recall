@@ -8,15 +8,15 @@ It can happen when someone removes or moves `recall.db` to get past an error, wh
 
 ## Decision
 
-**A file is a leftover only if this history already existed when it was made.** macOS keeps a creation date for `recall.db`, so nothing new is stored. When Recall builds its tables in a file that was empty, it sets that date to now, or to just after the newest recording or database copy in the folder if the Mac's clock is behind.
+**A file is a leftover only if this history already existed when it was made.** macOS keeps a creation date for `recall.db`, so nothing new is stored. After a restore, its time counts if it is later. When Recall builds its tables in a file that was empty, it sets that date to now, or to just after the newest recording or database copy in the folder if the Mac's clock is behind.
 
 A recording counts as older if its creation date, its last change or the day in its folder name is before that date. When these disagree, Recall keeps the file.
 
 A check for "the database lists no recordings" is not enough. One new recording would switch it off, and it can't tell a lost history from one where everything was deleted on purpose.
 
-A history restored from a full backup is a new file with old recordings in it. So the restore gives it [the creation date the old one had](2026-12-21-back-up-the-database-in-parts-and-restore-only-to-an-empty-mac.md).
+A history restored from a full backup is a new file with old recordings in it. The database lists those, so its creation date doesn't matter for them. Someone may also put recordings back by hand that the backup doesn't know. So for unlisted files the restore counts as the beginning, see [the note on them](2026-12-25-keep-recordings-put-back-after-a-restore.md).
 
-After deleting everything on purpose, files that could not be removed are newer than the database, so they still go.
+After deleting everything on purpose, files that could not be removed are newer than the database, so they still go. On a restored Mac that holds only for what it recorded more than about two days later.
 
 What happens to the older recordings:
 
@@ -32,7 +32,7 @@ If the history disappears while Recall opens or upgrades it, Recall stops instea
 
 ## Limits
 
-- An older copy of `recall.db` put back by hand keeps its old creation date. Recordings made since that copy are then leftovers and are deleted, as the README says about restoring a copy.
+- An older copy of `recall.db` put back by hand keeps its old creation date. Recordings made since that copy are then leftovers and are deleted, as the README says about restoring a copy. On a restored Mac, those from before the restore stay.
 - Right after the folder was copied without its file dates, Delete Recent can't tell the recordings of the last two days or so apart. It then deletes all of them, even for the last 5 minutes.
 - If a recording or a database copy was made while the Mac's clock was far ahead, the new history gets that late date. The menu warning and the database copies then stay longer.
 - On a drive that can't set a file's creation date, Recall may not start a new history while there are recordings. Nothing is deleted then.

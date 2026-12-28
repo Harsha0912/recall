@@ -13,7 +13,7 @@ What stays in memory:
 - lines the person reworded, without the original quote
 - for each quote, its place, its checkbox and which transcript line it came from, without its words
 
-Quotes are read again from the history after the unlock, through the current hide rules. A quote or reworded line whose transcript line is now hidden or gone is left out, and the page says so, also after another lock. Notes can't be copied until the quotes have loaded, so a failed load never copies half a page. Calendar suggestions the person didn't change are left out, and the page says how to add them again. If Calendar access was removed, changed suggestions are left out too, with the same message.
+Quotes are read again from the history after the unlock, through the current hide rules. A quote or reworded line whose transcript line is now hidden or gone is left out, and the page says so, also after another lock. Notes can't be copied until the quotes have loaded, so a failed load never copies half a page. The one exception is a missing settings file: then the typed part can be copied, and the page says what is left out and stays open. Calendar suggestions the person didn't change are left out, and the page says how to add them again. If Calendar access was removed, changed suggestions are left out too, with the same message.
 
 Untouched notes, and notes whose exact text is still on the clipboard, are not kept.
 
@@ -28,7 +28,7 @@ Untouched notes, and notes whose exact text is still on the clipboard, are not k
 - A page that comes back opens in front of other windows, even if it was behind them, and can show on a shared screen. A minimized page stays minimized, unless a quit or **Review Last Meeting…** brings it back. If too little of its title bar would be on a screen, Recall centers it. That can also happen when an external display is slow to return.
 - After a very short lock Recall may be unable to confirm the unlock. The page then waits for the next full lock and unlock, and quitting before that loses the edits.
 - If something quits Recall after the screen comes on but before macOS reports a late lock, the page can show until Recall notices the lock.
-- If Recall's settings or control file can't be read after the unlock, the page stays closed and **Review Last Meeting…** does nothing until the file can be read. Quitting before that loses the edits without asking.
+- If Recall's settings or control file can't be read after the unlock, the page stays closed and **Review Last Meeting…** does nothing until the file can be read. Quitting before that loses the edits without asking. A missing settings file is different: the page comes back, see `2026-12-24-a-missing-settings-file.md`.
 - If the control file couldn't be read when the page opened, or was removed since, and history was ever deleted before, a lock can drop the edits. Recall can't tell whether that delete came later.
 - Updates wait while edits are kept. Any other quit before the unlock loses them, because the page isn't there to ask. So do a crash and Force Quit.
 
