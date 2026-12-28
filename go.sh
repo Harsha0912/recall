@@ -21,9 +21,9 @@ cp -R build/Recall.app "$w/Recall.app"
 echo "BUILT $(git rev-parse HEAD) after $(($(date +%s) - began)) s"
 safari() { pgrep -x Safari > /dev/null && echo "SAFARI OPEN $1" || echo "NO SAFARI $1"; }
 safari "before the test"; pkill -9 -x Safari; sleep 1; safari "at the start"
-cd "$w"
-/bin/bash "$TOOLS/watch-recall.sh" "$OUT/watch" $((began + 1375 - $(date +%s))) > "$OUT/watch.txt" 2>&1 & watcher=$!
-/usr/bin/caffeinate -d -i /usr/bin/python3 -B "$TOOLS/demo.py" "$w" "$steady" "$turn" $((began + 1270)) 2>&1
+cd "$w"; built=$(date +%s)
+/bin/bash "$TOOLS/watch-recall.sh" "$OUT/watch" 1105 > "$OUT/watch.txt" 2>&1 & watcher=$!
+/usr/bin/caffeinate -d -i /usr/bin/python3 -B "$TOOLS/demo.py" "$w" "$steady" "$turn" $((built + 1000)) 2>&1
 code=$?
 safari "at the end"
 echo "DEMO CODE $code after $(($(date +%s) - began)) s"
