@@ -202,9 +202,11 @@ class Block:
 
     def do_switch(self, hands):
         step = 0
-        pause = {"fast": 1.2, "slow": 12}.get(self.way, 4)
+        pause = float(self.way) if self.way.isdigit() else {"fast": 1.2, "slow": 12}.get(self.way, 4)
+        self.visits = []
         while self.left() > pause + 1:
             turn, mark = step % 3, f"{self.kind}{self.way}m{step:03d}z"
+            left = time.time()
             hands("focus " + [EDITOR, WEB, SHELL][turn])
             if turn == 0:
                 hands("type " + mark + " ")
@@ -215,6 +217,7 @@ class Block:
                 hands("key 36")
                 hands("move 640 420")
                 self.marks.append(mark)
+            self.visits.append((left, time.time() + (1 if turn == 1 else 0), "page" if turn == 1 else "app"))
             step += 1
             self.rest(pause)
         self.steps = step
@@ -447,6 +450,16 @@ def report(block, recall, lines, pace):
     for length, at, number in sorted(gaps, reverse=True)[:8]:
         why = drops(lines, at - 0.5, at + length + 2.5)
         say(f"  GAP {length:.1f} s screen {number} at +{at - block.start:.0f} {dict(why)}")
+    visits = getattr(block, "visits", [])
+    if len(visits) > 2:
+        blind, unseen = [], collections.Counter()
+        for (_, ready, what), (leaving, _, _) in zip(visits, visits[1:]):
+            shown = [at + 0.5 for at in saved if ready - 0.5 <= at + 0.5 <= leaving + 0.5]
+            unseen[what] += not shown
+            unseen[what + "s"] += 1
+            blind.append(leaving - max(shown, default=ready))
+        blind.sort()
+        say(f"  SWITCHES {len(blind)} seconds without a picture before leaving: middle {blind[len(blind) // 2]:.1f}, worst {blind[-1]:.1f}, over 2 s {sum(b > 2 for b in blind)}; never in a picture: {unseen['page']} of {unseen['pages']} pages, {unseen['app']} of {unseen['apps']} other visits")
     for change, what in getattr(block, "changes", []):
         after = [round(min((at - change for at in of[one] if at > change), default=-1), 1) for one in screens]
         say(f"  CHANGE {what} at +{change - block.start:.0f}, first picture after it by screen {after}")
@@ -475,6 +488,7 @@ PLANS = {
     "titles": [("title.fixed", 90), ("title.spin", 90), ("title.star", 60), ("title.slash", 60), ("title.dots", 60), ("title.words", 90), ("title.programs", 90), ("title.spin4", 60), ("title.programs4", 60), ("title.fixed4", 60)],
     "use": [("switch", 120), ("switch.slow", 120), ("tabs", 110), ("tips", 110), ("apps", 80), ("hide", 80), ("full", 80)],
     "chrome": [("switch", 120), ("switch.slow", 120), ("tabs", 110), ("tips", 110), ("hide", 80), ("full", 80), ("page.count", 60)],
+    "pace": [("switch.2", 60), ("switch.4", 100), ("switch.7", 140), ("switch.12", 180), ("switch.30", 215)],
     "two": [("title.fixed", 60), ("switch", 100), ("tips", 80), ("apps", 70), ("title.programs", 60), ("size", 120), ("plug", 160), ("title.fixed", 45)],
     "load": [("switch.fast", 90), ("switch.busy", 120), ("switch.crowd", 120), ("page.count", 60), ("page.blink", 60), ("away", 150), ("title.fixed", 60)],
 }
