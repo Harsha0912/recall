@@ -205,6 +205,15 @@ class Block:
     def rest(self, seconds):
         time.sleep(max(0, min(seconds, self.left())))
 
+    def stay(self, hands, seconds):
+        until = time.time() + max(0, min(seconds, self.left()))
+        step = 0
+        while time.time() < until - 1:
+            time.sleep(max(0, min(4, until - time.time())))
+            hands(f"move {700 + step % 2 * 6} {600 + step % 3 * 4}")
+            step += 1
+        time.sleep(max(0, until - time.time()))
+
     def run(self, hands, recall):
         getattr(self, "before_" + self.kind, lambda *_: None)(hands)
         time.sleep(WARM)
@@ -331,11 +340,12 @@ class Block:
         step = 0
         while self.left() > 7:
             name = names[step % len(names)]
+            hands("move 640 700")
             quietly("/usr/bin/open", "-a", name)
-            self.rest(4)
+            self.stay(hands, 4)
             if step % 2:
                 close(name)
-            self.rest(2)
+            self.stay(hands, 2)
             step += 1
         self.steps = step
 
@@ -352,11 +362,11 @@ class Block:
             hands("focus " + WEB)
             self.rest(2)
             hands("key 46 cmd")
-            self.rest(3)
+            self.stay(hands, 3)
             hands("focus " + EDITOR)
             self.rest(1)
             browse()
-            self.rest(3)
+            self.stay(hands, 3)
             step += 1
         self.steps = step
 
@@ -480,7 +490,7 @@ class Block:
             self.did(what)
             began = time.time()
             act()
-            time.sleep(max(0, min(28 - (time.time() - began), self.left())))
+            self.stay(hands, 28 - (time.time() - began))
         self.steps = len(self.events)
 
     def before_calm(self, hands):
