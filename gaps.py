@@ -420,7 +420,8 @@ def report(block, recall, lines, pace):
     seen = {mark: False for mark in block.marks}
     for mark in seen:
         reply = recall.get("/v1/search", q=mark, mode="keyword", kind="screen", limit=3)
-        seen[mark] = mark in json.dumps(reply.get("results") or reply.get("items") or {k: v for k, v in reply.items() if k != "query"})
+        seen[mark] = mark in json.dumps(reply.get("results", []))
+        trouble = trouble or (reply if "results" not in reply else None)
     total = drops(lines, block.start, block.end)
     slow = [float(n) for at, _, text in lines if block.start <= at <= block.end for n in re.findall(r"filter update (\d+\.\d) s", text)]
     say("BLOCK", json.dumps({
@@ -528,7 +529,10 @@ if second:
     second.kill()
     say("MONITOR", (work / "display.log").read_text().strip()[-600:])
 try:
-    say(watcher.communicate(timeout=max(30, float(os.environ["GAP_END"]) - time.time() - 20))[0].strip())
+    watched = watcher.communicate(timeout=max(30, float(os.environ["GAP_END"]) - time.time() - 20))[0].strip()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        watched = "\n".join(line for line in watched.splitlines() if line.startswith(("REPORTS", "FREEZES", "WATCH")))
+    say(watched)
 except subprocess.TimeoutExpired:
     say("WATCH NOT DONE")
     watcher.kill()
