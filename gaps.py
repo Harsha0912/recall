@@ -111,6 +111,17 @@ def close(name):
     quietly("/usr/bin/killall", "-KILL", name)
 
 
+def browse(path=None):
+    where = [BASE + path] if path else []
+    if WEB != "com.google.Chrome":
+        quietly("/usr/bin/open", "-a", "Safari", *where)
+    elif subprocess.run(["/usr/bin/pgrep", "-x", "Google Chrome"], capture_output=True).returncode:
+        quietly("/usr/bin/open", "-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={work}/chrome", *where)
+        time.sleep(4)
+    else:
+        quietly("/usr/bin/open", "-a", "Google Chrome", *where)
+
+
 def terminal(kind, copies=1):
     close("Terminal")
     time.sleep(1)
@@ -185,13 +196,13 @@ class Block:
     def before_switch(self, hands):
         terminal("fixed")
         quietly("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
-        quietly("/usr/bin/open", "-a", "Safari", BASE + "/start")
+        browse("/start")
         time.sleep(4)
         self.load(hands, True)
 
     def do_switch(self, hands):
         step = 0
-        pause = 1.2 if self.way == "fast" else 4
+        pause = {"fast": 1.2, "slow": 12}.get(self.way, 4)
         while self.left() > pause + 1:
             turn, mark = step % 3, f"{self.kind}{self.way}m{step:03d}z"
             hands("focus " + [EDITOR, WEB, SHELL][turn])
@@ -212,7 +223,7 @@ class Block:
         self.load(hands, False)
 
     def before_tabs(self, hands):
-        quietly("/usr/bin/open", "-a", "Safari", BASE + "/start")
+        browse("/start")
         time.sleep(4)
         hands("focus " + WEB)
 
@@ -289,7 +300,7 @@ class Block:
             self.rest(3)
             hands("focus " + EDITOR)
             self.rest(1)
-            quietly("/usr/bin/open", "-a", "Safari")
+            browse()
             self.rest(3)
             step += 1
         self.steps = step
@@ -310,7 +321,7 @@ class Block:
             time.sleep(3)
 
     def before_page(self, hands):
-        quietly("/usr/bin/open", "-a", "Safari", f"{BASE}/{self.way}page")
+        browse(f"/{self.way}page")
         time.sleep(3)
         hands("focus " + WEB)
 
@@ -445,7 +456,7 @@ def first(hands, recall):
     hands("move 333 222")
     say("CHECK pointer moves", hands("where") == "333 222", hands("where"))
     quietly("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
-    quietly("/usr/bin/open", "-a", "Safari", BASE + "/start")
+    browse("/start")
     time.sleep(5)
     say("CHECK switch", hands("focus " + EDITOR), hands("focus " + WEB), hands("focus " + EDITOR))
     hands("click 1000 700")
@@ -462,15 +473,18 @@ def first(hands, recall):
 PLANS = {
     "first": [("title.fixed", 60), ("title.spin", 60), ("switch", 60)],
     "titles": [("title.fixed", 90), ("title.spin", 90), ("title.star", 60), ("title.slash", 60), ("title.dots", 60), ("title.words", 90), ("title.programs", 90), ("title.spin4", 60), ("title.programs4", 60), ("title.fixed4", 60)],
-    "use": [("switch", 120), ("switch.fast", 60), ("tabs", 120), ("tips", 120), ("apps", 90), ("hide", 90), ("full", 90)],
+    "use": [("switch", 120), ("switch.slow", 120), ("tabs", 110), ("tips", 110), ("apps", 80), ("hide", 80), ("full", 80)],
+    "chrome": [("switch", 120), ("switch.slow", 120), ("tabs", 110), ("tips", 110), ("hide", 80), ("full", 80), ("page.count", 60)],
     "two": [("title.fixed", 60), ("switch", 100), ("tips", 80), ("apps", 70), ("title.programs", 60), ("size", 120), ("plug", 160), ("title.fixed", 45)],
-    "load": [("switch", 90), ("switch.busy", 120), ("switch.crowd", 120), ("page.count", 60), ("page.blink", 60), ("away", 150), ("title.fixed", 60)],
+    "load": [("switch.fast", 90), ("switch.busy", 120), ("switch.crowd", 120), ("page.count", 60), ("page.blink", 60), ("away", 150), ("title.fixed", 60)],
 }
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_address[1]}"
 name, _, given = plan.partition("@")
 pace = float(given or 1)
+if name == "chrome":
+    WEB = "com.google.Chrome"
 (work / "note.txt").write_text("Planning notes\n\n")
 say(subprocess.run([HANDS, "access"], capture_output=True, text=True).stdout.strip())
 say("APPS", ", ".join(p.stem for p in pathlib.Path("/Applications").glob("*.app"))[:400])
@@ -523,7 +537,7 @@ try:
 except subprocess.TimeoutExpired:
     say("CHECK quit FAILED, stopping it")
     recall.process.kill()
-for one in ("Terminal", "TextEdit", "Safari", "Clock", "Filler"):
+for one in ("Terminal", "TextEdit", "Safari", "Google Chrome", "Clock", "Filler"):
     close(one)
 if second:
     second.kill()
