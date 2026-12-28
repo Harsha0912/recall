@@ -122,7 +122,22 @@ def browse(path=None):
         quietly("/usr/bin/open", "-a", "Google Chrome", *where)
 
 
+AGENT = """import itertools, subprocess, time
+began = time.time()
+for step, sign in enumerate(itertools.cycle("\u280b\u2819\u2839\u2838\u283c\u2834")):
+    print(f"\x1b]0;{sign} Fix the tests\x07", end="")
+    if step % 10 == 0:
+        subprocess.run(["/usr/bin/git", "--version"], stdout=subprocess.DEVNULL)
+    if step % 20 == 0:
+        print(f"step {step // 20} agentmark{step // 20} compiled another file")
+    if step % 50 == 0:
+        subprocess.run(["/bin/sleep", "1.5"])
+    time.sleep(0.1)
+"""
+
+
 def terminal(kind, copies=1):
+    (work / "agent.py").write_text(AGENT)
     close("Terminal")
     time.sleep(1)
     for copy in range(copies):
@@ -135,6 +150,11 @@ def terminal(kind, copies=1):
             "dots": "S=('' . .. ...); " + title("Thinking${S[$((i % 4))]}"),
             "words": "S=('Reading files' 'Running tests' 'Editing search' 'Thinking hard'); " + title("${S[$((i / 20 % 4))]}"),
             "fixed": "[ $i -gt 0 ] || " + title("Fix the tests"),
+            "third": "S=('Reading files' 'Running tests' 'Editing search' 'Thinking hard'); [ $((i % 10)) != 0 ] || " + title("${S[$((i / 30 % 4))]}"),
+            "sixth": "S=('Reading files' 'Running tests' 'Editing search' 'Thinking hard'); [ $((i % 10)) != 0 ] || " + title("${S[$((i / 60 % 4))]}"),
+            "fifteenth": "S=('Reading files' 'Running tests' 'Editing search' 'Thinking hard'); [ $((i % 10)) != 0 ] || " + title("${S[$((i / 150 % 4))]}"),
+            "shell": "[ $((i % 20)) != 0 ] || /usr/bin/git --version >/dev/null; [ $((i % 40)) != 20 ] || /usr/bin/python3 -c 'import time; time.sleep(0.8)'",
+            "agent": f"exec /usr/bin/python3 -u {work}/agent.py",
             "programs": "[ $((i % 2)) = 1 ] || /usr/bin/git --version >/dev/null; [ $((i % 3)) = 1 ] || /usr/bin/python3 -c 'import time; time.sleep(0.15)'",
         }[kind]
         script.write_text(f"#!/bin/bash\ni=0\nwhile true; do\n  {spin}\n  [ $((i % 20)) != 0 ] || echo \"step $((i / 20)) {kind}mark{copy}x$((i / 20)) compiled another file\"\n  i=$((i + 1))\n  sleep 0.1\ndone\n")
@@ -489,6 +509,7 @@ PLANS = {
     "use": [("switch", 120), ("switch.slow", 120), ("tabs", 110), ("tips", 110), ("apps", 80), ("hide", 80), ("full", 80)],
     "chrome": [("switch", 120), ("switch.slow", 120), ("tabs", 110), ("tips", 110), ("hide", 80), ("full", 80), ("page.count", 60)],
     "pace": [("switch.2", 60), ("switch.4", 100), ("switch.7", 140), ("switch.12", 180), ("switch.30", 215)],
+    "slowtitles": [("title.fixed", 75), ("title.third", 90), ("title.sixth", 90), ("title.fifteenth", 120), ("title.shell", 90), ("title.agent", 90), ("title.dots", 45), ("title.slash", 45), ("title.words", 60)],
     "two": [("title.fixed", 60), ("switch", 100), ("tips", 80), ("apps", 70), ("title.programs", 60), ("size", 120), ("plug", 160), ("title.fixed", 45)],
     "load": [("switch.fast", 90), ("switch.busy", 120), ("switch.crowd", 120), ("page.count", 60), ("page.blink", 60), ("away", 150), ("title.fixed", 60)],
 }
