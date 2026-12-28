@@ -24,7 +24,7 @@ struct SavedCommand: ParsableCommand {
         let words = try database.transcripts.segments(from: start, to: end)
             .map { [$0.startedAt.timeIntervalSince1970, $0.endedAt.timeIntervalSince1970, $0.text] as [Any] }
         let moments = try database.moments.moments(from: start, to: end)
-            .map { [$0.timestamp.timeIntervalSince1970, String($0.text.prefix(60)), $0.bundleID] as [Any] }
+            .map { [$0.timestamp.timeIntervalSince1970, $0.text, $0.bundleID] as [Any] }
         let video = try database.video.segments(from: start, to: end)
             .map { [$0.startedAt.timeIntervalSince1970, $0.endedAt.timeIntervalSince1970] }
         let frames = try database.video.frames(from: start, to: end).map { $0.capturedAt.timeIntervalSince1970 }
