@@ -1,11 +1,9 @@
 {
-  "label": "Recording commands again",
-  "commit": "baec52ab5a33b99f9e9fe5bf044d4735ba04bc19",
+  "label": "one-program",
+  "commit": "0524625653724d58e5ec8e7e0b66db31d43237dd",
   "groups": [],
   "names": [],
   "times": 1,
-  "script": "recording_commands_stop.py",
-  "arguments": [
-    "without"
-  ]
+  "script": "one_program.py",
+  "arguments": []
 }
