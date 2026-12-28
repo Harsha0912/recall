@@ -254,7 +254,7 @@ def pause_often():
 
 def lock():
     say("  ", command("debug", "simulate", "lock")[:150].replace("\n", " "))
-    time.sleep(10)
+    time.sleep(16)
     unlocked["lock (simulated)"] = time.time()
     say("  ", command("debug", "simulate", "unlock")[:150].replace("\n", " "))
     time.sleep(1)
@@ -329,10 +329,13 @@ def busy():
 
 def display():
     out("/usr/bin/pmset", "displaysleepnow")
-    time.sleep(10)
-    now = time.time()
+    time.sleep(16)
+    unlocked["display off 16 s"] = time.time()
     out("/usr/bin/caffeinate", "-u", "-t", "2")
     say("  ", out(STAGE, "access"))
+    time.sleep(2)
+    now = time.time()
+    say("  Call Mode on again:", command("call-mode", "on")[:120].replace("\n", " "))
     return now
 
 
@@ -368,8 +371,8 @@ def full_disk():
 
 PLANS = {
     "early": [("restart", "open", restart, 32), ("pause 8 s soon after the start", "pause", pause(8), 80), ("restart 2", "open", restart, 24), ("pause 8 s soon after the start 2", "pause", pause(8), 80), ("restart 3", "open", restart, 40), ("pause 3 s soon after the start", "pause", pause(3), 80), ("pause 8 s with the model loaded", "pause", pause(8), 70), ("last restart", "open", restart, 60)],
-    "stop": [("restart", "open", restart), ("pause 20 s", "pause", pause(20)), ("lock (simulated)", "lock", lock), ("pause 3 s", "pause", pause(3)), ("crash", "crash", crash), ("6 short pauses", "pause", pause_often), ("app swapped", "open", swap), ("pause 10 s", "pause", pause(10)), ("second crash", "crash", crash), ("second restart", "open", restart)],
-    "mac": [("second recorder 20 s", "beside", second_recorder), ("busy Mac 45 s", "beside", busy), ("full disk 35 s", "mac", full_disk), ("second recorder again", "beside", second_recorder), ("display off 10 s", "mac", display)],
+    "stop": [("restart", "open", restart), ("pause 20 s", "pause", pause(20)), ("lock (simulated)", "lock", lock), ("pause 3 s", "pause", pause(3)), ("crash", "crash", crash), ("6 short pauses", "pause", pause_often), ("app swapped", "open", swap), ("pause 16 s", "pause", pause(16)), ("second crash", "crash", crash), ("second restart", "open", restart)],
+    "mac": [("second recorder 20 s", "beside", second_recorder), ("busy Mac 45 s", "beside", busy), ("full disk 35 s", "mac", full_disk), ("second recorder again", "beside", second_recorder), ("display off 16 s", "mac", display)],
     "service": [("macOS's recorder restarted", "mac", recorder_restart), ("macOS's sound service restarted", "mac", sound_restart), ("macOS's recorder restarted again", "mac", recorder_restart), ("restart", "open", restart), ("macOS's sound service restarted again", "mac", sound_restart)],
 }
 if PLAN == "service" and os.environ.get("GITHUB_ACTIONS") != "true":
@@ -382,7 +385,7 @@ def judge(first):
     found = {key: [row for row in rows if (row[1] if key in ("clips", "words", "video") else row[0] if key == "moments" else row) >= first - 5] for key, rows in kept_so_far.items()}
     words, bad = found.get("words", []), 0
     rows, shown, frames = spoken(), slides(), sorted(found.get("frames", []))
-    seen = {m.group(1): at for at, text, _ in found.get("moments", []) if (m := re.search(r"Slide (\d{4})", text))}
+    seen = {page for _, text, _ in kept_so_far.get("moments", []) for page in re.findall(r"Slide (\d{4})", text)}
     texts = sorted(at for name, at in shown if name in seen)
     covered = lambda row: any(a <= row[1] + 0.5 and b >= row[2] - 0.5 for a, b in found.get("clips", []))
     good = {row[0]: has(row, words) or covered(row) for row in rows}
@@ -391,19 +394,24 @@ def judge(first):
     if not PUBLIC:
         say(f"BASE {share:.0%} of {len(base)} sentences, {len(found.get('clips', []))} clips, {len(words)} texts, {len(found.get('moments', []))} screen texts, {len(frames)} pictures, {len(found.get('video', []))} videos")
     silent = [each for each in scenes if each[1] == "lock" or (each[1] == "pause" and "short" not in each[0]) or "display" in each[0]]
-    kept = []
+    kept, unchecked = [], []
     for name, _, off, on in silent:
         on = unlocked.get(name, on)
         kept += [(name, "sentence", round(r[1] - off, 1)) for r in rows if r[1] >= off + 4 and r[2] <= on - 4 and has(r, words)]
         kept += [(name, "sound", round(a - off, 1), round(b - off, 1)) for a, b in found.get("clips", []) if min(b, on) - max(a, off) > 3]
         kept += [(name, "picture", round(at - off, 1)) for at in frames if off + 3 < at < on - 1]
         kept += [(name, "screen text", round(at - off, 1)) for at, _, _ in found.get("moments", []) if off + 3 < at < on - 1]
+        inside = [(page, at) for (page, at), (_, gone) in zip(shown, shown[1:]) if at > off + 3 and gone < on - 1]
+        kept += [(name, "page", round(at - off, 1)) for page, at in inside if page in seen]
+        if len(inside) < 2:
+            unchecked.append(name)
     if share < 0.9 or (PUBLIC and kept):
         say("RUN DOESN'T COUNT")
         if PUBLIC:
             return
     else:
         say("RUN COUNTS")
+    say("SCREEN TEXT NOT CHECKED in:", unchecked or "nothing, all silences had two pages or more")
     if not PUBLIC:
         say("KEPT while it should be silent:", kept[:12] or "nothing")
 
