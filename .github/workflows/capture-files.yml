@@ -1,0 +1,36 @@
+name: Count open files while capturing
+
+on:
+  push:
+    branches: [test/capture-files]
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          contents="$RUNNER_TEMP/Files.app/Contents"
+          mkdir -p "$contents/MacOS"
+          plutil -create xml1 "$contents/Info.plist"
+          plutil -insert CFBundleIdentifier -string "test.capture-files" "$contents/Info.plist"
+          plutil -insert CFBundleExecutable -string Files "$contents/Info.plist"
+          plutil -insert CFBundlePackageType -string APPL "$contents/Info.plist"
+          plutil -insert LSUIElement -bool true "$contents/Info.plist"
+          xcrun swiftc -O -swift-version 5 Files.swift -o "$contents/MacOS/Files"
+          codesign --force --sign - "$RUNNER_TEMP/Files.app"
+
+      - name: Count
+        run: caffeinate -di "$RUNNER_TEMP/Files.app/Contents/MacOS/Files"
