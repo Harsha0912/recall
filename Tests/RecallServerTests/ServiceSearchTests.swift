@@ -136,6 +136,33 @@ func theQuietTimeReachesTheProcessWithTheSearchModel(limit: Duration?) throws {
 }
 
 @Test(.enabled(if: EmbeddingEngines.isSupported))
+func aSearchModelThatArrivesLaterIsUsed() throws {
+    let root = modelsFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let setup = try setupWithAModel(in: root)
+    let model = setup.folder.url(for: setup.model)
+    try FileManager.default.removeItem(at: model)
+    let search = ServiceSearch.installed(
+        database: try seededDatabase(),
+        setup: setup,
+        quietLimit: .seconds(300)
+    )
+    let copy = try #require(search.reading(try seededDatabase()) as? ServiceSearch)
+    for search in [search, copy] {
+        #expect(search.supportedModes == [.hybrid, .keyword])
+        #expect(search.meaningNote?.contains("is not downloaded yet") == true)
+    }
+
+    try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+
+    for search in [search, copy] {
+        #expect(search.supportedModes == [.hybrid, .keyword, .meaning])
+        #expect(search.meaningNote == nil)
+        #expect((search.engine as? WorkerEmbeddingEngine)?.quietLimit == .seconds(300))
+    }
+}
+
+@Test(.enabled(if: EmbeddingEngines.isSupported))
 func aSearchModelThatWasRemovedIsNotUsed() throws {
     let root = modelsFolder()
     defer { try? FileManager.default.removeItem(at: root) }
