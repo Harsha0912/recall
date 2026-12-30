@@ -332,6 +332,12 @@ delete_remote_keys() {
     fi
 }
 
+stop_unsure() {
+    echo "error: Could not check whether Recall is still running, so nothing was removed." >&2
+    echo "       Quit Recall from its menu and run this again." >&2
+    exit 1
+}
+
 told_about_drive=false
 tell_about_drive() {
     [[ "$told_about_drive" == false ]] || return 0
@@ -433,17 +439,23 @@ if [[ "$data_choice" == "delete" || "$would_ask" == true ]]; then
 fi
 
 if [[ -d "$dest" ]]; then
-    if [[ -n "$(app_pids "$dest")" ]]; then
+    find_recall "$dest" || stop_unsure
+    if [[ -n "$recall_pids" ]]; then
         if [[ "$dry_run" == true ]]; then
             echo "    would quit Recall running from $dest"
         else
-            quit_app "$dest"
+            quit_app "$dest" || stop_unsure
         fi
     fi
 
-    for pid in $(app_pids "$dest" recall); do
+    find_recall "$dest" recall || stop_unsure
+    for pid in $recall_pids; do
         echo "==> Stopping recall (pid $pid), started by an assistant or \`recall server\`"
-        run kill -TERM "$pid" 2>/dev/null || true
+        if [[ "$dry_run" == true ]]; then
+            echo "    would run: kill -TERM $pid"
+        else
+            signal_recall "$dest" "$pid" recall || stop_unsure
+        fi
     done
 
     echo "==> Turning off Start at login"

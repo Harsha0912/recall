@@ -14,21 +14,51 @@ app_pids() {
     pgrep -f -- "$(app_binary_pattern "$1" "${2:-RecallApp}")" || true
 }
 
+find_recall() {
+    local status=0
+    recall_pids="$(pgrep -f -- "$(app_binary_pattern "$1" "${2:-RecallApp}")")" || status=$?
+    [[ $status -le 1 ]]
+}
+
+is_still_recall() {
+    local app="$1" pid="$2" binary="${3:-RecallApp}"
+    [[ "$pid" =~ ^[1-9][0-9]*$ && "$pid" != 1 ]] || return 1
+    find_recall "$app" "$binary" || return 2
+    [[ $'\n'"$recall_pids"$'\n' == *$'\n'"$pid"$'\n'* ]]
+}
+
+signal_recall() {
+    local status=0
+    is_still_recall "$@" || status=$?
+    if [[ $status -eq 0 ]]; then
+        kill -TERM "$2" 2>/dev/null || true
+    fi
+    [[ $status -ne 2 ]]
+}
+
 quit_app() {
-    local app="$1" pid waited
-    for pid in $(app_pids "$app"); do
-        echo "==> Quitting Recall (pid $pid)"
+    local app="$1" pid status waited
+    find_recall "$app" || return 1
+    for pid in $recall_pids; do
+        echo "==> Quitting Recall (pid $pid)" || return 1
+        status=0
+        is_still_recall "$app" "$pid" || status=$?
+        [[ $status -ne 2 ]] || return 1
+        [[ $status -eq 0 ]] || continue
         osascript -l JavaScript -e "ObjC.import('AppKit');
             \$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid).terminate" \
             >/dev/null 2>&1 || true
         waited=0
-        while kill -0 "$pid" 2>/dev/null && [[ $waited -lt 35 ]]; do
-            sleep 1
+        while [[ $waited -lt 35 && $status -ne 1 ]]; do
+            sleep 1 || return 1
             waited=$((waited + 1))
+            status=0
+            is_still_recall "$app" "$pid" || status=$?
         done
-        if kill -0 "$pid" 2>/dev/null; then
-            echo "    Recall did not quit in 35 seconds; sending SIGTERM."
-            kill -TERM "$pid" 2>/dev/null || true
+        [[ $status -ne 2 ]] || return 1
+        if [[ $status -eq 0 ]]; then
+            echo "    Recall did not quit in 35 seconds; sending SIGTERM." || return 1
+            signal_recall "$app" "$pid" || return 1
         fi
     done
 }

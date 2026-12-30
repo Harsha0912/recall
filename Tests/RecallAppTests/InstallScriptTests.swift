@@ -1594,6 +1594,74 @@ func uninstallSaysWhatStaysOnGoogleDrive(file: String, text: String) async throw
     #expect(!sandbox.exists(sandbox.link))
 }
 
+@Test(arguments: [
+    "moved", "stillRecall", "invalid", "unknown", "unknownFromTheStart", "unknownHelper",
+])
+func uninstallStopsANumberOnlyWhileItIsRecalls(scenario: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    try sandbox.addToGuard("kill() { echo \"kill $*\" >> \"$FAKE_CALL_LOG\"; }\n")
+    try sandbox.addFakeTool("sleep", "#!/bin/sh\nexit 0\n")
+    try sandbox.addFakeTool(
+        "osascript",
+        "#!/bin/sh\necho asked >> \"$FAKE_CALL_LOG\"\ntouch \"$FAKE_CALL_LOG.asked\"\n"
+    )
+    let app: String
+    let helper: String
+    switch scenario {
+    case "moved":
+        app = "[ -e \"$FAKE_CALL_LOG.asked\" ] || printf '999999901\\n999999903\\n'"
+        helper = """
+            [ -e "$FAKE_CALL_LOG.listed" ] || echo 999999904
+            touch "$FAKE_CALL_LOG.listed"
+            """
+    case "stillRecall":
+        app = "echo 999999901"
+        helper = "echo 999999904"
+    case "invalid":
+        app = "printf '1\\nmade-up\\n'"
+        helper = app
+    case "unknown":
+        app = "[ -e \"$FAKE_CALL_LOG.asked\" ] && exit 3\necho 999999901"
+        helper = "exit 3"
+    case "unknownHelper":
+        app = "exit 1"
+        helper = "exit 3"
+    default:
+        app = "exit 3"
+        helper = app
+    }
+    try sandbox.addFakeTool(
+        "pgrep",
+        """
+        #!/bin/sh
+        case "$*" in
+        *"MacOS/RecallApp("*)
+        \(app)
+        ;;
+        *"MacOS/recall("*)
+        \(helper)
+        ;;
+        esac
+        exit 0
+        """
+    )
+
+    let result = try await sandbox.uninstall(["--keep-data"])
+    let isUnsure = scenario.hasPrefix("unknown")
+    #expect((result.status != 0) == isUnsure, "\(result.output)")
+    #expect(sandbox.exists(sandbox.installedApp) == isUnsure)
+    #expect(result.output.contains("Could not check whether Recall") == isUnsure)
+    let calls = sandbox.calls().filter { $0 == "asked" || $0.hasPrefix("kill -TERM") }
+    switch scenario {
+    case "moved", "unknown": #expect(calls == ["asked"])
+    case "stillRecall":
+        #expect(calls == ["asked", "kill -TERM 999999901", "kill -TERM 999999904"])
+    default: #expect(calls.isEmpty)
+    }
+}
+
 @Test func dryRunChangesNothing() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
