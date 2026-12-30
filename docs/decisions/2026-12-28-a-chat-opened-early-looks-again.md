@@ -17,7 +17,8 @@ It still says that it can't read anything when it isn't sure:
 
 ## Limits
 
-- Somebody who turned on a backup or restored one before the first question still needs a new session.
+- If the data folder is deleted and made anew while a session without a history is open, the session is only on the list again at its next question.
+- Somebody who turned on a backup or restored one before the first question that finds the history still needs a new session.
 - If another Recall process is setting up the history at that moment, the answer waits for it, usually up to 10 seconds.
 - If somebody uses **Quit & Close AI Connections** in the first seconds after the folder was made, the session closes when it's added, as long as the 30 seconds for new connections aren't over or ended by opening Recall.
 - A look opens the history for a moment to see whether it holds anything. A restore that checks at that same moment can fail once and say that another Recall process is using the database. Nothing is lost, and a second try works.
