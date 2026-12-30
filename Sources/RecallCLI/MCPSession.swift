@@ -17,7 +17,7 @@ final class MCPSession: Sendable {
     let drain: MCPDrain
     private let dataDirectory: URL
     private let lease: OSAllocatedUnfairLock<SessionLease?>
-    private let keyRefused = OSAllocatedUnfairLock(initialState: false)
+    private let needsNewSession = OSAllocatedUnfairLock(initialState: false)
     private let listing = OSAllocatedUnfairLock<(any DispatchSourceTimer)?>(uncheckedState: nil)
 
     init(dataDirectory: URL, finish: @escaping @Sendable () -> Void) {
@@ -89,20 +89,25 @@ final class MCPSession: Sendable {
     func lateQueries(
         keyStore: KeyStore & Sendable = KeychainKeyStore(allowsInteraction: false)
     ) -> RecallQueries? {
-        guard !keyRefused.withLock({ $0 }), hasContent, isClear,
+        guard !needsNewSession.withLock({ $0 }), hasContent, isClear,
             isListed || (try? register()) != nil
         else { return nil }
+        let savedKeys = SavedKeysOnly(store: keyStore)
         let opened: RecallDatabase?
         do {
+            guard try !RecallDatabase.isOlder(in: dataDirectory, keyStore: savedKeys) else {
+                needsNewSession.withLock { $0 = true }
+                return nil
+            }
             opened = try RecallDatabase.openForClaude(
                 in: dataDirectory,
-                keyStore: SavedKeysOnly(store: keyStore),
+                keyStore: savedKeys,
                 needsHistory: true,
                 isAutomatic: true,
                 upgrade: PromptSubmitHookCommand.upgrade
             )
         } catch StorageError.keychain {
-            keyRefused.withLock { $0 = true }
+            needsNewSession.withLock { $0 = true }
             return nil
         } catch {
             return nil

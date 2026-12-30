@@ -226,6 +226,23 @@ public final class RecallDatabase: @unchecked Sendable {
         }
     }
 
+    package static func isOlder(in directory: URL, keyStore: KeyStore) throws -> Bool {
+        let file = directory.appendingPathComponent(fileName)
+        let key = try key(for: file, from: keyStore)
+        return try ProcessLock.schema.held(in: directory, timeout: automaticWait) {
+            let journal = URL(fileURLWithPath: file.path + "-wal")
+            let version = try Schema.version(
+                of: try Database(
+                    url: file,
+                    key: key,
+                    creates: false,
+                    readOnly: fileHasData(at: journal)
+                )
+            )
+            return version > 0 && version < Schema.latestVersion
+        }
+    }
+
     private static func fileHasData(at url: URL) -> Bool {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0

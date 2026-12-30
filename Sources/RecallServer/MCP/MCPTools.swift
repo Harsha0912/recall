@@ -13,8 +13,9 @@ struct MCPTools: Sendable {
         if FileManager.default.fileExists(atPath: database) {
             return
                 "Recall had not recorded anything in \(quoted(folder)) when this server started. "
-                + "A history is there now, but this server can't read anything from it yet. Ask "
-                + "again in a minute. If that doesn't help, start a new session to read it."
+                + "A history is there now, but this server can't read it. Start a new session to "
+                + "read it. If Recall has only just started recording, asking again in a minute can "
+                + "be enough."
         }
         let missing = MissingHistory(in: directory)
         if missing != .nothingRecorded {
