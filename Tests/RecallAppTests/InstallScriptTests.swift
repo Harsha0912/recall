@@ -683,6 +683,49 @@ func updateReopensRecallWhenTheTerminalCloses(canTellItHasQuit: Bool) async thro
     #expect(try leftInstallFolders(sandbox).isEmpty)
 }
 
+@Test(arguments: ["atTheStart", "whileItQuits", "onceWhileItQuits"], ["--update", "--force"])
+func installReplacesNothingWhenItCannotTellWhetherRecallRuns(
+    failure: String,
+    option: String
+) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try #require(try await sandbox.install().status == 0)
+    let marker = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: marker)
+    let search =
+        switch failure {
+        case "atTheStart": "exit 3"
+        case "whileItQuits": "\(quitWasAsked) && exit 3\necho 999999901"
+        default:
+            """
+            if \(quitWasAsked); then
+                [ -e "$FAKE_CALL_LOG.failed" ] && exit 1
+                touch "$FAKE_CALL_LOG.failed"
+                exit 3
+            fi
+            echo 999999901
+            """
+        }
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\n\(search)\n")
+    try sandbox.addFakeTool("sleep", "#!/bin/sh\nexit 0\n")
+    try sandbox.addFakeTool("osascript", terminatesRecall)
+    try sandbox.addFakeTool("open", opensACopy)
+
+    let result = try await sandbox.install([option])
+    let calls = sandbox.calls().filter { $0 == askedToQuit || $0.hasPrefix("open") }
+    let recovers = failure == "onceWhileItQuits"
+    #expect((result.status == 0) == recovers, "\(result.output)")
+    #expect(sandbox.exists(marker) != recovers)
+    #expect(result.output.contains("could not check whether Recall is running") != recovers)
+    switch failure {
+    case "atTheStart": #expect(calls.isEmpty)
+    case "whileItQuits": #expect(calls == [askedToQuit])
+    default: #expect(calls == [askedToQuit, "open replacement"])
+    }
+    #expect(try leftInstallFolders(sandbox).isEmpty)
+}
+
 private func leftInstallFolders(_ sandbox: ScriptSandbox) throws -> [String] {
     try [sandbox.prefix, sandbox.binDir].flatMap {
         try FileManager.default.contentsOfDirectory(atPath: $0.path)

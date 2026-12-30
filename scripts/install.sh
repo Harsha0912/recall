@@ -177,10 +177,11 @@ remove_stage() {
     rm -rf "$1" || warn "warning: could not remove $1"
 }
 
+search_status=0
 app_is_closed() {
-    local status=0
-    pgrep -u "$UID" -f -- "$app_pattern" >/dev/null 2>&1 || status=$?
-    [[ $status -eq 1 ]]
+    search_status=0
+    pgrep -u "$UID" -f -- "$app_pattern" >/dev/null 2>&1 || search_status=$?
+    [[ $search_status -eq 1 ]]
 }
 
 reopen_recall() {
@@ -395,8 +396,9 @@ terminate_script='function run(argv) {
     return app.terminate ? "asked" : "refused";
 }'
 
-own_app_pids() {
-    pgrep -u "$UID" -f -- "$app_pattern" || true
+stop_unsure() {
+    echo "error: could not check whether Recall is running from $dest, so nothing was changed. Run the same command again." >&2
+    exit 1
 }
 
 user_app_pids() {
@@ -447,12 +449,14 @@ ask_to_quit() {
             return 1
         fi
     done
-    while [[ -n "$(own_app_pids)" && $waited -lt 80 ]]; do
+    while ! app_is_closed && [[ $waited -lt 80 ]]; do
         sleep 1
         waited=$((waited + 1))
     done
     is_quitting=false
-    if [[ -n "$(own_app_pids)" ]]; then
+    if [[ $search_status -gt 1 ]]; then
+        stop_unsure
+    elif [[ $search_status -eq 0 ]]; then
         cat >&2 <<STILL
 error: Recall is still running from $dest, so nothing was changed.
 If it is asking about your meeting notes, copy or discard them first.
@@ -489,8 +493,9 @@ BUSY
 }
 
 link_stage="$(mktemp -d "$bin_dir/.recall-link.XXXXXXXX")"
-running="$(own_app_pids)"
-for pid in $(app_pids "$dest"); do
+running="$(pgrep -u "$UID" -f -- "$app_pattern")" || [[ $? -eq 1 ]] || stop_unsure
+everyone="$(pgrep -f -- "$app_pattern")" || [[ $? -eq 1 ]] || stop_unsure
+for pid in $everyone; do
     if ! grep -qx "$pid" <<<"$running"; then
         echo "error: another user on this Mac is running Recall from $dest, so nothing was changed. Install into your own folder with --prefix, or run again after they quit Recall." >&2
         exit 1

@@ -12,6 +12,8 @@ From the request to quit until Recall is open again:
 - While it puts things back and opens Recall, it ignores Control-C, a request to end and a closed window. That usually takes seconds. If Recall doesn't quit, it can take about two minutes.
 - It opens Recall only if `pgrep` clearly finds none running. Two copies on one history would be worse than a closed one.
 
+If `pgrep` itself fails, that doesn't count as closed. The script keeps trying while it waits for Recall to quit. If it still can't tell after 80 seconds, or at the start, it stops and replaces nothing.
+
 A saved pause stays when Recall opens again.
 
 **Not covered:** SIGKILL, a power cut, and a Recall that takes longer than 80 seconds to quit. If opening it or putting the previous app back fails, the script says so.
