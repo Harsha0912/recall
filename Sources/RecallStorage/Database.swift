@@ -25,6 +25,7 @@ final class Database {
         key: Data,
         exclusive: Bool = false,
         creates: Bool = true,
+        readOnly: Bool = false,
         busyMilliseconds: Int32 = busyTimeoutMilliseconds
     ) throws {
         self.url = url
@@ -38,7 +39,8 @@ final class Database {
         }
         var connection: OpaquePointer?
         let create = creates ? SQLITE_OPEN_CREATE : 0
-        let flags = SQLITE_OPEN_READWRITE | create | SQLITE_OPEN_FULLMUTEX
+        let access = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | create
+        let flags = access | SQLITE_OPEN_FULLMUTEX
         let status = sqlite3_open_v2(url.path, &connection, flags, nil)
         guard status == SQLITE_OK, let connection else {
             let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"

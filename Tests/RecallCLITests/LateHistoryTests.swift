@@ -253,6 +253,42 @@ func aHistoryInDoubtIsNotRead(_ doubt: Doubt) throws {
     #expect(try version() == before)
 }
 
+@Test func aLookAtAHistoryFromAnOlderRecallChangesNoFile() throws {
+    let key = DatabaseKey.random()
+    let older = try NewMac(keyStore: CountingKeyStore(key: key))
+    let mac = try NewMac(keyStore: CountingKeyStore(key: key))
+    defer {
+        older.remove()
+        mac.remove()
+    }
+    let writer = try Database(url: older.file, key: key)
+    try Schema.migrate(writer, steps: Array(Schema.migrations.prefix(3)))
+    try writer.execute("PRAGMA journal_mode = WAL")
+    try Schema.migrate(writer, steps: Array(Schema.migrations.prefix(4)))
+    let suffixes = ["", "-wal"]
+    for suffix in suffixes {
+        try FileManager.default.copyItem(
+            atPath: older.file.path + suffix,
+            toPath: mac.file.path + suffix
+        )
+    }
+    func files() throws -> [Data] {
+        try suffixes.map { try Data(contentsOf: URL(fileURLWithPath: mac.file.path + $0)) }
+    }
+    let before = try files()
+    try #require(before.allSatisfy { !$0.isEmpty })
+    let session = mac.session()
+    defer { session.end() }
+
+    #expect(session.lateQueries(keyStore: mac.keyStore) == nil)
+    #expect(try files() == before)
+
+    let reads = mac.keyStore.reads
+    #expect(session.lateQueries(keyStore: mac.keyStore) == nil)
+    #expect(mac.keyStore.reads == reads)
+    #expect(try Schema.version(of: writer) == 4)
+}
+
 @Test(.timeLimit(.minutes(5)))
 func aChatOpenedBeforeTheFolderExistsIsListedAndCloses() async throws {
     let mac = try NewMac()
