@@ -3,7 +3,7 @@ import RecallKit
 
 protocol AIAppManaging: Actor {
     func detect(_ app: AIApp) async -> AIAppState
-    func status(_ app: AIApp) async -> AIAppState
+    func check(_ app: AIApp) async throws -> AIAppState
     func connect(_ app: AIApp) async throws -> AIAppState
     func disconnect(_ app: AIApp) async throws -> AIAppState
 }
@@ -37,27 +37,49 @@ final class AIAppsModel {
     private(set) var removed: Set<AIApp> = []
     private(set) var pending: AIAppChange?
     private(set) var busy = false
+    private(set) var slowChecks: Set<AIApp> = []
+    private var unseen: Set<AIApp> = []
+    private var cancelled = false
+    private var closed = false
+    private var running: AIAppChange?
+    private var work: Task<AIAppState, any Error>?
+
+    var canCancel: Bool { work != nil }
 
     init(setup: any AIAppManaging) {
         self.setup = setup
     }
 
     func detect() async {
+        closed = false
         guard !busy, pending == nil else { return }
         busy = true
-        for app in AIApp.allCases {
+        for app in AIApp.allCases where !unseen.contains(app) {
             states[app] = await setup.detect(app)
             failures[app] = nil
         }
+        slowChecks = []
         busy = false
     }
 
     func check(_ app: AIApp) async {
         guard !busy, pending == nil else { return }
         busy = true
-        states[app] = await setup.status(app)
-        if states[app] != .unavailable { failures[app] = nil }
-        if states[app] != .available { removed.remove(app) }
+        cancelled = false
+        do {
+            let state = try await run { try await $0.check(app) }
+            slowChecks.remove(app)
+            states[app] = state
+            if state != .unavailable {
+                failures[app] = nil
+                unseen.remove(app)
+            }
+            if state != .available { removed.remove(app) }
+        } catch AISetupError.slow {
+            states[app] = .unavailable
+            removed.remove(app)
+            slowChecks.insert(app)
+        } catch {}
         busy = false
     }
 
@@ -76,28 +98,76 @@ final class AIAppsModel {
 
     func cancel() {
         pending = nil
+        guard busy else { return }
+        cancelled = true
+        work?.cancel()
+    }
+
+    func windowClosed() {
+        closed = true
+        if case .disconnect = running {
+            pending = nil
+        } else {
+            cancel()
+        }
+    }
+
+    private func run(
+        _ action: @escaping @Sendable (any AIAppManaging) async throws -> AIAppState
+    ) async throws -> AIAppState {
+        let task = Task { [setup] in try await action(setup) }
+        if cancelled { task.cancel() }
+        work = task
+        defer { work = nil }
+        return try await task.value
     }
 
     func confirm() async {
-        guard let change = pending else { return }
+        guard let change = takeConfirmed() else { return }
+        await carryOut(change)
+    }
+
+    func takeConfirmed() -> AIAppChange? {
+        guard let change = pending else { return nil }
         pending = nil
         busy = true
+        cancelled = false
+        running = change
+        return change
+    }
+
+    func carryOut(_ change: AIAppChange) async {
         let app = change.app
+        var isGone = false
         failures[app] = nil
+        slowChecks.remove(app)
+        unseen.remove(app)
         do {
             switch change {
             case .connect:
-                states[app] = try await setup.connect(app)
+                states[app] = try await run { try await $0.connect(app) }
                 removed.remove(app)
             case .disconnect:
-                states[app] = try await setup.disconnect(app)
-                if states[app] == .available { removed.insert(app) }
+                states[app] = try await run { try await $0.disconnect(app) }
+                isGone = states[app] == .available
+                if isGone { removed.insert(app) }
             }
+        } catch is CancellationError {
+            let access = change == .connect(app) ? app.stopAccess : app.mayHaveAccess
+            failures[app] = "\(change.title) was stopped. \(access)"
         } catch {
             states[app] = .unavailable
             let reason = (error as? AISetupError)?.errorDescription ?? "Check the app’s settings."
             failures[app] = "\(change.title) failed. \(reason)"
+            switch (change, error as? AISetupError) {
+            case (.connect, .undone): failures[app]? += " \(app.stopAccess)"
+            case (.connect, .changed): failures[app]? += " \(app.mayHaveAccess)"
+            case (.disconnect, _): failures[app]? += " \(app.mayHaveAccess)"
+            default: break
+            }
         }
+        if cancelled || closed, !isGone { unseen.insert(app) }
+        running = nil
         busy = false
     }
 }

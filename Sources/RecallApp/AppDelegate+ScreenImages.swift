@@ -72,7 +72,7 @@ extension AppDelegate {
         }
         let window =
             visualAIApps.flatMap { $0.access === access ? $0.window : nil }
-            ?? AIAppsWindow(dataDirectory: dataDirectory, visual: access)
+            ?? AIAppsWindow(dataDirectory: dataDirectory, visual: access, model: aiApps.model)
         visualAIApps = (window, access)
         window.show()
     }
