@@ -652,7 +652,7 @@ final class MeetingNotesModel: ObservableObject {
                 if let held = awaited {
                     bringBackQuotes(of: held)
                     let hidden = held.hidesQuotes(allowedBy: lines)
-                    if hidden || feedback == Self.reloadNote {
+                    if hidden || [Self.reloadNote, Self.onlyQuotesNote].contains(feedback) {
                         feedback = note(
                             quotes: hidden,
                             invite: held.leavesOutInvite(calendarAllowed: reader.authorized)

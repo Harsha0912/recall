@@ -182,6 +182,13 @@ import Testing
     try await call.load(back)
     #expect(!back.copy(notes: true))
     #expect(back.feedback == MeetingNotesModel.onlyQuotesNote && back.hasUncopiedEdits)
+    try await call.load(back)
+    #expect(back.feedback == MeetingNotesModel.onlyQuotesNote && back.waitsForQuotes)
+    try call.write("{}")
+    try await call.load(back)
+    #expect(back.feedback.isEmpty && !back.waitsForQuotes)
+    #expect(back.copy(notes: true))
+    #expect(call.board.string(forType: .string)?.contains("Ask Ada for the price") == true)
 }
 
 @MainActor @Test func aQuoteHiddenByTheReturningFileStaysOut() async throws {
