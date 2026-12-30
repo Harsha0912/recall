@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 final class AIAppsWindow: NSObject, NSWindowDelegate {
-    private let model: AIAppsModel
+    let model: AIAppsModel
     private let visual: VisualAccessModel?
     private let room = AIAppsRoom()
     private var opened = false
@@ -50,12 +50,15 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
         if origin != window.frame.origin { window.setFrameOrigin(origin) }
     }
 
-    init(dataDirectory: URL, visual: VisualAccessModel? = nil) {
-        let setup = AIAppSetup(
-            recall: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall"),
-            dataDirectory: dataDirectory
-        )
-        model = AIAppsModel(setup: setup)
+    init(dataDirectory: URL, visual: VisualAccessModel? = nil, model: AIAppsModel? = nil) {
+        self.model =
+            model
+            ?? AIAppsModel(
+                setup: AIAppSetup(
+                    recall: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall"),
+                    dataDirectory: dataDirectory
+                )
+            )
         self.visual = visual
     }
 
@@ -73,7 +76,7 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        model.cancel()
+        model.windowClosed()
         visual?.hide()
     }
 }
@@ -99,6 +102,8 @@ extension AIApp {
         case .codex: "Close existing Codex CLI sessions to end their access."
         }
     }
+
+    var mayHaveAccess: String { "\(displayName) may still have access." }
 
     func guidance(for state: AIAppState) -> String {
         switch state {
@@ -150,7 +155,9 @@ extension AIAppState {
 extension AIAppsModel {
     func guidance(for app: AIApp) -> String? {
         guard let state = states[app] else { return nil }
-        if let failure = failures[app] { return failure }
+        let slow = slowChecks.contains(app) ? AISetupError.slow.errorDescription : nil
+        let notes = [slow, failures[app]].compactMap { $0 }
+        if !notes.isEmpty { return notes.joined(separator: " ") }
         if removed.contains(app) && state == .available {
             return "Entry removed. \(app.stopAccess)"
         }
@@ -204,6 +211,9 @@ struct AIAppsView: View {
                 HStack {
                     if model.busy {
                         ProgressView("Updating…").controlSize(.small)
+                    }
+                    if model.canCancel {
+                        Button("Cancel") { model.cancel() }.keyboardShortcut(.cancelAction)
                     }
                 }
             }
@@ -276,8 +286,11 @@ struct AIAppsView: View {
         HStack {
             Spacer()
             Button("Cancel") { model.cancel() }.keyboardShortcut(.cancelAction)
-            Button(change.title) { Task { await model.confirm() } }
-                .buttonStyle(.borderedProminent)
+            Button(change.title) {
+                guard let change = model.takeConfirmed() else { return }
+                Task { await model.carryOut(change) }
+            }
+            .buttonStyle(.borderedProminent)
         }
     }
 }

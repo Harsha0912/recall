@@ -1,12 +1,17 @@
 import Darwin
 import Foundation
 
-struct CodexProfile: Sendable {
-    static let answerLimit = DispatchTimeInterval.seconds(5)
+struct CodexPatience: Sendable {
+    var each = DispatchTimeInterval.seconds(30)
+    var whole = DispatchTimeInterval.seconds(60)
+    var clock: @Sendable () -> DispatchTime = { .now() }
+}
 
+struct CodexProfile: Sendable {
     let executable: URL
     let home: URL
-    var timeout = CodexProfile.answerLimit
+    let patience: CodexPatience
+    let deadline: DispatchTime
 
     static func executable(in roots: [URL]) -> URL? {
         for root in roots {
@@ -126,13 +131,14 @@ struct CodexProfile: Sendable {
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
         try Task.checkCancellation()
+        let end = min(deadline, patience.clock() + patience.each)
+        guard patience.clock() < end else { throw AISetupError.slow }
         try process.run()
-        let deadline = DispatchTime.now() + timeout
-        while done.wait(timeout: min(deadline, .now() + .milliseconds(100))) == .timedOut {
-            if Task.isCancelled || DispatchTime.now() >= deadline {
+        while done.wait(timeout: .now() + .milliseconds(100)) == .timedOut {
+            if Task.isCancelled || patience.clock() >= end {
                 if process.isRunning { process.terminate() }
                 try Task.checkCancellation()
-                throw AISetupError.unsafe
+                throw AISetupError.slow
             }
         }
         guard process.terminationStatus == 0, try handle.seekToEnd() <= 4_194_304 else {
