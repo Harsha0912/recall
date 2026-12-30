@@ -460,7 +460,7 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
         try Data().write(to: marker)
     }
     let first = scenario == "missing" ? [] : ["recall permissions"]
-    try sandbox.addFakeTool("bash-env", "kill() { echo \"kill $*\" >> \"$FAKE_CALL_LOG\"; }\n")
+    try sandbox.addToGuard("kill() { echo \"kill $*\" >> \"$FAKE_CALL_LOG\"; }\n")
     try sandbox.addFakeTool("sleep", "#!/bin/sh\ntouch \"$FAKE_CALL_LOG.slept\"\n")
     try sandbox.addFakeTool("osascript", terminatesRecall)
     try sandbox.addFakeTool(
@@ -617,6 +617,77 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
         let target = try FileManager.default.destinationOfSymbolicLink(atPath: sandbox.link.path)
         #expect(target == "/usr/bin/true")
     }
+}
+
+private let opensACopy = """
+    #!/bin/sh
+    copy=replacement
+    [ -f "$2/original" ] && copy=original
+    echo "open $copy" >> "$FAKE_CALL_LOG"
+    """
+
+@Test(arguments: [
+    "> >(true)", "> >(head -n 1 >/dev/null)", "> >(head -n 3 >/dev/null)",
+    "> >(head -n 5 >/dev/null) 2>&1",
+])
+func updateReopensRecallWhenNobodyReadsItsOutput(output: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try #require(try await sandbox.install().status == 0)
+    let marker = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: marker)
+    try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
+    try sandbox.addFakeTool("osascript", terminatesRecall)
+    try sandbox.addFakeTool("open", opensACopy)
+    try sandbox.addToGuard("exec \(output)\n")
+
+    _ = try await sandbox.install(["--update"])
+    let calls = sandbox.calls().filter { $0 == askedToQuit || $0.hasPrefix("open") }
+    #expect(calls == [askedToQuit, "open replacement"])
+    #expect(!sandbox.exists(marker) && sandbox.exists(sandbox.link))
+    #expect(try leftInstallFolders(sandbox).isEmpty)
+}
+
+@Test(arguments: [true, false])
+func updateReopensRecallWhenTheTerminalCloses(canTellItHasQuit: Bool) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try #require(try await sandbox.install().status == 0)
+    let marker = sandbox.installedApp.appendingPathComponent("original")
+    try Data().write(to: marker)
+    try sandbox.addFakeTool(
+        "pgrep",
+        "#!/bin/sh\n[ -e \"$FAKE_CALL_LOG.saved\" ] && exit \(canTellItHasQuit ? 1 : 2)\necho 999999901\n"
+    )
+    try sandbox.addFakeTool("osascript", terminatesRecall)
+    try sandbox.addFakeTool("open", opensACopy)
+    try sandbox.addFakeTool(
+        "sleep",
+        """
+        #!/bin/sh
+        if [ -e "$FAKE_CALL_LOG.closed" ]; then
+            touch "$FAKE_CALL_LOG.saved"
+        else
+            touch "$FAKE_CALL_LOG.closed"
+            [ "$PPID" -gt 1 ] && kill -HUP "$PPID"
+        fi
+        """
+    )
+
+    let result = try await sandbox.install(["--update"])
+    #expect(result.status != 0)
+    let calls = sandbox.calls().filter { $0 == askedToQuit || $0.hasPrefix("open") }
+    #expect(calls == [askedToQuit] + (canTellItHasQuit ? ["open original"] : []))
+    #expect(result.output.contains("was not opened again") == !canTellItHasQuit)
+    #expect(sandbox.exists(marker) && sandbox.exists(sandbox.link))
+    #expect(try leftInstallFolders(sandbox).isEmpty)
+}
+
+private func leftInstallFolders(_ sandbox: ScriptSandbox) throws -> [String] {
+    try [sandbox.prefix, sandbox.binDir].flatMap {
+        try FileManager.default.contentsOfDirectory(atPath: $0.path)
+    }
+    .filter { $0.hasPrefix(".recall-") }
 }
 
 @Test func installWillNotReplaceACommandThatIsNotItsLink() async throws {

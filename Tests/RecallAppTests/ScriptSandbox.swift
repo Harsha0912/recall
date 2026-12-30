@@ -228,6 +228,12 @@ struct ScriptSandbox {
         try writeExecutable(fakeTools.appendingPathComponent(name), text)
     }
 
+    func addToGuard(_ text: String) throws {
+        let guardFile = fakeTools.appendingPathComponent("bash-env")
+        let current = try String(contentsOf: guardFile, encoding: .utf8)
+        try writeExecutable(guardFile, current + text)
+    }
+
     private var keychain: URL { root.appendingPathComponent("keychain") }
 
     @discardableResult

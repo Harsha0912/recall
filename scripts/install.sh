@@ -162,27 +162,76 @@ signature_kind() {
 }
 
 was_running=false
+is_quitting=false
 replaced=false
 link_stage=""
-remove_stage() {
-    rm -rf "$1" || echo "warning: could not remove $1" >&2
+say() {
+    /bin/echo "$*" 2>/dev/null || true
 }
 
-rollback_install() {
-    if [[ -n "$link_stage" ]]; then
-        remove_stage "$link_stage"
+warn() {
+    /bin/echo "$*" >&2 || true
+}
+
+remove_stage() {
+    rm -rf "$1" || warn "warning: could not remove $1"
+}
+
+app_is_closed() {
+    local status=0
+    pgrep -u "$UID" -f -- "$app_pattern" >/dev/null 2>&1 || status=$?
+    [[ $status -eq 1 ]]
+}
+
+reopen_recall() {
+    local waited=0
+    [[ "$was_running" == true ]] || return 0
+    if [[ "$is_quitting" == true ]] && ! app_is_closed; then
+        say "==> Waiting up to 80 seconds for Recall to quit, to open it again"
+        while [[ $waited -lt 80 ]] && ! app_is_closed; do
+            sleep 1 || true
+            waited=$((waited + 1))
+        done
     fi
-    if [[ "$replaced" == true ]]; then
+    if ! app_is_closed; then
+        warn "Recall may still be running, so it was not opened again. If it quits, open it yourself."
+        return 0
+    fi
+    was_running=false
+    if ! open_app "$dest"; then
+        warn "error: could not open Recall again, so it is closed now. Open it yourself: $dest"
+        return 1
+    fi
+    say "==> Opened Recall again"
+}
+
+restore_previous() {
+    if [[ "$replaced" == true && ! -e "$stage/Recall.app" ]]; then
         mv "$dest" "$stage/Recall.app" || return 1
     fi
     if [[ -e "$stage/previous.app" || -L "$stage/previous.app" ]]; then
         mv "$stage/previous.app" "$dest" || return 1
     fi
-    remove_stage "$stage"
-    if [[ "$was_running" == true ]]; then
-        echo "==> Opening the Recall that was running again" >&2
-        open_app "$dest"
+}
+
+rollback_install() {
+    trap '' HUP INT TERM PIPE
+    if [[ -n "$link_stage" ]]; then
+        remove_stage "$link_stage"
     fi
+    if restore_previous; then
+        remove_stage "$stage"
+    else
+        warn "error: could not put the previous app back. It is kept in $stage"
+    fi
+    reopen_recall
+}
+
+finish_install() {
+    trap '' HUP INT TERM PIPE
+    remove_stage "$stage"
+    remove_stage "$link_stage"
+    reopen_recall
 }
 
 stage="$(mktemp -d "$prefix/.recall-install.XXXXXXXX")"
@@ -380,14 +429,20 @@ ask_to_quit() {
     if [[ "$executable" == /private/* ]]; then
         executable="${executable#/private}"
     fi
+    trap '' PIPE
     for pid in $1; do
-        echo "==> Asking Recall to save and quit (pid $pid)"
+        say "==> Asking Recall to save and quit (pid $pid)"
+        was_running=true
+        is_quitting=true
         if [[ -n "$command" && "$(osascript -l JavaScript -e "$terminate_script" "$pid" "$executable/RecallApp" "$BUNDLE_ID" check 2>/dev/null)" == ours ]] &&
             "$command" quit --app-only --app-pid "$pid" </dev/null >/dev/null 2>&1; then
             continue
         fi
         verdict="$(osascript -l JavaScript -e "$terminate_script" "$pid" "$executable/RecallApp" "$BUNDLE_ID" 2>/dev/null)" || verdict=""
         if [[ "$verdict" != asked && "$verdict" != refused && "$verdict" != gone ]]; then
+            if [[ "$pid" == "${1%%$'\n'*}" ]]; then
+                is_quitting=false
+            fi
             echo "error: could not confirm that pid $pid is Recall from $dest, so nothing was changed. Quit Recall from its menu bar icon, then run the same command again." >&2
             return 1
         fi
@@ -396,6 +451,7 @@ ask_to_quit() {
         sleep 1
         waited=$((waited + 1))
     done
+    is_quitting=false
     if [[ -n "$(own_app_pids)" ]]; then
         cat >&2 <<STILL
 error: Recall is still running from $dest, so nothing was changed.
@@ -406,7 +462,6 @@ Wait for saving to finish, or quit Recall from its menu bar icon, then run the s
 STILL
         return 1
     fi
-    was_running=true
 }
 
 wait_until_unused() {
@@ -467,24 +522,19 @@ if [[ "$update" == true ]]; then
     fi
 fi
 
-echo "==> Installing Recall.app at $dest"
+say "==> Installing Recall.app at $dest"
+replaced=true
 if [[ -e "$dest" || -L "$dest" ]]; then
     mv "$dest" "$stage/previous.app"
 fi
 mv "$stage/Recall.app" "$dest"
-replaced=true
 
-echo "==> Linking $link"
+say "==> Linking $link"
 ln -s "$dest/Contents/MacOS/recall" "$link_stage/recall"
 mv -fh "$link_stage/recall" "$link"
-trap - EXIT
-remove_stage "$stage"
-remove_stage "$link_stage"
-
-if [[ "$was_running" == true ]]; then
-    echo "==> Opening Recall again"
-    open_app "$dest"
-fi
+trap finish_install EXIT
+finish_install
+trap - EXIT HUP INT TERM PIPE
 
 echo ""
 echo "Installed $dest (bundle ID $BUNDLE_ID)."
