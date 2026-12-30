@@ -187,7 +187,8 @@ func aSearchModelThatArrivesLaterAnswersASearch() async throws {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
     let database = try seededDatabase()
     let indexing = HashingEmbeddingEngine(modelID: model.id, dimensions: model.dimensions)
-    try await EmbeddingIndexer(database: database, engine: indexing).indexAll()
+    try await EmbeddingIndexer(database: database, engine: indexing, battery: .never)
+        .indexAll(now: { Date(timeIntervalSince1970: 1_900_000_000) })
     let search = ServiceSearch.installed(
         database: database,
         setup: setup,

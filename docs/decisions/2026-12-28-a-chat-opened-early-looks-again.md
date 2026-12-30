@@ -10,7 +10,7 @@ It still says that it can't read anything when it isn't sure:
 
 - the database file is empty, or holds no moment, speech, recording or pin yet
 - there are signs of a backup, a restore or a copy from before an upgrade
-- the history is from an older Recall. The session only reads its version, without sole access and without changing the history, and doesn't look again. A new session upgrades it, as before.
+- the history is from an older Recall. The session only reads its version, without asking for sole access and without changing the history, and doesn't look again. A new session upgrades it, as before.
 - the settings can't be read, or Recall is closing its AI connections
 - the session isn't on Recall's list of AI connections. Without a data folder it can't be on it at the start. It looks for the folder every 5 seconds and is added once it's there, also without a question, and always before the history is opened. **Quit & Close AI Connections** then closes it like any other.
 - macOS refuses the key, or the Keychain can't be read at that moment. The session doesn't ask for it again, so it needs a new session.
