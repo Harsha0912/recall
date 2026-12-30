@@ -162,6 +162,50 @@ func aSearchModelThatArrivesLaterIsUsed() throws {
     }
 }
 
+@Test(.enabled(if: EmbeddingEngines.isSupported), .timeLimit(.minutes(5)))
+func aSearchModelThatArrivesLaterAnswersASearch() async throws {
+    let root = modelsFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let helper = root.appendingPathComponent("helper.sh")
+    let setup = MeaningSetup(
+        tier: .light,
+        folder: ModelFolder(root: root) { _ in throw CancellationError() },
+        worker: helper
+    )
+    let model = setup.model
+    let vector = Array(repeating: "0.0625", count: model.dimensions).joined(separator: ",")
+    try """
+    #!/bin/sh
+    while IFS= read -r line; do
+      case "$line" in
+        *'"text"'*) echo '{"vector":[\(vector)]}' ;;
+        *) echo '{"ready":true,"model":"\(model.id)"}' ;;
+      esac
+    done
+    """.write(to: helper, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+    let database = try seededDatabase()
+    let indexing = HashingEmbeddingEngine(modelID: model.id, dimensions: model.dimensions)
+    try await EmbeddingIndexer(database: database, engine: indexing).indexAll()
+    let search = ServiceSearch.installed(
+        database: database,
+        setup: setup,
+        quietLimit: .seconds(300)
+    )
+    #expect(!search.supportedModes.contains(.meaning))
+
+    try FileManager.default.createDirectory(
+        at: setup.folder.url(for: model),
+        withIntermediateDirectories: true
+    )
+    let answer = try await search.search(SearchRequest(query: "holiday", mode: .meaning))
+    await (search.engine as? WorkerEmbeddingEngine)?.stop()
+
+    #expect(answer.mode == .meaning)
+    #expect(answer.results.contains { $0.windowTitle == "Flights" })
+}
+
 @Test(.enabled(if: EmbeddingEngines.isSupported))
 func aSearchModelThatWasRemovedIsNotUsed() throws {
     let root = modelsFolder()
