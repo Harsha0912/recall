@@ -83,6 +83,29 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
     #expect(try database.embeddings.vectorCount() == 0)
 }
 
+@Test func lateEmbeddingWorkCannotClaimAReusedMomentRow() throws {
+    let (database, pending) = try databaseWithOneMoment()
+    let store = database.embeddings
+    try database.moments.delete(from: .distantPast, to: .distantFuture)
+    let replacement = makeMoment(pending.moment.text, app: "Editor", bundleID: "test.editor")
+    try database.moments.insert(replacement)
+    #expect(try database.moments.rowID(for: replacement.id) == pending.rowID)
+    #expect(replacement.id != pending.moment.id)
+
+    let key = EmbeddingStore.chunkKey(model: model, text: "Notes | Untitled")
+    let chunks = [ChunkVector(key: key, vector: [1, 0])]
+    #expect(try store.save(chunks, for: pending, model: model) == false)
+    #expect(try store.save([[1, 0]], for: pending, model: model) == false)
+    #expect(try store.markFailed(pending, model: model) == false)
+
+    let current = try #require(
+        try store.pendingMoments(model: model, settledBefore: later, limit: 1).first
+    )
+    #expect(current.moment.id == replacement.id)
+    #expect(try store.save([[0, 1]], for: current, model: model))
+    #expect(try store.counts(model: model).indexedMoments == 1)
+}
+
 @Test func changingTheTextDropsTheVectorsSoTheRowIsEmbeddedAgain() throws {
     let (database, pending) = try databaseWithOneMoment("first words")
     try database.embeddings.save([[1, 0]], for: pending, model: model)
