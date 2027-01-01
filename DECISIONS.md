@@ -34,7 +34,7 @@ Speaker labels must work without a Hugging Face account or a gated download. Tha
 
 ## 2026-11-28: Score speech accuracy on a public dataset
 
-Word error rate (WER) is measured on an excerpt of the AMI meeting corpus, which comes with human-written reference transcripts. Anyone can rerun the numbers. A recording of Harsha's own meetings comes later as a sanity check, not as the main score.
+Word error rate (WER) is measured on an excerpt of the AMI meeting corpus, which comes with human-written reference transcripts. Anyone can rerun the numbers. A recording of real meetings comes later as a sanity check, not as the main score.
 
 ## 2026-11-28: CI on GitHub's free macOS runners, no model downloads
 
@@ -75,7 +75,7 @@ The only dependency is swift-argument-parser, and the first CI run took 58 secon
 
 ## 2026-11-28: Commit Package.resolved
 
-Recall ships programs, not a library other packages import. Committing `Package.resolved` pins the exact dependency versions, so CI, Harsha's Mac and kanjali17's Mac all build the same code.
+Recall ships programs, not a library other packages import. Committing `Package.resolved` pins the exact dependency versions, so CI and every developer's Mac build the same code.
 
 ## 2026-11-28: macOS 14 is the minimum
 
@@ -309,7 +309,7 @@ While a chat reply is written, the same window changed every 2 seconds and each 
 
 ## 2026-11-28: Text-first capture stays the search source, and a visual record is added beside it
 
-Harsha wants to see the exact pixels of a past moment. Text alone loses charts, designs and video. So milestone 2 adds a visual record next to the text, and text stays what search reads. This replaces the earlier idea of optional low-resolution keyframes.
+Recall should show the exact pixels of a past moment. Text alone loses charts, designs and video. So milestone 2 adds a visual record next to the text, and text stays what search reads. This replaces the earlier idea of optional low-resolution keyframes.
 
 The design we evaluated (GitHub issue #22):
 
@@ -1671,7 +1671,7 @@ When a guard silences everything because its sound process cannot be mapped, the
 
 ## 2026-12-12: A setting to record private browser windows
 
-Harsha is fine with private windows being recorded on his Mac, and the private-window rule was the cause of the largest loss in call mode: a Chrome window on another Space cannot be read, might be private, and so silenced all system audio whenever Chrome played sound. `"recordPrivateWindows": true` in `config.json` turns the rule off. The default stays false, so nothing changes for anyone who does not set it.
+Some people may want private browser windows recorded too. The private-window rule was also the cause of the largest loss in call mode: a Chrome window on another Space cannot be read, might be private, and so silenced all system audio whenever Chrome played sound. `"recordPrivateWindows": true` in `config.json` turns the rule off. The default stays false, so nothing changes for anyone who does not set it.
 
 ### What the setting gates
 
