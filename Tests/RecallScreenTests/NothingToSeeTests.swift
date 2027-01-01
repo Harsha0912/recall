@@ -305,6 +305,50 @@ private func flow(on stage: Stage) -> FrameFlow {
     #expect(sight(flow) == .something)
 }
 
+@Test func aClosedLeftOutWindowIsJudgedByTheFilterStillInUse() async {
+    let stage = Stage([leftOut])
+    let flow = flow(on: stage)
+    await flow.started(plan: plan(without: [7]), displays: [1])
+    let first = await flow.surveyed(
+        startedAt: at(0),
+        plan: plan(without: [7]),
+        displays: [1],
+        listed: [7: 10, 8: 10]
+    ) { _ in true }
+    #expect(!first.filterChanged)
+    #expect(sight(flow) == .nothing)
+
+    stage.show([window(8)])
+    stage.set(at(2))
+    let closed = await flow.surveyed(
+        startedAt: at(1),
+        plan: plan(),
+        displays: [1],
+        listed: [8: 10]
+    ) { _ in
+        Issue.record("the filter was changed for a window that closed")
+        return true
+    }
+    #expect(!closed.filterChanged)
+    #expect(sight(flow) == .something)
+
+    stage.show([leftOut])
+    #expect(sight(flow) == .nothing)
+    stage.set(at(4))
+    let back = await flow.surveyed(
+        startedAt: at(3),
+        plan: plan(),
+        displays: [1],
+        listed: [7: 10, 8: 10]
+    ) { _ in
+        #expect(sight(flow) == .unsure)
+        return true
+    }
+    #expect(back.filterChanged)
+    stage.set(at(4.2))
+    #expect(sight(flow) == .something)
+}
+
 @Test(arguments: [true, false])
 func aLeftOutPageInFullScreenIsNeverSaved(fillsTheScreen: Bool) async throws {
     let frame = fillsTheScreen ? joinDisplay : CGRect(x: 20, y: 20, width: 200, height: 120)

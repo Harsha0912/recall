@@ -3,6 +3,7 @@ import Foundation
 import RecallCore
 import ScreenCaptureKit
 import Testing
+import os
 
 @testable import RecallScreen
 
@@ -284,6 +285,42 @@ private struct Rig {
     await rig.survey()
     await rig.ticks()
     #expect(rig.requests == [1])
+}
+
+@Test func aPageGetsItsPictureAfterAPopUpClosedWithoutAFilterChange() async throws {
+    let rig = try await Rig()
+    let updates = OSAllocatedUnfairLock(initialState: 0)
+    func survey(
+        _ plan: CaptureFilterPlan,
+        listed: [UInt32: Int32]
+    ) async -> FrameFlow.Surveyed {
+        await rig.flow.surveyed(
+            startedAt: rig.desk.time,
+            plan: plan,
+            displays: [1],
+            listed: listed
+        ) { _ in
+            updates.withLock { $0 += 1 }
+            return true
+        }
+    }
+    rig.desk.open("Board")
+    rig.frame()
+    var hiding = rig.desk.checked
+    hiding.exceptedWindowIDs = [900]
+    _ = await survey(hiding, listed: [200: 12, 900: 12])
+    rig.desk.pass(.milliseconds(500))
+    let closed = await survey(rig.desk.checked, listed: [200: 12])
+    #expect(!closed.filterChanged)
+    rig.desk.pass(.seconds(1))
+    await rig.source.periodicRefresh(for: rig.flow, resting: false)
+    #expect(rig.requests == [0])
+    await rig.ticks()
+    #expect(rig.requests == [1])
+    let ticket = try #require(rig.flow.fillTicket(onDisplay: 1, at: places[1] ?? .zero))
+    rig.frame(ticket: ticket)
+    #expect(await survey(rig.desk.checked, listed: [200: 12]).released.count == 1)
+    #expect(updates.withLock { $0 } == 1)
 }
 
 @Test func aLateDropKeepsTheTriesAlreadyUsed() {

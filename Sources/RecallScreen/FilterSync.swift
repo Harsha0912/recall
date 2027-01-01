@@ -46,6 +46,9 @@ struct FilterSync: Sendable {
 
     private(set) var onDisplay: [UInt32: CaptureFilterPlan] = [:]
     private var unconfirmed: [UInt32: Unconfirmed] = [:]
+    private var owners: [UInt32: [UInt32: Int32]] = [:]
+    private var uncertain: Set<UInt32> = []
+    private var named: [UInt32: Set<Int32>] = [:]
     private(set) var failures = 0
     private(set) var retryAt: ContinuousClock.Instant?
     private(set) var agreed: CaptureFilterPlan?
@@ -57,6 +60,9 @@ struct FilterSync: Sendable {
     mutating func started(on displays: [UInt32], plan: CaptureFilterPlan) {
         onDisplay = Dictionary(uniqueKeysWithValues: displays.map { ($0, plan) })
         unconfirmed = [:]
+        owners = [:]
+        uncertain = []
+        named = onDisplay.mapValues(\.streamProcessIDs)
         agreed = plan
         failures = 0
         retryAt = nil
@@ -66,23 +72,73 @@ struct FilterSync: Sendable {
         self = FilterSync()
     }
 
-    func behind(_ target: CaptureFilterPlan, displays: [UInt32]) -> [UInt32] {
-        displays.filter { change(to: target, on: $0) != CaptureFilterPlan.StreamChange.none }
+    func behind(
+        _ target: CaptureFilterPlan,
+        displays: [UInt32],
+        listed: [UInt32: Int32] = [:]
+    ) -> [UInt32] {
+        displays.filter {
+            change(to: target, on: $0, listed: listed) != CaptureFilterPlan.StreamChange.none
+        }
     }
 
-    private func change(to target: CaptureFilterPlan, on display: UInt32)
-        -> CaptureFilterPlan.StreamChange
-    {
+    private func change(
+        to target: CaptureFilterPlan,
+        on display: UInt32,
+        listed: [UInt32: Int32]
+    ) -> CaptureFilterPlan.StreamChange {
         guard let shown = onDisplay[display] else { return .tightens }
-        let change = target.streamChange(from: shown)
+        let known = owners[display] ?? [:]
+        let changedHands = shown.exceptedWindowIDs.contains {
+            guard let owner = known[$0], let now = listed[$0], now != ScreenWindow.noOwner else {
+                return false
+            }
+            return owner != now
+        }
+        let inUse = named[display] ?? []
+        guard !changedHands, inUse.isDisjoint(with: target.leftOutProcessIDs) else {
+            return .tightens
+        }
+        let change = keepingClosed(target, on: display, listed: listed).streamChange(from: shown)
         guard let pending = unconfirmed[display] else { return change }
         if pending.requiresHold(for: target) { return .tightens }
         return change == .none ? .refreshesEvidence : change
     }
 
+    private func keepingClosed(
+        _ target: CaptureFilterPlan,
+        on display: UInt32,
+        listed: [UInt32: Int32]
+    ) -> CaptureFilterPlan {
+        guard !listed.isEmpty, !uncertain.contains(display), let shown = onDisplay[display] else {
+            return target
+        }
+        let known = owners[display] ?? [:]
+        var kept = target
+        kept.exceptedWindowIDs.formUnion(
+            shown.exceptedWindowIDs.filter { window in
+                guard listed[window] == nil, let owner = known[window] else { return false }
+                return target.streamProcessIDs.contains(owner)
+            }
+        )
+        return kept
+    }
+
+    private mutating func learnOwners(on displays: [UInt32], listed: [UInt32: Int32]) {
+        for display in displays {
+            let known = owners[display] ?? [:]
+            let leftOut = onDisplay[display]?.exceptedWindowIDs ?? []
+            owners[display] = leftOut.reduce(into: [:]) { found, window in
+                let now = listed[window].flatMap { $0 == ScreenWindow.noOwner ? nil : $0 }
+                found[window] = known[window] ?? now
+            }
+        }
+    }
+
     mutating func sync(
         to target: CaptureFilterPlan,
         displays: [UInt32],
+        listed: [UInt32: Int32] = [:],
         now: ContinuousClock.Instant,
         gate: CaptureGate,
         exclusions: ExclusionList,
@@ -90,16 +146,20 @@ struct FilterSync: Sendable {
     ) async -> Outcome {
         let generation = gate.generation
         let relabels = agreed.map { target.makesLocalOnly(beyond: $0) } ?? false
-        let behind = behind(target, displays: displays)
+        let behind = behind(target, displays: displays, listed: listed)
         guard !behind.isEmpty else {
-            for display in displays { onDisplay[display] = target }
+            for display in displays {
+                onDisplay[display] = keepingClosed(target, on: display, listed: listed)
+            }
+            learnOwners(on: displays, listed: listed)
             guard isFailing || agreed != target else { return .unchanged }
             let recovered = isFailing
             succeed(target, gate: gate, exclusions: exclusions)
             return recovered || relabels ? .applied(tightened: relabels) : .adopted
         }
         let tightening =
-            relabels || behind.contains { change(to: target, on: $0) == .tightens }
+            relabels
+            || behind.contains { change(to: target, on: $0, listed: listed) == .tightens }
         if tightening {
             gate.filterChanging()
         }
@@ -114,7 +174,13 @@ struct FilterSync: Sendable {
             if await apply(display) {
                 onDisplay[display] = target
                 unconfirmed[display] = nil
-            } else if target.recordingEvidence {
+                owners[display] = nil
+                uncertain.remove(display)
+                named[display] = target.streamProcessIDs
+            } else {
+                uncertain.insert(display)
+                named[display, default: []].formUnion(target.streamProcessIDs)
+                guard target.recordingEvidence else { continue }
                 unconfirmed[display] = Unconfirmed(
                     target,
                     tightening: tightening,
@@ -122,7 +188,8 @@ struct FilterSync: Sendable {
                 )
             }
         }
-        guard self.behind(target, displays: displays).isEmpty else {
+        learnOwners(on: displays, listed: listed)
+        guard self.behind(target, displays: displays, listed: listed).isEmpty else {
             let delay = Self.retryDelays[min(failures, Self.retryDelays.count - 1)]
             failures += 1
             retryAt = now + delay
