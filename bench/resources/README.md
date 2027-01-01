@@ -112,7 +112,7 @@ Each run writes three files with the same name:
 
 **Disk.** `du -sk` on the data folder and its parts, at every sample. It reads sizes, never file contents. MB per hour is the change from the first sample to the last, scaled to an hour. The split follows the app's layout: database files at the top, `media/audio`, `media/video`, and the rest. A database that writes in bursts can look flat for a few minutes and then jump, which is one more reason for a full hour.
 
-**The script's own cost.** Every sample also records how much CPU the script and the commands it ran (`pmset`, `ioreg`, `du`, `pgrep`) used. It stays out of the app's numbers, since it is a different process, but it is in the whole-Mac CPU. In the 5 minute trial below, it used 0.68% of one core on average at a 10 second interval, while the app used 1.49%.
+**The script's own cost.** Every sample also records how much CPU the script and the commands it ran (`pmset`, `ioreg`, `du`, `pgrep`) used. It stays out of the app's numbers, since it is a different process, but it is in the whole-Mac CPU.
 
 ## Test it
 
@@ -125,4 +125,4 @@ The math tests read `fixtures/sample-run.csv`, a made-up run whose answers were 
 
 ## Results
 
-`trials/` holds a 5 minute trial on the M5 Max, taken to prove the tool works. Recall averaged 1.49% of one core and 17 MB of footprint. The Mac was on battery in its low power mode, busy with coding agents and builds, and a second RecallApp from an integration test was running, so the battery drain (1,080 mAh per hour, about 13.7 W for the whole Mac) mostly measures that other work. These are not README numbers. The real numbers need the one-hour run above, with Screenpipe quit, on each Mac.
+No results yet. They need the one-hour run above, with Screenpipe quit, on each Mac.
