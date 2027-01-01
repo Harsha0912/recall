@@ -439,6 +439,7 @@ extension MenuState {
         if let problem = permissionProblem(compact: true), !hasFailureBesidesPermission {
             return problem
         }
+        if let issue = videoStorageIssue { return issue.title }
         if let quiet = shownQuietStop { return quiet.menuTitle }
         if sourceFailure || callSoundIsNotSaved { return "Recording Limited" }
         return switch phase {
@@ -520,6 +521,9 @@ extension MenuState {
         }
         if audioIssue != nil {
             return MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
+        }
+        if videoStorageIssue != nil {
+            return MenuButton(title: "Review Storage…", action: .settings(.storage))
         }
         if sourceFailure || shownQuietStop != nil {
             return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
